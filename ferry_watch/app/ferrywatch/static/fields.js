@@ -1273,5 +1273,5 @@
   for (const id of Object.keys(LAYERS)) if (!renderers[id] && id !== "wind") renderers[id] = fieldRenderer(id);
 
   return { SCALES, LAYERS, colourAt, lut, grid, cell, sample, nearest, fogVis, contours, extremes, legendFor, fieldRenderer,
-    canvasLayer, renderers, cutTileToWater, compass, strikeColour, kpSummary, sunsetWhy, sunWord };
+    canvasLayer, renderers, cutTileToWater, waterMask, compass, strikeColour, kpSummary, sunsetWhy, sunWord };
 });

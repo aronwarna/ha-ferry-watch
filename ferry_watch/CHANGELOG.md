@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.76.0
+
+**Snow history.** The daily snow depth at the weather stations of Finland (all of FMI's
+south of 66° N, Åland included) and Sweden (one SMHI station per area up to Umeå), back to
+1959 where the records reach.
+
+- **Weather › Snow history** opens a view of one station's winters: today's depth against
+  the usual for the date ("Deeper than 72% of winters on this date"), snow days so far,
+  this winter's deepest, the record and the trend.
+- **This winter against the usual**: the depth day by day over the middle half and 8
+  winters in 10 of 1991–2020, the usual (median) and the record for each day. Compare up
+  to three other winters: last winter, the snowiest, the least snowy, the deepest, or any
+  winter from the list. Touch or hover the chart to read a day.
+- **Every winter since 1959**: one stripe a winter from October to May, coloured by the
+  depth, so the long and short winters show at a glance. Tap one to compare it.
+- **Winter by winter**: snow days, the deepest snow, days with 25 cm or more, or the
+  midwinter average for each winter, with the trend ("down about 5 days a decade") and the
+  1961–89 average against the last ten winters.
+- **Records**: deepest snow, most and fewest snow days, earliest and latest snow, the
+  longest lasting snow, winters with under a week of snow.
+- **Today everywhere**: the latest depth at every station, north at the top, with the
+  usual depth for the date marked and how far above or below it is.
+- **Snow depth on the map** (Weather, October to May): today's snow blended over the land
+  from the stations, from pale ice blue to deep violet, with each station's depth on a tag
+  and a small arrow when it is well above or below the usual. The time bar plays the last
+  three weeks. Tap a station to open its history.
+- The history comes in slowly in the background on first start (this winter within a
+  minute, back to 1959 over a couple of hours) and then only the last weeks every 6 hours.
+  It is about 25 MB on disk, left out of Home Assistant backups (it is fetched again).
+- Weather time bars over many days show a date every few days instead of every day's name
+  on top of each other.
+
 ## 0.75.0
 
 A polish pass over the whole app.

@@ -307,6 +307,8 @@ class Web:
         r.add_get("/api/passages", self.passages)
         r.add_get("/api/passages.csv", self.passages_csv)
         r.add_get("/api/stats", self.stats)
+        r.add_get("/api/snow", self.snow_stations)
+        r.add_get("/api/snow/{key}", self.snow_station)
         r.add_post("/api/notify/test", self.test_notification)
         r.add_get("/api/notify/picture/{name}", self.notify_picture)
         r.add_post("/api/fleets/{fleet_id}", self.set_fleet)
@@ -1495,6 +1497,22 @@ class Web:
         if not (south <= north and west <= east) or (north - south) * (east - west) > 4:
             raise web.HTTPBadRequest(text="The box is too big; zoom in")
         return web.json_response(self.fw.ashore.in_view(south, west, north, east))
+
+    # --- snow history (snow.py) -----------------------------------------------------------
+
+    async def snow_stations(self, request: web.Request) -> web.Response:
+        if not self.fw.snow:
+            raise web.HTTPNotFound()
+        return web.json_response(await asyncio.to_thread(self.fw.snow.stations))
+
+    async def snow_station(self, request: web.Request) -> web.Response:
+        key = request.match_info["key"]
+        if not self.fw.snow or not key.isalnum():
+            raise web.HTTPNotFound()
+        data = await asyncio.to_thread(self.fw.snow.station, key)
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.json_response(data, dumps=lambda o: json.dumps(o, separators=(",", ":")))
 
     # --- trip logbook (the Garmin plotter's tracks) -------------------------------------
 
