@@ -1,0 +1,131 @@
+"""Snow history: parsing FMI and SMHI, a winter's numbers, the usual, and the collector on
+made-up answers."""
+
+import asyncio
+from array import array
+from datetime import date
+
+from ferrywatch import simsnow, snow
+
+# SMHI's CSV as it comes (station 98230, checked 2026-11-29), shortened.
+SMHI_CSV = """Stationsnamn;Stationsnummer;Stationsnät;Mäthöjd (meter över marken)
+Stockholm-Observatoriekullen A;98230;SMHIs stationsnät;0.0
+
+Parameternamn;Beskrivning;Enhet
+Snödjup;momentanvärde, 1 gång/dygn, kl 06;meter
+
+Tidsperiod (fr.o.m);Tidsperiod (t.o.m);Höjd (meter över havet);Latitud (decimalgrader);Longitud (decimalgrader)
+2025-02-01 00:00:00;2026-11-28 14:20:37;43.133;59.3417;18.0549
+
+Datum;Tid (UTC);Snödjup;Kvalitet;;Tidsutsnitt:
+2025-02-07;06:00:00;0.00;G;;Kvalitetskontrollerade historiska data (utom de senaste 3 mån)
+2025-02-08;06:00:00;0.12;G;;Tidsperiod (fr.o.m.) = 2025-02-01 00:00:00 (UTC)
+2025-02-09;06:00:00;;G;;
+2025-02-10;06:00:00;0.155;Y;;
+"""
+
+
+def test_days_and_seasons():
+    assert snow.day_index(date(1950, 7, 1)) == 0
+    assert snow.season_of(date(2026, 2, 1)) == 2025
+    assert snow.season_of(date(2025, 7, 1)) == 2025
+    assert snow.dos_of(date(2026, 1, 1)) == 184
+    assert snow.dos_of(date(2024, 2, 29)) == snow.dos_of(date(2024, 2, 28))
+    days = snow.season_days(2023)  # 2024 is a leap year: 29 Feb left out
+    assert len(days) == 365 and snow.day_of(days[-1]) == date(2024, 6, 30)
+    assert snow.dos_label(184) == "1 Jan"
+
+
+def test_smhi_csv():
+    got = snow.parse_smhi_csv(SMHI_CSV)
+    assert got == {snow.day_index(date(2025, 2, 7)): 0, snow.day_index(date(2025, 2, 8)): 12,
+                   snow.day_index(date(2025, 2, 10)): 16}
+
+
+def test_fmi_parse_no_snow_is_zero():
+    text = simsnow._fmi([("starttime", "2025-12-30T00:00:00Z"), ("endtime", "2026-01-02T00:00:00Z")])
+    sites, series = snow.parse_fmi(text)
+    assert 100971 in sites and sites[100971][0] == "Helsinki Kaisaniemi"
+    vals = list(series[100971].values())
+    assert len(vals) >= 3 and min(vals) >= 0  # -1 (no snow) became 0
+
+
+def test_season_stats():
+    vals = [snow.MISSING] * 365
+    for d in range(92, 304):
+        vals[d] = 0
+    for d in range(150, 200):
+        vals[d] = 10 + (d - 150)  # 10..59 cm
+    vals[260] = 3  # a late dusting
+    s = snow.season_stats(vals, 2000)
+    assert s["days"] == 51 and s["max"] == 59 and s["max_d"] == 199
+    assert s["first"] == 150 and s["last"] == 260 and s["cover"] == [150, 199]
+    assert s["ok"] and s["d25"] == 35
+    # Not over yet: no last day.
+    assert snow.season_stats(vals, 2000, today_dos=170)["last"] is None
+
+
+def test_longest_run_bridges_short_gaps():
+    vals = [0] * 10 + [5] * 10 + [snow.MISSING] * 3 + [5] * 10 + [0] * 5
+    assert snow._longest_run(vals) == (10, 32)
+
+
+def test_pick_smhi_joins_closed_neighbours():
+    listing = simsnow._smhi_list()
+    picked = snow.pick_smhi(listing, 1.79e9)
+    sthlm = next(p for p in picked if p["id"] == 98230)
+    assert 98210 in sthlm["donors"]
+    assert all(p["id"] != 98210 for p in picked)  # closed stations never stand alone
+
+
+def test_collector_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.setenv("FW_FAKE_SNOW_TODAY", "2026-02-12")
+    monkeypatch.setattr(snow, "FMI_FROM", date(1985, 7, 1))
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=simsnow.sim_today)
+
+    async def go():
+        await s.refresh_recent()
+        await s.smhi_catalogue()
+        while await s.fmi_backfill_step() or await s.smhi_backfill_step():
+            pass
+
+    asyncio.run(go())
+    assert s.progress()["fmi"] == 1.0 and s.progress()["smhi"] == 1.0
+    listed = s.stations()["stations"]
+    assert any(r["k"] == "fi100971" and "cm" in r and "u" in r for r in listed)
+    rep = s.station("fi100971")
+    assert rep["season"] == 2025 and rep["today"] is not None
+    assert rep["normal"]["period"] == [1991, 2020] and len(rep["normal"]["p50"]) == 365
+    assert rep["records"]["deepest"]["cm"] > 0
+    assert rep["depth"][-1][0] == 2025
+    # Stockholm's new station reaches back through the old one.
+    se = s.station("se98230")
+    assert se["seasons"][0]["y"] <= 1960
+    run = s.map_run()
+    assert len(run["points"]) == len(run["info"]["keys"]) == len(run["values"][str(run["times"][-1])])
+    assert len(run["times"]) == snow.MAP_DAYS
+
+
+def test_fmi_window_halves_when_refused(tmp_path):
+    import aiohttp
+
+    async def refuse(url, params=None):
+        p = dict(params)
+        if (date.fromisoformat(p["endtime"][:10]) - date.fromisoformat(p["starttime"][:10])).days > 50:
+            raise aiohttp.ClientResponseError(None, (), status=400, message="Too long time interval")
+        return simsnow._fmi(params)
+
+    s = snow.SnowHistory(tmp_path, None, refuse, today=lambda: date(2026, 2, 12))
+    for _ in range(4):
+        asyncio.run(s.fmi_backfill_step())
+    assert s.state["fi_window"] <= 50 and s.state.get("fi_back")
+
+
+def test_put_keeps_and_fills(tmp_path):
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get)
+    s.cat["fi1"] = {"k": "fi1", "src": "fmi", "id": 1, "n": "x", "lat": 60, "lon": 24}
+    s.put("fi1", {10: 5, 12: 7})
+    s.put("fi1", {10: 9, 11: 3}, fill_only=True)
+    arr = s.series("fi1")
+    assert list(arr[10:13]) == [5, 3, 7] and arr[0] == snow.MISSING
+    assert isinstance(arr, array)

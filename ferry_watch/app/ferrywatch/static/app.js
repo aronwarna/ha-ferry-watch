@@ -3933,6 +3933,7 @@
     $("weather-list").replaceChildren(
       overlays.fieldChips(),
       skyButton(),
+      snowView.button(() => toggleWeather(false)),
       onTop,
       ...overlays.rows(),
       switchRow({
@@ -3967,6 +3968,14 @@
     mapCentre: () => skyPlace(map.getCenter(), "At the map's centre"),
   });
   window.ferrySky = sky;
+
+  // Snow history (snow.js): its own view, opened from the weather sheet or a station on
+  // the snow layer.
+  const snowView = FerrySnow.create({
+    api,
+    center: () => { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; },
+  });
+  window.ferrySnow = snowView;
 
   function skyButton() {
     const b = document.createElement("button");
@@ -4057,6 +4066,12 @@
       if (sv.failing) rows.push([sv.name, "bad", `Failing: ${sv.failing}`]);
     }
     if (st.vchart && !st.vchart.mml_key) rows.push(["Chart: Land Survey (rocks, names, land)", "off", "No API key (see Drawn chart above)"]);
+    const sn = st.snow;
+    if (sn) {
+      const filling = sn.fmi < 1 || sn.smhi < 1;
+      rows.push(["Snow history (FMI, SMHI)", sn.error ? "bad" : "ok", sn.error ? `Failing: ${sn.error}`
+        : filling ? `Collecting: Finland back to ${sn.fmi_from ? sn.fmi_from.slice(0, 4) : "…"}, Sweden ${Math.round(sn.smhi * 100)}%` : "OK, complete"]);
+    }
     const air = st.aircraft || {};
     rows.push(["Rescue aircraft (adsb.fi)", !air.enabled ? "off" : air.error ? "bad" : "ok", !air.enabled ? "Off" : air.error ? `Failing: ${air.error}` : "OK"]);
     $("sources-status").replaceChildren(...rows.map(([name, state, text]) => {

@@ -126,6 +126,7 @@
     bolt: '<path d="M13 2 5 13h6l-1 9 8-11h-6z"/>',
     ice: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 3l3 3 3-3M9 21l3-3 3 3"/>',
     radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6-6"/>',
+    snow: '<path d="M12 2v20M4 6.5l16 11M4 17.5l16-11M9.5 3.5 12 6l2.5-2.5M9.5 20.5 12 18l2.5 2.5M3 10l3.5.5L5 7.5M21 14l-3.5-.5 1.5 3"/>',
   };
   const layerIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${LAYER_ICONS[name] || LAYER_ICONS.cloud}</svg>`;
   const ICON_OF = { "rain-radar": "radar", "sea-ice": "ice", "ice-chart": "ice", wind: "wind" };
@@ -667,7 +668,14 @@
         }
       });
       const n = Math.max(1, times.length - 1);
-      daysEl.replaceChildren(...(marks.length > 1 || times.length > 12 ? marks : []).map(([i, text]) => {
+      // Too many days to name (three weeks of daily snow): a date every few days.
+      let shown = marks;
+      if (marks.length > 9) {
+        const every = Math.ceil(marks.length / 6);
+        shown = marks.filter((m, k) => (marks.length - 1 - k) % every === 0)
+          .map(([i]) => [i, new Date(times[i] * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })]);
+      }
+      daysEl.replaceChildren(...(shown.length > 1 || times.length > 12 ? shown : []).map(([i, text]) => {
         const span = document.createElement("span");
         span.textContent = text;
         span.style.left = `${(i / n) * 100}%`;
