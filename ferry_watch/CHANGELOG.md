@@ -17,6 +17,9 @@ changed across Finland, Sweden and Norway as a whole, not station by station:
 - **One marker per station on the snow map.** The depth badge now sits right on the
   station (ringed in its snow colour) instead of a badge above a dot; stations crowded
   out of a label keep a small dot.
+- **The snow fill follows the real Russian border** (Natural Earth's border line, ~330
+  points) instead of a rough hand-drawn one, so Finland's eastern edge is as smooth as
+  Norway's coast.
 
 ## 0.78.3
 
