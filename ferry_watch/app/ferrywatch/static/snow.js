@@ -163,6 +163,95 @@
     return cv;
   }
 
+  // --- still maps of the whole area (the Over the decades pictures) ---
+  // A plain projection of 4.5-31.6° E, 55-71.3° N squeezed by cos 63°, so Norway to Karelia
+  // reads at its true shape; h follows from w.
+  const PIC = { w: 4.5, e: 31.6, s: 55.0, n: 71.3, k: Math.cos(63 * Math.PI / 180) };
+  const picHeight = (w) => Math.round(w * (PIC.n - PIC.s) / ((PIC.e - PIC.w) * PIC.k));
+  const picXY = (lat, lon, w, h) => [(lon - PIC.w) / (PIC.e - PIC.w) * w, (PIC.n - lat) / (PIC.n - PIC.s) * h];
+  function picLand(polys, w, h) {
+    const path = new Path2D();
+    for (const p of polys) for (const ring of p.rings) {
+      for (let i = 0; i < ring.length; i += 2) {
+        const [x, y] = picXY(ring[i + 1], ring[i], w, h);
+        if (i) path.lineTo(x, y); else path.moveTo(x, y);
+      }
+      path.closePath();
+    }
+    // Our side of the Russian border: everything west of it (and the whole south-west).
+    const ours = new Path2D();
+    const border = RUSSIA.slice(0, RUSSIA.findIndex(([lat, lon]) => lat === 72 && lon > 40));
+    [[50, -10], [50, 27.6], ...border, [80, -10]].forEach(([lat, lon], i) => {
+      const [x, y] = picXY(lat, lon, w, h);
+      if (i) ours.lineTo(x, y); else ours.moveTo(x, y);
+    });
+    ours.closePath();
+    return { path, ours };
+  }
+  // pts: [{lat, lon, v}]; colour(v) -> [r, g, b], alpha(v) -> 0..1. Same blend as the map layer.
+  function paintPicture(cv, w, h, pts, colour, alpha, land) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    cv.style.width = `${w}px`; cv.style.height = `${h}px`;
+    const ctx = cv.getContext("2d");
+    ctx.scale(dpr, dpr);
+    if (land) { // the land, dim, under everything (Russia left out, as on the map)
+      ctx.save();
+      ctx.clip(land.ours);
+      ctx.fillStyle = "rgba(148, 163, 184, 0.16)";
+      ctx.fill(land.path);
+      ctx.restore();
+    }
+    const cell = Math.max(2, Math.round(w / 140));
+    const gw = Math.ceil(w / cell) + 1, gh = Math.ceil(h / cell) + 1;
+    const img = new ImageData(gw, gh);
+    const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
+    const near = pts.map((p) => ({ ...p, c: Math.cos(p.lat * Math.PI / 180) }));
+    for (let gy = 0; gy < gh; gy++) {
+      const lat = PIC.n - (gy * cell) / h * (PIC.n - PIC.s);
+      const band = near.filter((p) => Math.abs(p.lat - lat) * 110.6 < REACH_KM);
+      if (!band.length) continue;
+      const cl = Math.cos(lat * Math.PI / 180);
+      for (let gx = 0; gx < gw; gx++) {
+        const lon = PIC.w + (gx * cell) / w * (PIC.e - PIC.w);
+        let sw = 0, sv = 0, best = Infinity;
+        for (const p of band) {
+          const kx = (p.lon - lon) * 111.32 * (cl + p.c) / 2, ky = (p.lat - lat) * 110.6;
+          const d2 = kx * kx + ky * ky;
+          if (d2 >= R2) continue;
+          if (d2 < best) best = d2;
+          const wgt = Math.exp(-d2 * inv2s2) + 1e-9;
+          sw += wgt; sv += wgt * p.v;
+        }
+        if (!sw) continue;
+        const v = sv / sw, dist = Math.sqrt(best);
+        const cover = dist <= FULL_KM ? 1 : Math.max(0, 1 - (dist - FULL_KM) / (REACH_KM - FULL_KM));
+        const [r, g, b] = colour(v);
+        const j = 4 * (gy * gw + gx);
+        img.data[j] = r; img.data[j + 1] = g; img.data[j + 2] = b;
+        img.data[j + 3] = Math.round(255 * alpha(v) * cover);
+      }
+    }
+    const small = document.createElement("canvas");
+    small.width = gw; small.height = gh;
+    small.getContext("2d").putImageData(img, 0, 0);
+    const field = document.createElement("canvas");
+    field.width = cv.width; field.height = cv.height;
+    const fc = field.getContext("2d");
+    fc.scale(dpr, dpr);
+    fc.imageSmoothingEnabled = true;
+    fc.imageSmoothingQuality = "high";
+    fc.drawImage(small, -cell / 2, -cell / 2, gw * cell, gh * cell);
+    if (land) {
+      fc.globalCompositeOperation = "destination-in";
+      fc.fill(land.path);
+    }
+    ctx.save();
+    if (land) ctx.clip(land.ours);
+    ctx.drawImage(field, 0, 0, w, h);
+    ctx.restore();
+  }
+
   // Against the usual: more snow blue, less snow orange, about the usual see-through grey.
   const DIFF_MAX = 40;
   function diffRgb(diff) {
@@ -464,6 +553,7 @@
           <div class="segmented snow-tabs" role="group" aria-label="Show">
             <button type="button" data-tab="station" aria-pressed="true">One station</button>
             <button type="button" data-tab="today" aria-pressed="false">Today everywhere</button>
+            <button type="button" data-tab="decades" aria-pressed="false">Decades</button>
           </div>
         </div>
         <button type="button" class="icon-button plain snow-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -611,6 +701,7 @@
         return;
       }
       if (tab === "today") { renderToday(); return; }
+      if (tab === "decades") { renderDecades(); return; }
       if (!report) { body.innerHTML = '<p class="snow-wait">Loading…</p>'; return; }
       renderStation();
     }
@@ -987,6 +1078,83 @@
     }
 
     // Today's snow at every station, by country, north at the top.
+    // --- Over the decades: snow days a winter, decade by decade, and then against now ---
+    let change = null, changeAt = 0, land = null;
+    // Snow days on the view's dark-to-white ramp, evenly: 0 to DAYS_MAX across its stops.
+    const DAYS_MAX = 210, RAMP = [0, 1, 5, 10, 25, 50, 80, 120];
+    const daysRgb = (d) => {
+      const t = Math.max(0, Math.min(1, d / DAYS_MAX)) * (RAMP.length - 1), i = Math.min(RAMP.length - 2, Math.floor(t));
+      return depthRgb(RAMP[i] + (RAMP[i + 1] - RAMP[i]) * (t - i));
+    };
+    async function loadChange() {
+      try {
+        const [got, polys] = await Promise.all([api("api/snow/change"), landPolys(api)]);
+        change = got; changeAt = Date.now(); land = polys;
+      } catch (err) { console.error(err); }
+      if (tab === "decades" && !box.hidden) render();
+    }
+    function renderDecades() {
+      if (!change || Date.now() - changeAt > 3600e3) {
+        if (!change) body.innerHTML = '<p class="snow-wait">Adding up every winter…</p>';
+        if (!loadChange.busy) { loadChange.busy = true; loadChange().finally(() => { loadChange.busy = false; }); }
+        if (!change) return;
+      }
+      const W = Math.max(280, Math.min(920, body.clientWidth - 2) - 28);
+      const rows = change.stations, F = change.fields;
+      const at = (k) => F.indexOf(k);
+      const both = rows.filter((r) => r[at("then")] != null && r[at("now")] != null);
+      const m = change.median_change;
+      const [n0, n1] = change.now, [t0, t1] = change.then;
+      const lead = m == null ? "Not enough long records yet: the history is still downloading."
+        : `${Math.abs(Math.round(m))} ${Math.abs(m) >= 0.5 ? (m < 0 ? "fewer" : "more") : "fewer"} snow days a winter`;
+      const sentence = m == null ? "" : `In the winters ${n0}–${n1 + 1} the middle station had <strong>${lead}</strong> than in ${t0}–${t1}. Fewer at ${change.fewer} of ${change.compared} stations, more at ${change.more} (by 5 days or more).`;
+      const bigW = Math.min(W, 560), bigH = picHeight(bigW);
+      const cols = W >= 700 ? 4 : W >= 460 ? 3 : 2;
+      const smallW = Math.floor((W - (cols - 1) * 10) / cols), smallH = picHeight(smallW);
+      const decs = change.decades;
+      body.innerHTML = `<div class="snow-decades-body">
+        <section class="snow-card"><div class="snow-card-head"><h3>Then and now</h3><small>Snow days a winter, ${n0}–${n1 + 1} against ${t0}–${t1}</small></div>
+          ${sentence ? `<p class="snow-sentence">${sentence}</p>` : ""}
+          <div class="snow-pic-wrap"><canvas class="snow-pic snow-pic-change" data-w="${bigW}" data-h="${bigH}"></canvas></div>
+          <div class="snow-scale"><span>40 fewer</span><i style="background:${DIFF_GRADIENT}"></i><span>40 more days</span></div></section>
+        <section class="snow-card"><div class="snow-card-head"><h3>Decade by decade</h3><small>Average snow days a winter (1 cm or more on the ground)</small></div>
+          <div class="snow-decades" style="grid-template-columns:repeat(${cols}, 1fr)">
+            ${decs.map((d, i) => `<figure><canvas class="snow-pic" data-i="${i}" data-w="${smallW}" data-h="${smallH}"></canvas><figcaption>${d}s${d + 9 >= n1 + 1 ? " so far" : ""}</figcaption></figure>`).join("")}
+          </div>
+          <div class="snow-scale"><span>0</span><i style="background:${GRADIENT}"></i><span>${DAYS_MAX} days</span></div></section>
+        <p class="snow-credit small muted">Each picture blends the stations that measured all through those winters (at least 4 winters of a decade, 15 of ${t0}–${t1}, 10 of the last 15); land far from any of them is left blank. FMI, SMHI and MET Norway open data (CC BY 4.0).</p>${progressNote()}</div>`;
+      const shape = land ? picLand(land, bigW, bigH) : null;
+      const big = body.querySelector(".snow-pic-change");
+      paintPicture(big, bigW, bigH, both.map((r) => ({ lat: r[0], lon: r[1], v: r[at("now")] - r[at("then")] })),
+        diffRgb, (v) => Math.min(0.9, 0.35 + Math.abs(v) / 25), shape);
+      const smallShape = land ? picLand(land, smallW, smallH) : null;
+      body.querySelectorAll(".snow-decades canvas").forEach((cv) => {
+        const i = Number(cv.dataset.i);
+        const pts = rows.filter((r) => r[at("decades")][i] != null).map((r) => ({ lat: r[0], lon: r[1], v: r[at("decades")][i] }));
+        paintPicture(cv, smallW, smallH, pts, daysRgb, () => 0.92, smallShape);
+      });
+      // Hover or tap the big map: the nearest station's numbers.
+      const pick = (ev) => {
+        const rc = big.getBoundingClientRect(), x = ev.clientX - rc.left, y = ev.clientY - rc.top;
+        let best = null, bd = 18 * 18;
+        for (const r of both) {
+          const [px, py] = picXY(r[0], r[1], bigW, bigH);
+          const d = (px - x) ** 2 + (py - y) ** 2;
+          if (d < bd) { bd = d; best = r; }
+        }
+        return best;
+      };
+      const show = (ev) => {
+        const r = pick(ev);
+        if (!r) { tip.hidden = true; return; }
+        const d = r[at("now")] - r[at("then")];
+        showTip(ev, `<strong>${esc(r[3])}</strong><div>${t0}–${t1}: ${Math.round(r[at("then")])} snow days</div><div>${n0}–${n1 + 1}: ${Math.round(r[at("now")])} snow days</div><div class="muted">${d <= -0.5 ? `${Math.round(-d)} fewer` : d >= 0.5 ? `${Math.round(d)} more` : "about the same"}</div>`);
+      };
+      big.addEventListener("pointermove", show);
+      big.addEventListener("pointerleave", () => { tip.hidden = true; });
+      big.addEventListener("click", (ev) => { const r = pick(ev); if (r) { tab = "station"; syncTabs(); loadReport(r[2]); box.scrollTo({ top: 0 }); } });
+    }
+
     function renderToday() {
       const rows = stations.filter((s) => s.cm != null);
       if (!rows.length) { body.innerHTML = `<p class="snow-wait">No measurements from the last week yet.</p>${progressNote()}`; return; }
