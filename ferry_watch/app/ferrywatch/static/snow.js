@@ -728,6 +728,16 @@
               ctx.textAlign = "left";
             }
           });
+          // A thin outline round this winter and the compared ones, drawn over the rows so
+          // the neighbours don't cover it.
+          ctx.lineWidth = 1;
+          rows.forEach(([y], r) => {
+            const ci = compare.indexOf(y);
+            if (y !== report.season && ci < 0) return;
+            const top = T + r * rowH, h = rowH - (rowH > 4 ? 1 : 0.5);
+            ctx.strokeStyle = y === report.season ? "rgba(255,255,255,0.9)" : COMPARE[ci];
+            ctx.strokeRect(L - 0.5, top - 1, (x1 - x0 + 1) * cw + 1, h + 2);
+          });
           const pick = (ev) => {
             const rc = cv.getBoundingClientRect();
             const x = ev.clientX - rc.left, yy = ev.clientY - rc.top;

@@ -46,6 +46,12 @@ season, wind and sunshine, as far back as each station's open records go.
   in Home Assistant backups. It fills in slowly in the background over about a day, and
   only the station on screen is read into memory.
 
+## 0.77.1
+
+- **Every winter since…**: this winter and the winters you compare get a thin outline
+  round their whole row (white for this winter, the compare colour for the others), so
+  they're easy to find, not just a small tick at the row's start.
+
 ## 0.77.0
 
 Snow history for all of Finland, Sweden and Norway.
