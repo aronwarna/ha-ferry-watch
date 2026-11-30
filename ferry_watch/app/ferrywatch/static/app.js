@@ -3934,6 +3934,7 @@
       overlays.fieldChips(),
       skyButton(),
       snowView.button(() => toggleWeather(false)),
+      climateView.button(() => toggleWeather(false)),
       onTop,
       ...overlays.rows(),
       switchRow({
@@ -3971,17 +3972,33 @@
 
   // Snow history (snow.js): its own view, opened from the weather sheet or a station on
   // the snow layer.
+  function snowCenter() {
+    const ph = lastState?.phone;
+    if (ph && now() - ph.ts < 3 * 86400) return { lat: ph.lat, lon: ph.lon, label: "your phone" };
+    const c = map.getCenter();
+    return { lat: c.lat, lon: c.lng, label: "the map's centre" };
+  }
   const snowView = FerrySnow.create({
     api,
     // Distances from the phone when it was seen in the last 3 days, else the map's centre.
-    center: () => {
-      const ph = lastState?.phone;
-      if (ph && now() - ph.ts < 3 * 86400) return { lat: ph.lat, lon: ph.lon, label: "your phone" };
-      const c = map.getCenter();
-      return { lat: c.lat, lon: c.lng, label: "the map's centre" };
-    },
+    center: () => snowCenter(),
   });
   window.ferrySnow = snowView;
+
+  // Climate history (climate.js): its own view, opened from the weather sheet, a station on
+  // the climate layer, or the snow view's neighbour; "See it on the map" turns the layer on.
+  const climateView = FerryClimate.create({
+    api,
+    center: () => snowCenter(),
+    onShowMap: async () => {
+      const e = overlays.entries.get("climate");
+      if (e && !e.on) await overlays.setOn("climate", true);
+      toggleWeather(true);
+      renderWeather();
+    },
+  });
+  climateView.renderer.relegend = () => overlays.setTime(overlays.time);
+  window.ferryClimate = climateView;
 
   function skyButton() {
     const b = document.createElement("button");
@@ -4077,6 +4094,12 @@
       const filling = sn.fmi < 1 || sn.smhi < 1;
       rows.push(["Snow history (FMI, SMHI)", sn.error ? "bad" : "ok", sn.error ? `Failing: ${sn.error}`
         : filling ? `Collecting: Finland back to ${sn.fmi_from ? sn.fmi_from.slice(0, 4) : "…"}, Sweden ${Math.round(sn.smhi * 100)}%` : "OK, complete"]);
+    }
+    const cl = st.climate;
+    if (cl) {
+      const filling = cl.fmi < 1 || cl.smhi < 1;
+      rows.push(["Climate history (FMI, SMHI, ERA5)", cl.error ? "bad" : "ok", cl.error ? `Failing: ${cl.error}`
+        : filling ? `Collecting: Finland back to ${cl.fmi_from ? cl.fmi_from.slice(0, 4) : "…"}, Sweden ${Math.round(cl.smhi * 100)}%` : `OK, ${cl.stations} stations`]);
     }
     const air = st.aircraft || {};
     rows.push(["Rescue aircraft (adsb.fi)", !air.enabled ? "off" : air.error ? "bad" : "ok", !air.enabled ? "Off" : air.error ? `Failing: ${air.error}` : "OK"]);

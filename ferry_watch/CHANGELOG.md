@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.78.0
+
+**Climate history** for Finland and Sweden: temperature, rain, frost, heat, the growing
+season, wind and sunshine, as far back as each station's open records go.
+
+- **The Climate view** (Weather sheet › Climate history, or tap a station on the climate
+  layer). It opens on the station with a long record closest to you, and the station list
+  puts the longest records first (Stockholm from 1756, Helsinki from 1844):
+  - **This year so far** against the usual, and how much warmer the last 10 years were
+    than 1961–90.
+  - **Warming stripes**: one bar a year since the records began, blue colder and red
+    warmer than 1991–2020, or brown drier and teal wetter for rain.
+  - **This year day by day**: each day's mean against the usual range, with the record
+    high and low of every date. A second view shows the rain so far against the usual.
+  - **Every month since the start** as a grid, so mild winters and hot summers stand out.
+  - **Year by year** for 17 measures, each with its trend since 1961: temperature, rain,
+    hot days (25 °C), tropical nights, frost and ice days, growing season, frost-free
+    days, winter and summer temperature, warmest day, coldest night, heavy rain, wettest
+    day, gale-force gust days, wind and sunshine.
+  - **Records**, nearby stations, and a second tab ranking every station by last month.
+- **Climate history map layer** (Weather › On top): colours the land by how much warmer
+  or wetter than usual a month was. The time bar plays the last 13 months, and you can
+  pick any month or whole year back to the start of the records. Tap a station to open it.
+- **Sources** (open data, no key): FMI daily temperature and rain for every station back
+  to 1959, plus FMI's monthly records for the stations that reach further back; SMHI daily
+  and monthly records (one station per area, joined with closed stations nearby); ERA5
+  reanalysis through Open-Meteo for wind and sunshine since 1940, fetched for a station
+  when you first open it.
+- **Fetched once, stored once.** FMI's daily request now carries the snow depth too and
+  hands it to the snow history, so the snow history no longer asks FMI separately.
+- Everything is small numbers in /data/climate (about 50–80 MB when complete) and is kept
+  in Home Assistant backups. It fills in slowly in the background over about a day, and
+  only the station on screen is read into memory.
+
 ## 0.77.0
 
 Snow history for all of Finland, Sweden and Norway.
