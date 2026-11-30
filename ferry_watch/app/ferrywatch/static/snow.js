@@ -166,6 +166,37 @@
     }
     return landP;
   }
+  // No stations of ours in Russia: everything east of the border is cut away.
+  function cutRussia(c, mp) {
+    const east = new Path2D();
+    RUSSIA.forEach(([lat, lon], i) => {
+      const q = mp.latLngToContainerPoint([lat, lon]);
+      if (i) east.lineTo(q.x, q.y); else east.moveTo(q.x, q.y);
+    });
+    east.closePath();
+    c.globalCompositeOperation = "destination-out";
+    c.fill(east);
+    c.globalCompositeOperation = "source-over";
+  }
+
+  const SHARP_Z = 9;
+  // Inside the chart tiles that have data, land = not water (exactly); outside, as it was.
+  function sharpen(land, water, mp, w, h) {
+    const c = land.getContext("2d");
+    const exact = document.createElement("canvas");
+    exact.width = w; exact.height = h;
+    const e = exact.getContext("2d");
+    e.fillStyle = "#000";
+    for (const [x, y, s] of water.cover) e.fillRect(Math.floor(x), Math.floor(y), Math.ceil(s) + 1, Math.ceil(s) + 1);
+    c.globalCompositeOperation = "destination-out";
+    c.drawImage(exact, 0, 0); // forget Natural Earth there
+    e.globalCompositeOperation = "destination-out";
+    e.drawImage(water.canvas, 0, 0, w, h); // the tiles less their water: the land
+    c.globalCompositeOperation = "source-over";
+    c.drawImage(exact, 0, 0);
+    cutRussia(c, mp);
+  }
+
   function landCanvas(polys, mp, w, h) {
     const b = mp.getBounds().pad(0.05);
     const cv = document.createElement("canvas");
@@ -194,16 +225,7 @@
     c.lineWidth = 1;
     c.stroke(path);
     c.filter = "none";
-    // No stations of ours in Russia: everything east of the border is cut away.
-    const east = new Path2D();
-    RUSSIA.forEach(([lat, lon], i) => {
-      const q = mp.latLngToContainerPoint([lat, lon]);
-      if (i) east.lineTo(q.x, q.y); else east.moveTo(q.x, q.y);
-    });
-    east.closePath();
-    c.globalCompositeOperation = "destination-out";
-    c.fill(east);
-    c.globalCompositeOperation = "source-over";
+    cutRussia(c, mp);
     return cv;
   }
 
@@ -438,19 +460,36 @@
       ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
+      const style = store.get("fw-snow-badge") || "a";
+      const fillOf = (p) => (diff ? diffRgb(p.v) : p.cm > 0 ? mapRgb(p.cm) : [226, 232, 240]);
+      const inkOn = (c) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 150 ? "#0b1220" : "#ffffff");
       for (const p of placed) {
         const dv = Math.round(p.v);
         const text = diff ? (dv > 0 ? `+${dv}` : dv < 0 ? `−${-dv}` : "±0") : `${p.cm}`;
-        const tw = Math.max(20, ctx.measureText(text).width + 11);
-        ctx.fillStyle = "rgba(8, 13, 26, 0.86)";
-        ctx.beginPath();
-        ctx.roundRect(p.x - tw / 2, p.y - 8.5, tw, 17, 8.5);
-        ctx.fill();
-        ctx.lineWidth = 1.6;
-        ctx.strokeStyle = ring(p);
-        ctx.stroke();
-        ctx.fillStyle = diff ? (dv >= 1 ? "#93c5fd" : dv <= -1 ? "#fdba74" : "#cbd5e1") : p.cm > 0 ? "#ffffff" : "#94a3b8";
-        ctx.fillText(text, p.x, p.y + 0.5);
+        let tw = Math.max(20, ctx.measureText(text).width + 11);
+        if (style === "d") { // the number alone, with a dark halo
+          ctx.font = "800 13px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = "rgba(8, 13, 26, 0.9)";
+          ctx.strokeText(text, p.x, p.y + 0.5);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(text, p.x, p.y + 0.5);
+          tw = ctx.measureText(text).width + 4;
+          ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+        } else {
+          const col = fillOf(p);
+          ctx.beginPath();
+          if (style === "c" && tw <= 24) { tw = 24; ctx.arc(p.x, p.y, 12, 0, 2 * Math.PI); } else ctx.roundRect(p.x - tw / 2, p.y - 8.5, tw, 17, 8.5);
+          ctx.fillStyle = style === "a" ? "rgba(8, 13, 26, 0.86)" : `rgb(${col.join(",")})`;
+          ctx.fill();
+          ctx.lineWidth = style === "c" ? 2 : 1.6;
+          ctx.strokeStyle = style === "a" ? ring(p) : style === "b" ? "rgba(8, 13, 26, 0.9)" : "#ffffff";
+          ctx.stroke();
+          ctx.fillStyle = style === "a"
+            ? (diff ? (dv >= 1 ? "#93c5fd" : dv <= -1 ? "#fdba74" : "#cbd5e1") : p.cm > 0 ? "#ffffff" : "#94a3b8")
+            : inkOn(col);
+          ctx.fillText(text, p.x, p.y + 0.5);
+        }
         // A small mark: above or below the usual for the day.
         if (!diff && p.normal != null && Math.abs(p.cm - p.normal) >= Math.max(3, 0.25 * p.normal)) {
           ctx.fillStyle = p.cm > p.normal ? "#7dd3fc" : "#fca5a5";
@@ -467,7 +506,15 @@
       // Natural Earth's land (about 1 km sharp) at every zoom. The drawn chart's water isn't
       // used: zoomed out it has holes where its blocks aren't fetched yet.
       const polys = await landPolys(api);
-      return { land: polys ? landCanvas(polys, mp, w, h) : null };
+      const land = polys ? landCanvas(polys, mp, w, h) : null;
+      // Zoomed in on Finnish waters, the coast comes from the drawn chart's own water (the
+      // skerries and all) where its data is already on the NAS; Natural Earth elsewhere.
+      const F = globalThis.FerryFields;
+      if (land && mp.getZoom() >= SHARP_Z && F?.waterMask) {
+        const water = await F.waterMask(mp, w, h, [59.3, 19, 66, 30]).catch(() => null);
+        if (water?.cover?.length) sharpen(land, water, mp, w, h);
+      }
+      return { land };
     };
 
     function nearest(latlng, mp) {

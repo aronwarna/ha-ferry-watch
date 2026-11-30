@@ -24,6 +24,9 @@ changed across Finland, Sweden and Norway as a whole, not station by station:
   ~1 km (which merged sea into land and dropped pieces of islands, as round Åland), and
   zoomed in its edge is blurred a little, as the outline is only good to a few hundred
   metres.
+- **Sharp coast in Finnish waters.** From zoom 9, where the drawn chart's data is on the
+  NAS, the snow is cut along the chart's own coastline, skerries and all; Natural Earth's
+  outline is used everywhere else.
 
 ## 0.78.3
 
