@@ -184,11 +184,16 @@
       }
     }
     c.fillStyle = "#000";
+    // Natural Earth's coast is only good to a few hundred metres: zoomed in, its edge is
+    // softened so it doesn't pretend to be sharper than it is.
+    const soft = Math.min(8, Math.max(0, (mp.getZoom() - 7) * 1.5));
+    if (soft) c.filter = `blur(${soft}px)`;
     c.fill(path);
     // The land comes cut on a grid: a hairline round each piece closes the seams.
     c.strokeStyle = "#000";
     c.lineWidth = 1;
     c.stroke(path);
+    c.filter = "none";
     // No stations of ours in Russia: everything east of the border is cut away.
     const east = new Path2D();
     RUSSIA.forEach(([lat, lon], i) => {

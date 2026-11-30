@@ -20,6 +20,10 @@ changed across Finland, Sweden and Norway as a whole, not station by station:
 - **The snow fill follows the real Russian border** (Natural Earth's border line, ~330
   points) instead of a rough hand-drawn one, so Finland's eastern edge is as smooth as
   Norway's coast.
+- **Coast at full detail, softened zoomed in.** The land outline is no longer rounded to
+  ~1 km (which merged sea into land and dropped pieces of islands, as round Åland), and
+  zoomed in its edge is blurred a little, as the outline is only good to a few hundred
+  metres.
 
 ## 0.78.3
 

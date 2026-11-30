@@ -1054,10 +1054,10 @@ def _abroad(ring: list[float]) -> bool:
     return (lat < 59.75 and 21.3 < lon < 28.5) or (lat < 57.75 and lon < 12.35) or lat < 55.3
 
 
-def land_outline(step: float = 0.01) -> str:
+def land_outline(step: float = 0.002) -> str:
     """Natural Earth's land (vchart's ne_base.json, 5-40°E 53-75°N) for the map layer to cut
     the snow field to: [[ring, ...], ...] with rings flat [lon, lat, ...] snapped to `step`
-    degrees (about 1 km; ~0.3 MB of JSON, ~80 kB gzipped). Lakes stay in: snow lies on their
+    degrees (Natural Earth's own 0.002°; ~0.3 MB of JSON, ~90 kB gzipped). Lakes stay in: snow lies on their
     ice."""
     from .vchart import NE_BASE_FILE
     data = json.loads(NE_BASE_FILE.read_text())
