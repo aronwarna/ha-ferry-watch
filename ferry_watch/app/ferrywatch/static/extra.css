@@ -1742,6 +1742,8 @@ body:has(#fw-updated) .sky-note { display: none; }
 .sw.band { height: 10px; background: rgba(148, 163, 184, 0.34); }
 .sw.band90 { height: 10px; background: rgba(148, 163, 184, 0.16); }
 .sw.dot { height: 0; border-top: 2px dotted #64748b; }
+.sw.est { height: 0; border-top: 2px dotted #e2e8f0; border-radius: 0; }
+.snow-note { margin: 0 0 6px; font-size: 12px; }
 .snow-x { margin-left: -2px; padding: 0 4px; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
 .snow-chart-wrap, .snow-stripes-wrap { overflow: hidden; }
 .snow-chart, .snow-bars, .snow-stripes { display: block; max-width: 100%; touch-action: pan-y; }

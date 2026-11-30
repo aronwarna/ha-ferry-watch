@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.79.1
+
+- **Snow history fills in between readings, clearly marked.** Some stations measured only
+  every week or two, or about twice a month in the 1970s and 80s. Höglekardalen is one,
+  and it showed as scattered dots. Now the station view fills the days between two
+  readings up to a month apart with a straight line. It does this only when both readings
+  had snow, or both had none. Between a bare and a snowy reading, the day the snow came is
+  unknown, so those days stay empty. Filled-in days are never shown as if measured:
+  - **Every winter:** a filled-in day is a thin line through the middle of its row, and a
+    measured day fills the whole row.
+  - **Through the winter:** filled-in stretches are dotted and measured ones solid.
+    Tapping one says "≈ N cm, filled in".
+  - **Winter by winter:** a partly filled-in winter has a striped bar, and tapping it says
+    how often the station measured that winter.
+  - **Records and usual:** the record line comes from real readings only. A note says how
+    many of the winters behind the usual were partly filled in.
+  - **Maps and Decades:** these use real readings only, as before.
+
 ## 0.79.0
 
 **Snow over the decades.** A new **Decades** tab in the Snow view shows how the snow has

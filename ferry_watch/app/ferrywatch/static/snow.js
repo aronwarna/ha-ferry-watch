@@ -895,16 +895,23 @@
       const H = width < 560 ? 230 : 300, L = 34, R = 10, T = 12, B = 24;
       const X = (d) => L + ((d - x0) / (x1 - x0)) * (width - L - R);
       const Y = (v) => T + (1 - v / ymax) * (H - T - B);
-      const path = (arr, from = x0, to = x1) => {
+      // skip: days left out of this path (filled-in days for the solid line); only: the
+      // filled-in days plus the readings either side (for the dashed line).
+      const path = (arr, skip = null, only = null) => {
         let s = "", pen = false;
-        for (let d = from; d <= to; d++) {
+        for (let d = x0; d <= x1; d++) {
           const v = arr[d];
-          if (v == null || v === MISSING) { pen = false; continue; }
+          const out = v == null || v === MISSING || (skip && skip[d])
+            || (only && !(only[d] || only[d - 1] || only[d + 1]));
+          if (out) { pen = false; continue; }
           s += `${pen ? "L" : "M"}${X(d).toFixed(1)},${Y(v).toFixed(1)}`;
           pen = true;
         }
         return s;
       };
+      lines.forEach((l) => { l.est = estMask(l.y); });
+      const stroke = (l, colour, width) => `<path d="${path(l.vals, l.est)}" fill="none" stroke="${colour}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round"/>`
+        + (l.est ? `<path d="${path(l.vals, null, l.est)}" fill="none" stroke="${colour}" stroke-width="${Math.max(1.2, width - 0.8)}" stroke-dasharray="2 4" stroke-linecap="round" opacity="0.85"/>` : "");
       const band = (lo, hi) => {
         let up = "", down = "";
         for (let d = x0; d <= x1; d++) {
@@ -945,8 +952,8 @@
         <path d="${path(n.rec)}" class="record"/>
         <path d="${path(n.p50)}" class="median"/>
         ${todayX}
-        ${lines.slice(1).map((l) => `<path d="${path(l.vals)}" fill="none" stroke="${l.colour}" stroke-width="${l.width}" stroke-linejoin="round" stroke-linecap="round"/>`).join("")}
-        ${area}<path d="${curPath}" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>${endLabel}
+        ${lines.slice(1).map((l) => stroke(l, l.colour, l.width)).join("")}
+        ${area}${stroke(lines[0], "#fff", 2.6)}${endLabel}
         <line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/>
         <rect class="hit" x="${L}" y="${T}" width="${width - L - R}" height="${H - T - B}" fill="transparent"/>
       </svg>`;
@@ -955,7 +962,9 @@
           <span><i class="sw line" style="background:#fff"></i>${seasonLabel(report.season)}</span>
           ${lines.slice(1).map((l, i) => `<span><i class="sw line" style="background:${COMPARE[i]}"></i>${l.label}<button type="button" class="snow-x" data-y="${l.y}" aria-label="Stop comparing ${l.label}">×</button></span>`).join("")}
           <span><i class="sw dash"></i>Usual</span><span><i class="sw band"></i>Middle half</span><span><i class="sw band90"></i>8 winters in 10</span><span><i class="sw dot"></i>Record</span>
-        </div>`;
+          ${lines.some((l) => l.est) ? '<span><i class="sw est"></i>Filled in between readings</span>' : ""}
+        </div>
+        ${n.filled ? `<p class="snow-note muted small">${n.filled} of the ${n.winters} winters behind the usual were partly filled in between readings. The record is from readings only.</p>` : ""}`;
       const quick = quickCompare();
       return { html: `<section class="snow-card"><div class="snow-card-head"><h3>This winter against the usual</h3><small>Usual = ${period || "all winters"}${n.winters ? `, ${n.winters} winters` : ""}</small></div>${legend}<div class="snow-chart-wrap">${svg}</div>${quick}</section>`,
         wire(el) {
@@ -968,7 +977,7 @@
             cross.setAttribute("x1", X(d)); cross.setAttribute("x2", X(d)); cross.setAttribute("visibility", "visible");
             const rows = lines.map((l, i) => {
               const v = l.vals[d];
-              return v == null || v === MISSING ? "" : `<div><i style="background:${i ? COMPARE[i - 1] : "#fff"}"></i>${esc(i ? l.label : seasonLabel(l.y))}<b>${v} cm</b></div>`;
+              return v == null || v === MISSING ? "" : `<div><i style="background:${i ? COMPARE[i - 1] : "#fff"}"></i>${esc(i ? l.label : seasonLabel(l.y))}<b>${l.est?.[d] ? `≈${v} cm <span class="muted">filled in</span>` : `${v} cm`}</b></div>`;
             }).join("");
             const usual = n.p50[d] != null ? `<div class="muted"><i class="dash"></i>Usual<b>${Math.round(n.p50[d])} cm</b></div><div class="muted">8 in 10: ${Math.round(n.p10[d])}–${Math.round(n.p90[d])} cm</div>` : "";
             const rec = n.rec[d] != null ? `<div class="muted">Record ${n.rec[d]} cm (${yearOf(n.rec_y[d], d)})</div>` : "";
@@ -1004,6 +1013,18 @@
       render();
     }
 
+    // Days filled in between two readings (not measured themselves), per winter.
+    function estMask(y) {
+      const r = (report.est || []).find((e) => e[0] === y);
+      if (!r) return null;
+      const m = new Uint8Array(365);
+      for (const [a, b] of r[1]) m.fill(1, a, b + 1);
+      return m;
+    }
+    function estimated(y, d) {
+      return !!estMask(y)?.[d];
+    }
+
     // Every winter as one stripe, newest on top.
     function stripes(width) {
       const rows = report.depth.slice().reverse();
@@ -1011,7 +1032,7 @@
       const L = 40, R = 8, T = 18;
       const rowH = rows.length > 50 ? (width < 560 ? 4 : 5) : 7;
       const H = T + rows.length * rowH + 4;
-      return { html: `<section class="snow-card"><div class="snow-card-head"><h3>Every winter since ${report.depth[0]?.[0] ?? ""}</h3><small>One line a winter, October to May, coloured by the depth. Tap a winter to compare it.</small></div>
+      return { html: `<section class="snow-card"><div class="snow-card-head"><h3>Every winter since ${report.depth[0]?.[0] ?? ""}</h3><small>One line a winter, October to May, coloured by the depth. A thin line marks days filled in between two readings, not measured. Tap a winter to compare it.</small></div>
           <div class="snow-stripes-wrap"><canvas class="snow-stripes" style="width:${width}px;height:${H}px"></canvas></div>
           <div class="snow-scale"><span>Bare</span><i style="background:${GRADIENT}"></i><span>1 m+</span></div></section>`,
         wire(el) {
@@ -1025,11 +1046,19 @@
           ctx.textBaseline = "middle";
           MONTH_DOS.forEach((d, m) => { if (d >= x0 && d <= x1) ctx.fillText(MONTHS[m], L + (d - x0) * cw + 2, 8); });
           rows.forEach(([y, vals], r) => {
-            const top = T + r * rowH;
+            const top = T + r * rowH, full = rowH - (rowH > 4 ? 1 : 0.5);
+            const em = estMask(y);
             for (let d = x0; d <= x1; d++) {
               const v = vals[d];
               ctx.fillStyle = v === MISSING || v == null ? "rgba(148,163,184,0.10)" : depthColour(v);
-              ctx.fillRect(L + (d - x0) * cw, top, cw + 0.6, rowH - (rowH > 4 ? 1 : 0.5));
+              if (em?.[d] && v !== MISSING) {
+                // Filled in, not measured: a thin line through the middle of the row.
+                ctx.fillStyle = "rgba(148,163,184,0.10)";
+                ctx.fillRect(L + (d - x0) * cw, top, cw + 0.6, full);
+                ctx.fillStyle = depthColour(v);
+                const th = Math.max(1, Math.round(full * 0.34));
+                ctx.fillRect(L + (d - x0) * cw, top + (full - th) / 2, cw + 0.6, th);
+              } else ctx.fillRect(L + (d - x0) * cw, top, cw + 0.6, full);
             }
             const ci = compare.indexOf(y);
             if (y === report.season || ci >= 0) {
@@ -1064,7 +1093,9 @@
             const p = pick(ev);
             if (!p) { tip.hidden = true; return; }
             const s = report.seasons.find((q) => q.y === p.y);
-            showTip(ev, `<strong>${dosLabel(p.d)} ${yearOf(p.y, p.d)}</strong><div>${p.v === MISSING || p.v == null ? "Not measured" : `${p.v} cm`}</div>${s?.days != null ? `<div class="muted">${seasonLabel(p.y)}: ${s.days} snow days, max ${s.max} cm</div>` : ""}`);
+            const est = estimated(p.y, p.d);
+            const often = s?.sparse ? `<div class="muted">Measured about every ${Math.round(s.sparse)} days that winter</div>` : "";
+            showTip(ev, `<strong>${dosLabel(p.d)} ${yearOf(p.y, p.d)}</strong><div>${p.v === MISSING || p.v == null ? "Not measured" : est ? `≈${p.v} cm <span class="muted">filled in between readings, not measured</span>` : `${p.v} cm`}</div>${s?.days != null ? `<div class="muted">${seasonLabel(p.y)}: ${s.days} snow days, max ${s.max} cm</div>` : ""}${often}`);
           });
           cv.addEventListener("pointerleave", () => { tip.hidden = true; });
           cv.addEventListener("click", (ev) => { const p = pick(ev); if (p) toggleCompare(p.y); });
@@ -1101,11 +1132,18 @@
       const trendAt = (y) => Math.max(0, my + slope * (y - mx));
       const maxV = Math.max(...all.map(m.get)) || 1;
       const colour = (v) => (metric === "max" || metric === "djf" ? depthColour(v) : depthColour((v / maxV) * 100));
+      // Winters partly filled in between readings: striped, outlined, not solid.
+      const defs = [];
       const rects = all.map((s) => {
         const v = m.get(s);
         const h = Math.max(1, Y(0) - Y(v));
-        return `<rect x="${(X(s.y) + 0.5).toFixed(1)}" y="${(Y(0) - h).toFixed(1)}" width="${Math.max(1, bw - 1.2).toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(2, bw / 3).toFixed(1)}" fill="${colour(v)}" data-y="${s.y}"/>`;
+        const at = `x="${(X(s.y) + 0.5).toFixed(1)}" y="${(Y(0) - h).toFixed(1)}" width="${Math.max(1, bw - 1.2).toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(2, bw / 3).toFixed(1)}" data-y="${s.y}"`;
+        if (!s.sparse) return `<rect ${at} fill="${colour(v)}"/>`;
+        const id = `snow-hatch-${s.y}`;
+        defs.push(`<pattern id="${id}" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="rgba(11,18,32,0.6)"/><rect width="1.6" height="4" fill="${colour(v)}"/></pattern>`);
+        return `<rect ${at} fill="url(#${id})" stroke="${colour(v)}" stroke-width="0.8"/>`;
       }).join("");
+      const anySparse = all.some((s) => s.sparse);
       const curBar = cur && m.get(cur) != null ? `<rect x="${X(cur.y) + 0.5}" y="${Y(m.get(cur))}" width="${Math.max(1, bw - 1.2)}" height="${Math.max(1, Y(0) - Y(m.get(cur)))}" fill="none" stroke="#fff" stroke-dasharray="2 2" data-y="${cur.y}"/>` : "";
       const ticks = [0, ymax / 2, ymax].map((v) => `<line x1="${L}" x2="${width - R}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${L - 6}" y="${Y(v) + 4}" class="ytick">${Math.round(v)}</text>`).join("");
       const decades = [];
@@ -1116,10 +1154,10 @@
       const tr = report.trend;
       const then = metric === "days" && tr.then != null ? ` 1961–89 the average was ${tr.then} days; the last ten winters ${tr.recent}.` : "";
       const seg = Object.entries(METRICS).map(([k, v]) => `<button type="button" data-m="${k}" aria-pressed="${k === metric}">${v.label}</button>`).join("");
-      const svg = `<svg class="snow-bars" viewBox="0 0 ${width} ${H}" width="${width}" height="${H}" role="img" aria-label="${esc(m.label)} each winter">${ticks}${ref}${rects}${curBar}
+      const svg = `<svg class="snow-bars" viewBox="0 0 ${width} ${H}" width="${width}" height="${H}" role="img" aria-label="${esc(m.label)} each winter"><defs>${defs.join("")}</defs>${ticks}${ref}${rects}${curBar}
         <line x1="${X(y0) + bw / 2}" x2="${X(y1 - 1) + bw / 2}" y1="${Y(trendAt(y0))}" y2="${Y(trendAt(y1 - 1))}" class="trend"/>${decades.join("")}</svg>`;
       return { html: `<section class="snow-card"><div class="snow-card-head"><h3>Winter by winter</h3><div class="segmented snow-metric" role="group" aria-label="Measure">${seg}</div></div>
-          <p class="snow-sentence"><strong>${sentence}</strong>${then} <span class="muted">${esc(m.note)}. Dashed: the trend; thin line: the 1991–2020 average.</span></p>${svg}</section>`,
+          <p class="snow-sentence"><strong>${sentence}</strong>${then} <span class="muted">${esc(m.note)}. Dashed: the trend; thin line: the 1991–2020 average.${anySparse ? " Striped: winters partly filled in between readings (the station measured only now and then)." : ""}</span></p>${svg}</section>`,
         wire(el) {
           el.querySelectorAll(".snow-metric button").forEach((b) => b.addEventListener("click", () => { metric = b.dataset.m; store.set("fw-snow-metric", metric); render(); }));
           const svgEl = el.querySelector(".snow-bars");
@@ -1130,7 +1168,7 @@
             const s = report.seasons.find((q) => q.y === y);
             if (!s || m.get(s) == null) { tip.hidden = true; return; }
             const extra = [s.first != null ? `First snow ${dosLabel(s.first)}` : null, s.last != null ? `last ${dosLabel(s.last)}` : null].filter(Boolean).join(", ");
-            showTip(ev, `<strong>${seasonLabel(y)}${y === report.season ? " (so far)" : ""}</strong><div>${esc(m.label)}<b>${Math.round(m.get(s))} ${m.unit}</b></div>${extra ? `<div class="muted">${extra}</div>` : ""}${s.ok ? "" : '<div class="muted">Some days not measured</div>'}`);
+            showTip(ev, `<strong>${seasonLabel(y)}${y === report.season ? " (so far)" : ""}</strong><div>${esc(m.label)}<b>${Math.round(m.get(s))} ${m.unit}</b></div>${extra ? `<div class="muted">${extra}</div>` : ""}${s.ok ? "" : '<div class="muted">Some days not measured</div>'}${s.sparse ? `<div class="muted">Partly filled in: measured about every ${Math.round(s.sparse)} days</div>` : ""}`);
           };
           svgEl.addEventListener("pointermove", show);
           svgEl.addEventListener("pointerleave", () => { tip.hidden = true; });
