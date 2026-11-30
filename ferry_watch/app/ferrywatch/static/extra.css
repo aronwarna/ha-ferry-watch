@@ -1792,3 +1792,21 @@ body:has(#fw-updated) .sky-note { display: none; }
   .snow-records { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 body.snow-open .leaflet-control-container { visibility: hidden; }
+.snow-norway { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(148, 163, 184, 0.22); background: rgba(15, 23, 42, 0.55); font-size: 13px; }
+.snow-norway span { color: #cbd5e1; }
+.snow-norway a { color: #93c5fd; }
+.snow-norway-row { display: flex; gap: 8px; }
+.snow-norway input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 10px; background: #0b1220; color: var(--text); font: inherit; }
+.snow-norway button { padding: 7px 14px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; cursor: pointer; }
+.snow-pick-list li.snow-pick-from { cursor: default; color: var(--muted); font-size: 12px; padding: 4px 8px; }
+.snow-pick-list li.snow-pick-from:hover { background: none; }
+.snow-today.far .name { display: grid; white-space: normal; }
+.snow-today .name small { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.snow-today .cm small { white-space: nowrap; }
+.snow-map-controls { display: grid; gap: 8px; margin-top: 8px; }
+.snow-map-controls .segmented { border: 1px solid var(--border); border-radius: 12px; }
+.snow-map-controls .segmented button { flex: 1; font-size: 13px; min-height: 30px; }
+.snow-map-day { display: flex; align-items: center; gap: 6px; }
+.snow-map-day input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--text); font: inherit; }
+.snow-map-day button { min-width: 34px; min-height: 32px; border: 1px solid var(--border); border-radius: 10px; background: transparent; cursor: pointer; font-size: 16px; }
+.snow-map-day .snow-map-now { font-size: 13px; padding: 0 10px; }
