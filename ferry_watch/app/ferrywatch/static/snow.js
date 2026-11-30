@@ -460,7 +460,7 @@
       ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const style = store.get("fw-snow-badge") || "a";
+      const style = store.get("fw-snow-badge") || "c";
       const fillOf = (p) => (diff ? diffRgb(p.v) : p.cm > 0 ? mapRgb(p.cm) : [226, 232, 240]);
       const inkOn = (c) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 150 ? "#0b1220" : "#ffffff");
       for (const p of placed) {

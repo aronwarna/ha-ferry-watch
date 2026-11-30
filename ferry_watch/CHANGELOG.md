@@ -14,9 +14,9 @@ changed across Finland, Sweden and Norway as a whole, not station by station:
 - The maps blend the stations the same way as the map layer, cut to land. A station
   counts for a decade with at least 4 fully measured winters in it. Worked out on the NAS
   once a day from the saved history (a few seconds), nothing new is downloaded.
-- **One marker per station on the snow map.** The depth badge now sits right on the
-  station (ringed in its snow colour) instead of a badge above a dot; stations crowded
-  out of a label keep a small dot.
+- **One marker per station on the snow map.** The depth now sits right on the station
+  as a dot filled with its snow colour and a white outline, instead of a badge above a
+  dot; stations crowded out of a label keep a small dot.
 - **The snow fill follows the real Russian border** (Natural Earth's border line, ~330
   points) instead of a rough hand-drawn one, so Finland's eastern edge is as smooth as
   Norway's coast.
