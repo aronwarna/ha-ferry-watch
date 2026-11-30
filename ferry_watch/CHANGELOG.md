@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.79.3
+## 0.79.4
 
 - **Sea ice: every winter since 2017.** The calendar now goes back to November 2017, where
   the ice services' open ice charts begin. Pick any day and its winter goes on the play bar.
@@ -10,6 +10,17 @@
   any day then opens from the NAS's own copy. The month listings are kept on disk too.
 - A day still being downloaded no longer leaves the map blank: its tiles are asked for
   again until they're ready, without moving the bar.
+
+## 0.79.3
+
+- **Snow depth on the Decades maps.** A switch at the top of Decades picks what the maps
+  show:
+  - **Snow days:** as before.
+  - **Midwinter depth:** the average depth from December to February.
+  - **Deepest:** each winter's deepest snow, averaged over the decade.
+
+  Then and now shows the change in cm (orange less, blue more), and the sentence and
+  tooltips follow the choice. All three use measured readings only.
 
 ## 0.79.2
 
