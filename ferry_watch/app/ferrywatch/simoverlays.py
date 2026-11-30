@@ -344,6 +344,9 @@ async def fake_icemap_get(url: str) -> bytes:
         return json.dumps({"data": [{"key": stem, "link": [{"href": href, "type": "application/zip"}]}]}).encode()
     days = []
     for d in range(1, _cal.monthrange(year, month)[1] + 1):
+        # As SMHI: early and late in the winter only twice a week (Monday, Thursday).
+        if month in (11, 5) and _cal.weekday(year, month, d) not in (0, 3):
+            continue
         if _cal.timegm((year, month, d, 12, 0, 0, 0, 0, 0)) <= now - 3600:
             days.append({"key": str(d)})
     return json.dumps({"day": days}).encode()

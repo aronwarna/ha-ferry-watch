@@ -14,7 +14,7 @@ from typing import Any
 import aiohttp
 from aiohttp import web
 
-from . import __version__, diagnostics, memory
+from . import __version__, diagnostics, memory, stalls
 from .ais import DigitrafficFeed
 from .aircraft import AircraftWatcher
 from .airhistory import AircraftHistory
@@ -128,6 +128,8 @@ class FerryWatch:
         self.tiles: TileCache | None = None
         self.satellite: Satellite | None = None
         self.recent = None  # RecentSatellite (recentsat.py): Sentinel-2 by day
+        self.snow = None  # SnowHistory (snow.py): station snow depth since 1959
+        self.climate = None  # ClimateHistory (climate.py): temperature, rain, wind as far back as open data goes
         self.maps: MapSources | None = None
         self.buildings: Buildings | None = None
         self.here: Here | None = None
@@ -240,6 +242,28 @@ class FerryWatch:
         self.reserves = Reserves(DATA_DIR / "reserves", self.session, fake_reserves, fake_syke)
         # Trips from ben's own Garmin plotter (GPX uploads); backed up with Home Assistant.
         self.logbook = Logbook(DATA_DIR / "logbook.db", self.harbours)
+        # Snow depth history of the Finnish and Swedish stations, and its map layer.
+        from . import snow
+        fake_snow = None
+        if os.environ.get("FW_SIMULATE") == "1":
+            from .simsnow import fake_get as fake_snow
+        snow_today = None
+        if fake_snow and os.environ.get("FW_FAKE_SNOW_TODAY"):  # e.g. 2026-02-10, to see a snowy day
+            from .simsnow import sim_today as snow_today
+        self.snow = snow.SnowHistory(DATA_DIR / "snow", self.session, fake_snow, today=snow_today,
+                                     pace=0.01 if fake_snow else 1.0,
+                                     frost_key=lambda: self.store.kv_get("frost_client_id", ""))
+        snow.register(self.overlays, self.snow)
+        # Climate history (temperature, rain, frost, heat, wind, sunshine) and its map layer.
+        # It fetches FMI's daily numbers for the snow history too, so they come once.
+        from . import climate
+        fake_climate = None
+        if os.environ.get("FW_SIMULATE") == "1":
+            from .simclimate import fake_get as fake_climate
+        self.climate = climate.ClimateHistory(DATA_DIR / "climate", self.session, fake_climate, today=snow_today,
+                                              pace=0.01 if fake_climate else 1.0, snow=self.snow)
+        self.snow.fmi_fed_by = self.climate
+        climate.register(self.overlays, self.climate)
         mml_key = "simulated" if fake_chart else self.store.kv_get("mml_api_key", "")
         self.vchart = VectorChart(DATA_DIR / "vchart", self.session, fake_chart, mml_key)
         self.vchart.set_foreign(self.store.kv_get("vchart_foreign", True))
@@ -324,6 +348,8 @@ class FerryWatch:
         self.tasks.append(asyncio.create_task(self._overlay_pruning()))
         self.tasks.append(asyncio.create_task(self.ports.run()))
         self.tasks.append(asyncio.create_task(self.ice.run()))
+        self.tasks.append(asyncio.create_task(self.snow.run()))
+        self.tasks.append(asyncio.create_task(self.climate.run()))
         self.tasks.append(asyncio.create_task(self.outlook.run()))
         self.tasks.append(asyncio.create_task(self.outlook.run_log()))
         self.tasks.append(asyncio.create_task(self._while_panel_open(self._weather_tick)))
@@ -601,6 +627,7 @@ class FerryWatch:
                 "color": ship["color"],
                 "next_passage": self.predictor.get(ship["mmsi"]),
                 "alerts": self.store.alerts_on(ship["mmsi"]),
+                "last_passage": self.store.latest_passage(ship["mmsi"]),
                 "photo": self.photos.public_info(ship["mmsi"]) if self.photos else None,
             })
         fleet_ships = []
@@ -618,6 +645,8 @@ class FerryWatch:
             "version": __version__,
             "now": time.time(),
             "ships": ships,
+            # The last day and a half off Porkkala (the panel picks out today's).
+            "recent_passages": self.store.passages_since(int(time.time()) - 36 * 3600),
             "feed": feed,
             "port_calls": self.ports.status(),
             "simulated": os.environ.get("FW_SIMULATE") == "1",
@@ -633,6 +662,8 @@ class FerryWatch:
             "memory_mb": memory.rss_mb(),
             "memory": memory.breakdown(self),
             "alerts": self.alert_settings(),
+            "snow": self.snow.progress() if self.snow else None,
+            "climate": self.climate.progress() if self.climate else None,
             "aircraft": {
                 "enabled": self.aircraft_enabled,
                 "flights_stored": self.air_history.count(),
@@ -796,6 +827,7 @@ async def main() -> None:
     )
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
     logging.getLogger().addHandler(diagnostics.RING)  # the latest warnings, for Copy diagnostics
+    stalls.WATCH.start(asyncio.get_running_loop())
     fw = FerryWatch(options)
     await fw.start()
     stop = asyncio.Event()

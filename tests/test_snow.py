@@ -1,0 +1,210 @@
+"""Snow history: parsing FMI and SMHI, a winter's numbers, the usual, and the collector on
+made-up answers."""
+
+import asyncio
+from array import array
+from datetime import date
+
+from ferrywatch import simsnow, snow
+
+# SMHI's CSV as it comes (station 98230, checked 2026-11-29), shortened.
+SMHI_CSV = """Stationsnamn;Stationsnummer;Stationsnät;Mäthöjd (meter över marken)
+Stockholm-Observatoriekullen A;98230;SMHIs stationsnät;0.0
+
+Parameternamn;Beskrivning;Enhet
+Snödjup;momentanvärde, 1 gång/dygn, kl 06;meter
+
+Tidsperiod (fr.o.m);Tidsperiod (t.o.m);Höjd (meter över havet);Latitud (decimalgrader);Longitud (decimalgrader)
+2025-02-01 00:00:00;2026-11-28 14:20:37;43.133;59.3417;18.0549
+
+Datum;Tid (UTC);Snödjup;Kvalitet;;Tidsutsnitt:
+2025-02-07;06:00:00;0.00;G;;Kvalitetskontrollerade historiska data (utom de senaste 3 mån)
+2025-02-08;06:00:00;0.12;G;;Tidsperiod (fr.o.m.) = 2025-02-01 00:00:00 (UTC)
+2025-02-09;06:00:00;;G;;
+2025-02-10;06:00:00;0.155;Y;;
+"""
+
+
+def test_days_and_seasons():
+    assert snow.day_index(date(1950, 7, 1)) == 0
+    assert snow.season_of(date(2026, 2, 1)) == 2025
+    assert snow.season_of(date(2025, 7, 1)) == 2025
+    assert snow.dos_of(date(2026, 1, 1)) == 184
+    assert snow.dos_of(date(2024, 2, 29)) == snow.dos_of(date(2024, 2, 28))
+    days = snow.season_days(2023)  # 2024 is a leap year: 29 Feb left out
+    assert len(days) == 365 and snow.day_of(days[-1]) == date(2024, 6, 30)
+    assert snow.dos_label(184) == "1 Jan"
+
+
+def test_smhi_csv():
+    got = snow.parse_smhi_csv(SMHI_CSV)
+    assert got == {snow.day_index(date(2025, 2, 7)): 0, snow.day_index(date(2025, 2, 8)): 12,
+                   snow.day_index(date(2025, 2, 10)): 16}
+
+
+def test_fmi_parse_no_snow_is_zero():
+    text = simsnow._fmi([("starttime", "2025-12-30T00:00:00Z"), ("endtime", "2026-01-02T00:00:00Z")])
+    sites, series = snow.parse_fmi(text)
+    assert 100971 in sites and sites[100971][0] == "Helsinki Kaisaniemi"
+    vals = list(series[100971].values())
+    assert len(vals) >= 3 and min(vals) >= 0  # -1 (no snow) became 0
+
+
+def test_season_stats():
+    vals = [snow.MISSING] * 365
+    for d in range(92, 304):
+        vals[d] = 0
+    for d in range(150, 200):
+        vals[d] = 10 + (d - 150)  # 10..59 cm
+    vals[260] = 3  # a late dusting
+    s = snow.season_stats(vals, 2000)
+    assert s["days"] == 51 and s["max"] == 59 and s["max_d"] == 199
+    assert s["first"] == 150 and s["last"] == 260 and s["cover"] == [150, 199]
+    assert s["ok"] and s["d25"] == 35
+    # Not over yet: no last day.
+    assert snow.season_stats(vals, 2000, today_dos=170)["last"] is None
+
+
+def test_longest_run_bridges_short_gaps():
+    vals = [0] * 10 + [5] * 10 + [snow.MISSING] * 3 + [5] * 10 + [0] * 5
+    assert snow._longest_run(vals) == (10, 32)
+
+
+def test_pick_smhi_joins_closed_neighbours():
+    listing = simsnow._smhi_list()
+    picked = snow.pick_smhi(listing, 1.79e9)
+    sthlm = next(p for p in picked if p["id"] == 98230)
+    assert 98210 in sthlm["donors"]
+    assert all(p["id"] != 98210 for p in picked)  # closed stations never stand alone
+
+
+def test_collector_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.setenv("FW_FAKE_SNOW_TODAY", "2026-02-12")
+    monkeypatch.setattr(snow, "FMI_FROM", date(1985, 7, 1))
+    monkeypatch.setattr(simsnow, "FI", simsnow.FI[:6] + simsnow.FI[-2:])
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=simsnow.sim_today)
+
+    async def go():
+        await s.refresh_recent()
+        await s.smhi_catalogue()
+        while await s.fmi_backfill_step() or await s.smhi_backfill_step():
+            pass
+
+    asyncio.run(go())
+    assert s.progress()["fmi"] == 1.0 and s.progress()["smhi"] == 1.0
+    listed = s.stations()["stations"]
+    assert any(r["k"] == "fi100971" and "cm" in r and "u" in r for r in listed)
+    assert any(r["k"] == "fi102035" for r in listed)  # Utsjoki, far north
+    assert any(r["k"] == "se180940" for r in listed)  # Kiruna
+    rep = s.station("fi100971")
+    assert rep["season"] == 2025 and rep["today"] is not None
+    assert rep["normal"]["period"] == [1991, 2020] and len(rep["normal"]["p50"]) == 365
+    assert rep["records"]["deepest"]["cm"] > 0
+    assert rep["depth"][-1][0] == 2025
+    # Stockholm's new station reaches back through the old one.
+    se = s.station("se98230")
+    assert se["seasons"][0]["y"] <= 1960
+    run = s.map_run()
+    assert len(run["points"]) == len(run["info"]["keys"]) == len(run["values"][str(run["times"][-1])])
+    assert len(run["times"]) == snow.MAP_DAYS
+
+
+def test_fmi_window_halves_when_refused(tmp_path):
+    import aiohttp
+
+    async def refuse(url, params=None):
+        p = dict(params)
+        if (date.fromisoformat(p["endtime"][:10]) - date.fromisoformat(p["starttime"][:10])).days > 50:
+            raise aiohttp.ClientResponseError(None, (), status=400, message="Too long time interval")
+        return simsnow._fmi(params)
+
+    s = snow.SnowHistory(tmp_path, None, refuse, today=lambda: date(2026, 2, 12))
+    for _ in range(4):
+        asyncio.run(s.fmi_backfill_step())
+    assert s.state["fi_windows"]["south"] <= 50 and s.state["fi_backs"].get("south")
+
+
+def test_old_state_keeps_the_south_and_adds_lapland(tmp_path):
+    """0.76.0 had fetched only the south: that stays done, Lapland is fetched next."""
+    import json
+    (tmp_path / "state.json").write_text(json.dumps({"fi_back": "1959-07-01", "fi_window": 91}))
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=lambda: date(2026, 2, 12))
+    asked = []
+
+    async def spy(url, params=None):
+        asked.append(dict(params)["bbox"])
+        return simsnow._fmi(params)
+
+    s.get = spy
+    assert asyncio.run(s.fmi_backfill_step())
+    assert asked == [snow.FMI_BANDS["north"]]
+    assert s.state["fi_backs"]["south"] == "1959-07-01" and "fi_back" not in s.state
+    assert any(m["n"] == "Sodankylä Tähtelä" for m in s.cat.values())
+    assert s.progress()["fmi"] < 1
+
+
+def test_put_keeps_and_fills(tmp_path):
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get)
+    s.cat["fi1"] = {"k": "fi1", "src": "fmi", "id": 1, "n": "x", "lat": 60, "lon": 24}
+    s.put("fi1", {10: 5, 12: 7})
+    s.put("fi1", {10: 9, 11: 3}, fill_only=True)
+    arr = s.series("fi1")
+    assert list(arr[10:13]) == [5, 3, 7] and arr[0] == snow.MISSING
+    assert isinstance(arr, array)
+
+
+def test_norway_with_a_client_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(simsnow, "NO", simsnow.NO[:2])
+    key = {"v": ""}
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=lambda: date(2026, 2, 12), frost_key=lambda: key["v"], pace=0)
+    assert s.progress()["met_key"] is False and not asyncio.run(s.frost_backfill_step())
+    key["v"] = "abc"
+    s.set_frost_key()
+
+    async def go():
+        await s.frost_catalogue()
+        while await s.frost_backfill_step():
+            pass
+        await s._frost_recent()
+
+    asyncio.run(go())
+    p = s.progress()
+    assert p["met_key"] is True and p["met"] == 1.0 and p["met_stations"] == len(simsnow.NO)
+    rep = s.station("no18700")
+    assert rep["station"]["src"] == "met" and rep["seasons"][0]["y"] <= 1951 and rep["today"] is not None
+
+
+def test_parse_frost_and_pick():
+    listing = {"data": [{"sourceId": "SN18700:0", "referenceTime": "2020-01-02T06:00:00.000Z",
+                         "observations": [{"elementId": "surface_snow_thickness", "value": -1}, {"elementId": "x", "value": 9}]},
+                        {"sourceId": "SN18700:0", "referenceTime": "2020-01-03T06:00:00.000Z",
+                         "observations": [{"elementId": "surface_snow_thickness", "value": 14.0}]}]}
+    got = snow.parse_frost(listing)
+    assert got == {18700: {snow.day_index(date(2020, 1, 2)): 0, snow.day_index(date(2020, 1, 3)): 14}}
+    sources = {"data": [
+        {"id": "SN1", "name": "OLD", "geometry": {"coordinates": [10.7, 59.9]}, "validFrom": "1950-01-01T00:00:00.000Z"},
+        {"id": "SN2", "name": "NEW", "geometry": {"coordinates": [10.75, 59.91]}, "validFrom": "2000-01-01T00:00:00.000Z"},
+        {"id": "SN3", "name": "GONE", "geometry": {"coordinates": [20.0, 69.0]}, "validFrom": "1950-01-01T00:00:00.000Z",
+         "validTo": "1990-01-01T00:00:00.000Z"},
+        {"id": "SN4", "name": "SVALBARD", "geometry": {"coordinates": [15.5, 78.2]}, "validFrom": "1950-01-01T00:00:00.000Z"}]}
+    picked = snow.pick_frost(sources, 1.79e9)
+    assert [p["id"] for p in picked] == [1] and picked[0]["name"] == "Old"
+
+
+def test_fmi_fed_by_another_collector(tmp_path):
+    """Climate asks FMI's daily query once and hands the snow over: snow asks FMI for nothing."""
+    asked = []
+
+    async def spy(url, params=None, auth=None):
+        asked.append(url)
+        return ""
+
+    s = snow.SnowHistory(tmp_path, None, spy, today=lambda: date(2026, 2, 12))
+    s.fmi_fed_by = object()
+    assert asyncio.run(s.fmi_backfill_step()) is False
+    i = snow.day_index(date(2026, 2, 10))
+    n = s.feed_fmi({100971: ("Helsinki Kaisaniemi", 60.17, 24.94)}, {100971: {i: 12}},
+                   band="south", back=date(2025, 7, 1))
+    assert n and s.series("fi100971")[i] == 12 and s.cat["fi100971"]["n"] == "Helsinki Kaisaniemi"
+    assert s.state["fi_backs"]["south"] == "2025-07-01"
+    assert not [u for u in asked if u == snow.FMI_WFS]

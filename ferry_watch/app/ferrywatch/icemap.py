@@ -27,6 +27,7 @@ import io
 import json
 import logging
 import math
+import os
 import struct
 import time
 import zipfile
@@ -44,7 +45,7 @@ BASE = "https://opendata-download-icemap.smhi.se/api/version/latest"
 ATTRIBUTION = "Ice chart: SMHI and FMI ice services (SMHI open data, CC BY 4.0)"
 TIMEOUT = 60
 FILE_REV = 1  # bump when what's kept of a day changes: kept days are read again
-KEEP_DAYS = 40
+KEEP_DAYS = 240  # days kept on disk (a whole winter; ~0.2-1 MB each), the least used go first
 LIST_REFRESH = 3 * 3600  # s the listing of the current month is reused
 
 # Outline detail kept: full (closer in) and simplified for zoomed-out tiles (degrees).
@@ -635,7 +636,7 @@ class IceMaps:
 
     def prune(self) -> None:
         try:
-            files = sorted(p for p in self.dir.glob("*.json.gz"))
+            files = sorted(self.dir.glob("*.json.gz"), key=lambda p: p.stat().st_mtime)
         except OSError:
             return
         for old in files[:-KEEP_DAYS]:
@@ -661,6 +662,7 @@ def ice_km2(d: Day) -> float:
 def _read_kept(path: Path) -> dict[str, Any] | None:
     try:
         data = json.loads(gzip.decompress(path.read_bytes()))
+        os.utime(path)  # used: kept longest
     except (OSError, ValueError, EOFError):
         return None
     return data if data.get("rev") == FILE_REV else None

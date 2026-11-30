@@ -11,6 +11,7 @@
   else root.FerryOverlays = api;
 })(typeof self !== "undefined" ? self : this, () => {
   "use strict";
+  const fwFormat = globalThis.fwFormat || ((locale, opts) => new Intl.DateTimeFormat(locale || undefined, opts));
 
   // --- time maths --------------------------------------------------------------------
 
@@ -60,13 +61,13 @@
     const d = new Date(ts * 1000);
     if (daily) {
       const sameYear = new Date(now * 1000).getFullYear() === d.getFullYear();
-      return { clock: d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }), timeZone: "UTC" }),
+      return { clock: fwFormat("en-GB", { weekday: "short", day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }), timeZone: "UTC" }).format(d),
         rel: Math.abs(ts - now) < 86400 ? "today" : relative(ts - now) };
     }
-    const clock = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+    const clock = fwFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
     const today = new Date(now * 1000).toDateString() === d.toDateString();
     return {
-      clock: today ? clock : `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${clock}`,
+      clock: today ? clock : `${fwFormat("en-GB", { weekday: "short" }).format(d)} ${clock}`,
       rel: relative(ts - now),
     };
   }
@@ -125,11 +126,14 @@
     bolt: '<path d="M13 2 5 13h6l-1 9 8-11h-6z"/>',
     ice: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 3l3 3 3-3M9 21l3-3 3 3"/>',
     radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6-6"/>',
+    snow: '<path d="M12 2v20M4 6.5l16 11M4 17.5l16-11M9.5 3.5 12 6l2.5-2.5M9.5 20.5 12 18l2.5 2.5M3 10l3.5.5L5 7.5M21 14l-3.5-.5 1.5 3"/>',
+    climate: '<path d="M4 20V10M8 20V7M12 20v-6M16 20V5M20 20V9"/>',
   };
   const layerIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${LAYER_ICONS[name] || LAYER_ICONS.cloud}</svg>`;
   const ICON_OF = { "rain-radar": "radar", "sea-ice": "ice", "ice-chart": "ice", wind: "wind" };
 
   const LOAD_WAIT = 4000; // ms playing waits at most for the next frame's tiles
+  const DAY_WAIT = 15000; // the same for a day layer drawn on the NAS
   const LAST_HOLD = 1200; // ms the last frame stays up before playing starts over
   const MIN_REFRESH = 60; // s between time list refreshes while an overlay is on
 
@@ -276,7 +280,9 @@
       const times = e.ov.times || [];
       if (!e.ov.pickable || e.ov.static || !times.length) return times;
       const [a, b] = winterOf(pickFor(e));
-      const win = times.filter((ts) => ts >= a && ts < b);
+      // Days the NAS couldn't read are skipped, so playing doesn't flash empty frames.
+      const failed = e.ov.info?.failed || {};
+      const win = times.filter((ts) => ts >= a && ts < b && !(String(ts) in failed && ts !== e.pick));
       return win.length ? win : times;
     }
 
@@ -394,17 +400,24 @@
             ctx.clearRect(0, 0, px, px);
             if (!src) return "none";
             const part = src.width / d;
-            ctx.imageSmoothingEnabled = d > 1;
-            ctx.drawImage(src, (coords.x - sx * d) * part, (coords.y - sy * d) * part, part, part, 0, 0, px, px);
+            const paint = () => {
+              ctx.imageSmoothingEnabled = d > 1;
+              ctx.drawImage(src, (coords.x - sx * d) * part, (coords.y - sy * d) * part, part, part, 0, 0, px, px);
+            };
+            paint();
             const cut = typeof FerryFields !== "undefined" && FerryFields.cutTileToWater;
-            return cut ? cut(ctx, px, coords.z, coords.x, coords.y) : "none";
+            const state = cut ? await cut(ctx, px, coords.z, coords.x, coords.y) : "none";
+            // The sea ice (a day layer played through) shows uncut while the coast is still
+            // coming, rather than a blank frame; it is cut when drawn again.
+            if (state === "pending" && ov.pickable && !gone) { ctx.clearRect(0, 0, px, px); paint(); }
+            return state;
           };
           draw().then((state) => {
             done(null, tile);
             // Chart data still downloading there: drawn again when it may have come.
             const again = (n) => setTimeout(() => {
               if (!gone && tile.isConnected) draw().then((st) => { if (st === "pending" && n < 8) again(n + 1); });
-            }, SEA_RETRY_MS * Math.min(4, n));
+            }, (ov.pickable ? 3000 : SEA_RETRY_MS) * Math.min(4, n));
             if (state === "pending") again(1);
           }, (err) => done(err, tile));
           return tile;
@@ -666,7 +679,14 @@
         }
       });
       const n = Math.max(1, times.length - 1);
-      daysEl.replaceChildren(...(marks.length > 1 || times.length > 12 ? marks : []).map(([i, text]) => {
+      // Too many days to name (three weeks of daily snow): a date every few days.
+      let shown = marks;
+      if (marks.length > 9) {
+        const every = Math.ceil(marks.length / 6);
+        shown = marks.filter((m, k) => (marks.length - 1 - k) % every === 0)
+          .map(([i]) => [i, new Date(times[i] * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })]);
+      }
+      daysEl.replaceChildren(...(shown.length > 1 || times.length > 12 ? shown : []).map(([i, text]) => {
         const span = document.createElement("span");
         span.textContent = text;
         span.style.left = `${(i / n) * 100}%`;
@@ -701,7 +721,9 @@
         if (!playing) return;
         // Wait for the next frame's tiles, so a slow phone shows every frame, not gaps.
         const waiting = active().some((e) => !ready(e, frameAt(timesOf(e), next, e.ov.valid_for)));
-        if (waiting && performance.now() - started < LOAD_WAIT) { playTimer = setTimeout(advance, 100); return; }
+        // A day drawn on the NAS (the sea ice) may first need its chart downloaded there.
+        const wait = active().some((e) => e.ov.kind === "local" && e.ov.pickable) ? DAY_WAIT : LOAD_WAIT;
+        if (waiting && performance.now() - started < wait) { playTimer = setTimeout(advance, 100); return; }
         setTime(next);
         tick();
       };

@@ -105,6 +105,25 @@ async def ingress_only(request: web.Request, handler):
     return await handler(request)
 
 
+COMPRESS_MIN = 1500  # bytes: smaller answers aren't worth it
+COMPRESS_TYPES = ("application/json", "text/html", "text/csv", "text/plain", "application/gpx+xml")
+
+
+@web.middleware
+async def compress_answers(request: web.Request, handler):
+    """JSON and text answers over 1.5 kB go out gzipped when the browser takes it: the
+    ships' tracks, the map list and the state are a quarter of the size on a phone's
+    connection. Tiles and pictures, already compressed, are left as they are."""
+    resp = await handler(request)
+    if (isinstance(resp, web.Response) and not resp.prepared and resp.body is not None
+            and "Content-Encoding" not in resp.headers and resp.status == 200
+            and resp.content_type in COMPRESS_TYPES
+            and isinstance(resp.body, (bytes, bytearray)) and len(resp.body) >= COMPRESS_MIN
+            and "gzip" in request.headers.get("Accept-Encoding", "")):
+        resp.enable_compression()
+    return resp
+
+
 PREF_MAX_KEYS, PREF_MAX_LEN = 200, 2000
 ZONE_ROLES = {"inner": "Inner route", "outer": "Outer route", "phone": "My area"}
 MAX_ROUTES = 100
@@ -261,7 +280,7 @@ class Web:
         self._fleet_pushed: dict[int, float] = {}  # mmsi -> when its last position went out
         self._fleet_pending: set[int] = set()
         self._finder = None  # search (find.py), made on first use
-        self.app = web.Application(middlewares=[ingress_only], client_max_size=10 * 1024 * 1024)
+        self.app = web.Application(middlewares=[ingress_only, compress_answers], client_max_size=10 * 1024 * 1024)
         r = self.app.router
         r.add_get("/", self.index)
         r.add_get("/ship/{mmsi}", self.index)
@@ -288,6 +307,13 @@ class Web:
         r.add_get("/api/passages", self.passages)
         r.add_get("/api/passages.csv", self.passages_csv)
         r.add_get("/api/stats", self.stats)
+        r.add_get("/api/snow", self.snow_stations)
+        r.add_post("/api/snow/frost", self.snow_frost_key)
+        r.add_get("/api/snow/map", self.snow_map_day)
+        r.add_get("/api/snow/{key}", self.snow_station)
+        r.add_get("/api/climate", self.climate_stations)
+        r.add_get("/api/climate/map", self.climate_map)
+        r.add_get("/api/climate/{key}", self.climate_station)
         r.add_post("/api/notify/test", self.test_notification)
         r.add_get("/api/notify/picture/{name}", self.notify_picture)
         r.add_post("/api/fleets/{fleet_id}", self.set_fleet)
@@ -389,7 +415,9 @@ class Web:
         base = f"{prefix}/" if prefix or request.path != "/" else ""
         if base:
             html = html.replace("<head>", f'<head>\n  <base href="{base}">', 1)
-        return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-cache"})
+        resp = web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-cache"})
+        resp.enable_compression()  # 32 kB becomes 8 on every opening of the panel
+        return resp
 
     async def static_file(self, request: web.Request) -> web.StreamResponse:
         """The panel's own files. Scripts and styles go out gzipped (1.3 MB becomes 0.4), and
@@ -441,7 +469,8 @@ class Web:
     async def diagnostics(self, request: web.Request) -> web.Response:
         fw = self.fw
         listing = await fw.overlays.listing(set()) if fw.overlays else []
-        secrets = [config.HA_TOKEN, config.PASSWORD, config.NTFY_URL, fw.store.kv_get("mml_api_key")]
+        secrets = [config.HA_TOKEN, config.PASSWORD, config.NTFY_URL, fw.store.kv_get("mml_api_key"),
+                   fw.store.kv_get("frost_client_id")]
         text = diagnostics.report(await fw.state(), listing, secrets)
         return web.Response(text=text, headers={"Cache-Control": "no-store"})
 
@@ -1474,6 +1503,80 @@ class Web:
         if not (south <= north and west <= east) or (north - south) * (east - west) > 4:
             raise web.HTTPBadRequest(text="The box is too big; zoom in")
         return web.json_response(self.fw.ashore.in_view(south, west, north, east))
+
+    # --- snow history (snow.py) -----------------------------------------------------------
+
+    async def snow_stations(self, request: web.Request) -> web.Response:
+        if not self.fw.snow:
+            raise web.HTTPNotFound()
+        return web.json_response(await asyncio.to_thread(self.fw.snow.stations))
+
+    async def snow_map_day(self, request: web.Request) -> web.Response:
+        from datetime import date as _date
+        if not self.fw.snow:
+            raise web.HTTPNotFound()
+        try:
+            d = _date.fromisoformat(request.query.get("date", ""))
+        except ValueError:
+            raise web.HTTPBadRequest(text="date=YYYY-MM-DD")
+        if d.year < 1950 or d > self.fw.snow.today():
+            raise web.HTTPBadRequest(text="No snow records for that day")
+        return web.json_response(await asyncio.to_thread(self.fw.snow.map_day, d))
+
+    async def snow_frost_key(self, request: web.Request) -> web.Response:
+        """MET Norway's client ID for Norway's snow (kept with the options, never sent back)."""
+        if not self.fw.snow:
+            raise web.HTTPNotFound()
+        body = await request.json()
+        key = str(body.get("client_id", "")).strip()
+        if len(key) > 100 or any(c.isspace() for c in key):
+            raise web.HTTPBadRequest(text="That doesn't look like a client ID")
+        self.fw.store.kv_set("frost_client_id", key)
+        self.fw.snow.set_frost_key()
+        return web.json_response({"ok": True, "progress": self.fw.snow.progress()})
+
+    async def snow_station(self, request: web.Request) -> web.Response:
+        key = request.match_info["key"]
+        if not self.fw.snow or not key.isalnum():
+            raise web.HTTPNotFound()
+        data = await asyncio.to_thread(self.fw.snow.station, key)
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.json_response(data, dumps=lambda o: json.dumps(o, separators=(",", ":")))
+
+    # --- climate history (climate.py) ---------------------------------------------------
+
+    async def climate_stations(self, request: web.Request) -> web.Response:
+        if not self.fw.climate:
+            raise web.HTTPNotFound()
+        return web.json_response(await asyncio.to_thread(self.fw.climate.stations),
+                                 dumps=lambda o: json.dumps(o, separators=(",", ":")))
+
+    async def climate_map(self, request: web.Request) -> web.Response:
+        """Every station's temperature and rain in one month (period=YYYY-MM) or year (YYYY)."""
+        if not self.fw.climate:
+            raise web.HTTPNotFound()
+        period = request.query.get("period", "")
+        try:
+            y = int(period[:4])
+            m = int(period[5:7]) if len(period) == 7 and period[4] == "-" else None
+            if len(period) not in (4, 7) or (m is not None and not 1 <= m <= 12):
+                raise ValueError
+        except ValueError:
+            raise web.HTTPBadRequest(text="period=YYYY or YYYY-MM") from None
+        if y < 1700 or y > self.fw.climate.today().year:
+            raise web.HTTPBadRequest(text="No climate records for that time")
+        return web.json_response(await asyncio.to_thread(self.fw.climate.map_period, y, m),
+                                 dumps=lambda o: json.dumps(o, separators=(",", ":")))
+
+    async def climate_station(self, request: web.Request) -> web.Response:
+        key = request.match_info["key"]
+        if not self.fw.climate or not key.isalnum():
+            raise web.HTTPNotFound()
+        data = await asyncio.to_thread(self.fw.climate.station, key)
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.json_response(data, dumps=lambda o: json.dumps(o, separators=(",", ":")))
 
     # --- trip logbook (the Garmin plotter's tracks) -------------------------------------
 

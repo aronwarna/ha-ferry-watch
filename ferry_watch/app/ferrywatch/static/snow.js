@@ -1,0 +1,912 @@
+/* Snow history (snow.py): the snow depth at the FMI, SMHI and MET Norway stations since 1959.
+
+   - The map layer "Snow depth" (overlays.js renderer "snow"): a soft field of today's snow
+     over the land, blended from the stations like Windy's colours, with each station's
+     depth on a small tag; the time bar plays the last three weeks. A tap on a station
+     opens its history.
+   - The Snow view: one station's winters. This winter against the usual (the middle half
+     and 8 winters in 10 of 1991-2020), with up to three other winters to compare; every
+     winter since the records began as one stripe each, coloured by the depth on each day;
+     snow days per winter with the trend; the station's records; and today's snow at every
+     station.
+
+   The depth colours run from the dark of bare ground to white for deep snow, the same on
+   the map and in the charts. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.FerrySnow = api;
+})(typeof self !== "undefined" ? self : this, () => {
+  "use strict";
+
+  // --- colours and days ---------------------------------------------------------------
+
+  // [cm, r, g, b]: deeper is lighter, white past a metre.
+  const DEPTH = [[0, 30, 41, 66], [1, 37, 64, 112], [5, 45, 92, 156], [10, 59, 124, 196], [25, 102, 163, 224],
+    [50, 160, 202, 242], [80, 214, 233, 252], [120, 255, 255, 255]];
+  const COMPARE = ["#e76624", "#00a888", "#9887ef"]; // checked for colour blindness on the dark view
+
+  function depthRgb(cm) {
+    const v = Math.max(0, Math.min(DEPTH[DEPTH.length - 1][0], cm));
+    let i = 1;
+    while (i < DEPTH.length - 1 && DEPTH[i][0] < v) i++;
+    const a = DEPTH[i - 1], b = DEPTH[i];
+    const t = b[0] > a[0] ? Math.max(0, Math.min(1, (v - a[0]) / (b[0] - a[0]))) : 0;
+    return [1, 2, 3].map((k) => Math.round(a[k] + (b[k] - a[k]) * t));
+  }
+  const depthColour = (cm) => `rgb(${depthRgb(cm).join(",")})`;
+  // On the map (light or dark under it) deeper snow is stronger instead: pale ice blue for
+  // a dusting to deep blue and violet for a metre, as on Windy.
+  const MAP_DEPTH = [[0, 207, 236, 254], [5, 165, 214, 250], [15, 110, 176, 240], [30, 64, 132, 230],
+    [60, 59, 89, 214], [100, 109, 58, 200], [150, 150, 40, 170]];
+  function mapRgb(cm) {
+    const v = Math.max(0, Math.min(150, cm));
+    let i = 1;
+    while (i < MAP_DEPTH.length - 1 && MAP_DEPTH[i][0] < v) i++;
+    const a = MAP_DEPTH[i - 1], b = MAP_DEPTH[i];
+    const t = Math.max(0, Math.min(1, (v - a[0]) / (b[0] - a[0])));
+    return [1, 2, 3].map((k) => Math.round(a[k] + (b[k] - a[k]) * t));
+  }
+  const mapColour = (cm) => `rgb(${mapRgb(cm).join(",")})`;
+  const MAP_GRADIENT = `linear-gradient(90deg, ${[0, 5, 15, 30, 60, 100, 150].map((cm, i, all) => `${mapColour(cm)} ${(i / (all.length - 1) * 100).toFixed(0)}%`).join(", ")})`;
+  const GRADIENT = `linear-gradient(90deg, ${[0, 1, 5, 10, 25, 50, 80, 120].map((cm, i, all) => `${depthColour(cm)} ${(i / (all.length - 1) * 100).toFixed(0)}%`).join(", ")})`;
+
+  const MONTHS = ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun"];
+  const MONTH_DOS = [0, 31, 62, 92, 123, 153, 184, 215, 243, 274, 304, 335];
+  function dosDate(dos) {
+    let m = 0;
+    while (m < 11 && MONTH_DOS[m + 1] <= dos) m++;
+    return { day: dos - MONTH_DOS[m] + 1, month: MONTHS[m], m };
+  }
+  const dosLabel = (dos) => { const d = dosDate(dos); return `${d.day} ${d.month}`; };
+  // The calendar year of a day of season y.
+  const yearOf = (y, dos) => (dos >= 184 ? y + 1 : y);
+  const seasonLabel = (y) => `${y}–${String((y + 1) % 100).padStart(2, "0")}`;
+  const MISSING = -1;
+  const SRC = { fmi: ["FMI", "Finland", "Finnish Meteorological Institute"],
+    smhi: ["SMHI", "Sweden", "SMHI, joined with closed stations nearby where they reach further back"],
+    met: ["MET Norway", "Norway", "MET Norway (Frost)"] };
+  const src = (k) => SRC[k] || SRC.fmi;
+
+  // A rounded top for an axis: 10, 20, 25, 40, 50, 80, 100, 150, 200…
+  function niceMax(v) {
+    const steps = [10, 20, 25, 40, 50, 60, 80, 100, 120, 150, 200, 250, 300, 400];
+    return steps.find((s) => s >= v) || Math.ceil(v / 100) * 100;
+  }
+
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  };
+  function km(a, b) {
+    const k = Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
+    return 111.2 * Math.hypot(a.lat - b.lat, (a.lon - b.lon) * k);
+  }
+  const kmText = (d) => (d < 10 ? `${d.toFixed(1)} km` : `${Math.round(d)} km`);
+  // The stations nearest a place, nearest first, with their distance (d, km).
+  const nearestTo = (list, at, n, skip) => list.filter((s) => s.k !== skip)
+    .map((s) => ({ ...s, d: km(at, s) })).sort((a, b) => a.d - b.d).slice(0, n);
+
+  // --- the map layer ---------------------------------------------------------------------
+
+  const FIELD_KM = 75; // how far a station's snow spreads on the map
+  const CELL = 6; // CSS px per field cell
+
+  // Against the usual: more snow blue, less snow orange, about the usual see-through grey.
+  const DIFF_MAX = 40;
+  function diffRgb(diff) {
+    const t = Math.max(-1, Math.min(1, diff / DIFF_MAX));
+    const mid = [203, 213, 225], more = [29, 78, 216], less = [194, 65, 12];
+    const to = t >= 0 ? more : less, k = Math.abs(t);
+    return mid.map((c, i) => Math.round(c + (to[i] - c) * Math.sqrt(k)));
+  }
+  const diffColour = (d) => `rgb(${diffRgb(d).join(",")})`;
+  const DIFF_GRADIENT = `linear-gradient(90deg, ${[-40, -20, -5, 0, 5, 20, 40].map((d, i, all) => `${diffColour(d)} ${(i / (all.length - 1) * 100).toFixed(0)}%`).join(", ")})`;
+
+  function mapRenderer(onStation, api) {
+    let layer = null, data = null, live = null, mapRef = null;
+    let mode = store.get("fw-snow-map-mode") === "diff" ? "diff" : "depth";
+    let pinned = null; // a day picked in the layer's controls (YYYY-MM-DD), else the time bar's
+    let summaryEl = null;
+    const at = (name) => 2 + data.fields.indexOf(name);
+    const todayIso = () => new Date().toISOString().slice(0, 10);
+
+    function draw(ctx, w, h, mp, mask) {
+      if (!data) return;
+      const ic = at("cm"), keys = data.info?.keys || [], names = data.info?.names || [];
+      const diff = mode === "diff";
+      const pts = [];
+      data.points.forEach((p, i) => {
+        if (p[ic] == null) return;
+        if (diff && p[ic + 1] == null) return;
+        const s = mp.latLngToContainerPoint([p[0], p[1]]);
+        pts.push({ x: s.x, y: s.y, cm: p[ic], normal: p[ic + 1], key: keys[i], name: names[i],
+          v: diff ? p[ic] - p[ic + 1] : p[ic] });
+      });
+      if (!pts.length) return;
+      // Pixels per km here (the field is a few cells per station spacing).
+      const c = mp.getCenter();
+      const a = mp.latLngToContainerPoint(c), b = mp.latLngToContainerPoint([c.lat + 1, c.lng]);
+      const pxKm = Math.abs(a.y - b.y) / 111.2;
+      const R = FIELD_KM * pxKm, R2 = R * R;
+      if (R > CELL * 1.5) {
+        const gw = Math.ceil(w / CELL) + 1, gh = Math.ceil(h / CELL) + 1;
+        const img = new ImageData(gw, gh);
+        const near = pts.filter((p) => p.x > -R && p.y > -R && p.x < w + R && p.y < h + R);
+        for (let gy = 0; gy < gh; gy++) {
+          for (let gx = 0; gx < gw; gx++) {
+            const x = gx * CELL, y = gy * CELL;
+            let sw = 0, sv = 0, best = Infinity;
+            for (const p of near) {
+              const d2 = (p.x - x) ** 2 + (p.y - y) ** 2;
+              if (d2 >= R2) continue;
+              if (d2 < best) best = d2;
+              const wgt = 1 / (d2 + 25);
+              sw += wgt;
+              sv += wgt * p.v;
+            }
+            if (!sw) continue;
+            const v = sv / sw;
+            if (diff ? Math.abs(v) < 1 : v < 0.5) continue;
+            const fade = Math.max(0, Math.min(1, (1 - Math.sqrt(best) / R) / 0.45));
+            const [r, g, bl] = diff ? diffRgb(v) : mapRgb(v);
+            const j = 4 * (gy * gw + gx);
+            img.data[j] = r; img.data[j + 1] = g; img.data[j + 2] = bl;
+            const strength = diff ? Math.min(1, 0.25 + Math.abs(v) / 20) : Math.min(1, 0.4 + v / 25);
+            img.data[j + 3] = Math.round(255 * 0.7 * fade * strength);
+          }
+        }
+        const small = document.createElement("canvas");
+        small.width = gw; small.height = gh;
+        small.getContext("2d").putImageData(img, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(small, -CELL / 2, -CELL / 2, gw * CELL, gh * CELL);
+        if (mask) { // snow lies on land: the drawn chart's water is cut out
+          ctx.globalCompositeOperation = "destination-out";
+          ctx.drawImage(mask.canvas, 0, 0, w, h);
+          ctx.globalCompositeOperation = "source-over";
+        }
+      }
+      // The stations: a dot, and the depth on a tag where there's room (deepest first).
+      const zoom = mp.getZoom();
+      const placed = [];
+      pts.sort((p, q) => q.cm - p.cm);
+      ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const p of pts) {
+        if (p.x < -20 || p.y < -20 || p.x > w + 20 || p.y > h + 20) continue;
+        const free = placed.every((q) => Math.abs(q.x - p.x) > 30 || Math.abs(q.y - p.y) > 18);
+        if (free && (zoom >= 6 || p.cm > 0 || (diff && Math.abs(p.v) >= 1))) {
+          placed.push(p);
+          const dv = Math.round(p.v);
+          const text = diff ? (dv > 0 ? `+${dv}` : dv < 0 ? `−${-dv}` : "±0") : `${p.cm}`;
+          const tw = Math.max(18, ctx.measureText(text).width + 10);
+          const y = p.y - 13;
+          ctx.fillStyle = "rgba(8, 13, 26, 0.82)";
+          ctx.beginPath();
+          ctx.roundRect(p.x - tw / 2, y - 8, tw, 16, 8);
+          ctx.fill();
+          ctx.fillStyle = diff ? (dv >= 1 ? "#93c5fd" : dv <= -1 ? "#fdba74" : "#cbd5e1") : p.cm > 0 ? "#ffffff" : "#94a3b8";
+          ctx.fillText(text, p.x, y + 0.5);
+          // A small mark: above or below the usual for the day.
+          if (!diff && p.normal != null && Math.abs(p.cm - p.normal) >= Math.max(3, 0.25 * p.normal)) {
+            ctx.fillStyle = p.cm > p.normal ? "#7dd3fc" : "#fca5a5";
+            ctx.beginPath();
+            const up = p.cm > p.normal, ax = p.x + tw / 2 + 4;
+            ctx.moveTo(ax - 3, y + (up ? 2 : -2)); ctx.lineTo(ax + 3, y + (up ? 2 : -2)); ctx.lineTo(ax, y + (up ? -3 : 3));
+            ctx.fill();
+          }
+        }
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.6, 0, 2 * Math.PI);
+        ctx.fillStyle = diff ? diffColour(p.v) : p.cm > 0 ? mapColour(p.cm) : "#94a3b8";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "rgba(8, 13, 26, 0.85)";
+        ctx.stroke();
+      }
+    }
+
+    const prepare = (mp, w, h) => {
+      const F = globalThis.FerryFields;
+      return F?.waterMask && data ? F.waterMask(mp, w, h, [54.5, 10, 66.5, 32]).catch(() => null) : null;
+    };
+
+    function nearest(latlng, mp) {
+      if (!data) return null;
+      const s = mp.latLngToContainerPoint(latlng), ic = at("cm");
+      let best = null, bd = 16 * 16;
+      data.points.forEach((p, i) => {
+        if (p[ic] == null) return;
+        const q = mp.latLngToContainerPoint([p[0], p[1]]);
+        const d = (q.x - s.x) ** 2 + (q.y - s.y) ** 2;
+        if (d < bd) { bd = d; best = i; }
+      });
+      return best;
+    }
+
+    function redraw() { layer?.redraw(); summaryEl && (summaryEl.textContent = summaryText()); }
+
+    async function pin(iso) {
+      if (!iso || iso >= todayIso()) { pinned = null; data = live; redraw(); return; }
+      pinned = iso;
+      try {
+        const got = await api(`api/snow/map?date=${iso}`);
+        if (pinned !== iso) return;
+        data = got;
+      } catch (err) { console.error(err); }
+      redraw();
+    }
+
+    function summaryText() {
+      if (!data) return "";
+      const ic = at("cm"), names = data.info?.names || [];
+      const when = pinned ? new Date(`${pinned}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : null;
+      const rows = data.points.map((p, i) => [p[ic], names[i], p[ic + 1]]).filter((p) => p[0] != null);
+      if (!rows.length) return when ? `No measurements on ${when}` : "No snow measurements for this day yet";
+      if (mode === "diff") {
+        const withU = rows.filter((p) => p[2] != null);
+        const more = withU.filter((p) => p[0] - p[2] >= 1).length, less = withU.filter((p) => p[2] - p[0] >= 1).length;
+        return `${when ? `${when}: ` : ""}more snow than usual at ${more}, less at ${less} of ${withU.length} stations`;
+      }
+      const snowy = rows.filter((p) => p[0] >= 1);
+      if (!snowy.length) return `${when ? `${when}: ` : ""}no snow at any of the ${rows.length} stations`;
+      const top = snowy.reduce((a, b) => (b[0] > a[0] ? b : a));
+      return `${when ? `${when}: ` : ""}snow at ${snowy.length} of ${rows.length} stations, deepest ${top[0]} cm at ${top[1]}`;
+    }
+
+    // Under the layer's switch: depth or against the usual, and any day since 1959.
+    function controls() {
+      const box = document.createElement("div");
+      box.className = "snow-map-controls";
+      const day = pinned || todayIso();
+      box.innerHTML = `<div class="segmented" role="group" aria-label="Colour by">
+          <button type="button" data-m="depth" aria-pressed="${mode === "depth"}">Depth</button>
+          <button type="button" data-m="diff" aria-pressed="${mode === "diff"}">Against the usual</button></div>
+        <div class="snow-map-day"><button type="button" data-step="-1" aria-label="Day before">‹</button>
+          <input type="date" min="1959-07-01" max="${todayIso()}" value="${day}" aria-label="Day to show">
+          <button type="button" data-step="1" aria-label="Day after">›</button>
+          <button type="button" class="snow-map-now" ${pinned ? "" : "hidden"}>Back to now</button></div>
+        <div class="small muted snow-map-sum"></div>`;
+      summaryEl = box.querySelector(".snow-map-sum");
+      summaryEl.textContent = summaryText();
+      const input = box.querySelector("input"), now = box.querySelector(".snow-map-now");
+      const go = (iso) => { input.value = iso || todayIso(); now.hidden = !iso || iso >= todayIso(); pin(iso); };
+      box.querySelectorAll("[data-m]").forEach((b) => b.addEventListener("click", () => {
+        mode = b.dataset.m;
+        store.set("fw-snow-map-mode", mode);
+        box.querySelectorAll("[data-m]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+        redraw();
+      }));
+      input.addEventListener("change", () => go(input.value));
+      box.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
+        const d = new Date(`${input.value || todayIso()}T00:00:00Z`);
+        d.setUTCDate(d.getUTCDate() + Number(b.dataset.step));
+        const iso = d.toISOString().slice(0, 10);
+        if (iso < "1959-07-01" || iso > todayIso()) return;
+        go(iso);
+      }));
+      now.addEventListener("click", () => go(null));
+      return box;
+    }
+
+    return {
+      extra: controls,
+      pin,
+      draw(group, d, { opacity, map }) {
+        live = d;
+        data = pinned ? data : d;
+        mapRef = map;
+        if (!layer) {
+          const F = globalThis.FerryFields;
+          layer = F.canvasLayer(function (ctx, w, h, mp, ready) { draw(ctx, w, h, mp, ready); }, prepare);
+          layer.setOpacity(opacity);
+          layer.addTo(map);
+        } else {
+          layer.setOpacity(opacity);
+          layer.redraw();
+        }
+      },
+      hide() { layer?.remove(); layer = null; data = null; live = null; pinned = null; },
+      valueAt(latlng, map) {
+        const i = nearest(latlng, map);
+        if (i == null) return null;
+        const key = data.info?.keys?.[i];
+        if (key) setTimeout(() => onStation(key), 0);
+        return null; // the history opens instead of a popup
+      },
+      legend() {
+        const note = pinned ? `on ${pinned}` : "tap a station for its winters";
+        if (mode === "diff") {
+          return { unit: "cm against the usual", gradient: DIFF_GRADIENT, note,
+            ticks: [[0, "−40"], [33.3, "−5"], [50, "0"], [66.7, "+5"], [100, "+40"]] };
+        }
+        return { unit: "cm", gradient: MAP_GRADIENT, note,
+          ticks: [[0, 0], [33.3, 15], [50, 30], [66.7, 60], [100, "150+"]] };
+      },
+      summary() { return data ? summaryText() : null; },
+      get map() { return mapRef; },
+    };
+  }
+
+  // --- the view ---------------------------------------------------------------------------
+
+  function create({ api, center, locate }) {
+    let stations = null, progress = null, report = null, key = store.get("fw-snow-station");
+    let compare = [], metric = store.get("fw-snow-metric") || "days", tab = "station", loading = 0;
+
+    const box = document.createElement("section");
+    box.className = "snow-view";
+    box.hidden = true;
+    box.setAttribute("aria-label", "Snow history");
+    box.innerHTML = `
+      <div class="snow-head">
+        <div class="snow-title">
+          <h2><span aria-hidden="true">❄</span> Snow</h2>
+          <div class="segmented snow-tabs" role="group" aria-label="Show">
+            <button type="button" data-tab="station" aria-pressed="true">One station</button>
+            <button type="button" data-tab="today" aria-pressed="false">Today everywhere</button>
+          </div>
+        </div>
+        <button type="button" class="icon-button plain snow-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="snow-body"></div>
+      <div class="snow-tip" hidden></div>`;
+    document.body.append(box);
+    const body = box.querySelector(".snow-body");
+    const tip = box.querySelector(".snow-tip");
+    box.querySelector(".snow-close").addEventListener("click", close);
+    box.querySelectorAll(".snow-tabs button").forEach((b) => b.addEventListener("click", () => {
+      tab = b.dataset.tab;
+      box.querySelectorAll(".snow-tabs button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      render();
+    }));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !box.hidden) close(); });
+    let resizeT = 0;
+    window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (!box.hidden) render(); }, 150); });
+
+    async function loadStations() {
+      try {
+        const got = await api("api/snow");
+        stations = got.stations;
+        progress = got.progress;
+      } catch (err) { console.error(err); stations = stations || []; }
+    }
+
+    function defaultKey() {
+      if (!stations?.length) return null;
+      if (key && stations.some((s) => s.k === key)) return key;
+      const c = center();
+      const now = new Date().getFullYear();
+      const long = stations.filter((s) => s.y0 <= 1990 && s.y1 >= now - 2);
+      const pool = long.length ? long : stations;
+      return pool.reduce((a, b) => (km(c, b) < km(c, a) ? b : a)).k;
+    }
+
+    async function loadReport(k) {
+      const token = ++loading;
+      body.querySelector(".snow-station-body")?.classList.add("loading");
+      try {
+        const got = await api(`api/snow/${encodeURIComponent(k)}`);
+        if (token !== loading) return;
+        report = got;
+        key = k;
+        store.set("fw-snow-station", k);
+        compare = defaultCompare();
+      } catch (err) {
+        console.error(err);
+        if (token === loading) report = null;
+      }
+      if (token === loading && !box.hidden) render();
+    }
+
+    // Last winter, to start with.
+    function defaultCompare() {
+      const ys = report.seasons.filter((s) => s.ok && s.y < report.season).map((s) => s.y);
+      return ys.length ? [ys[ys.length - 1]] : [];
+    }
+
+    async function open(k) {
+      box.hidden = false;
+      document.body.classList.add("snow-open");
+      if (k) { tab = "station"; syncTabs(); }
+      if (!stations || !report) body.innerHTML = '<p class="snow-wait">Loading the snow records…</p>';
+      // Ask where this device is; wait a moment for it (the first station is the nearest),
+      // and redraw the nearest-first lists if it comes later.
+      const before = center().label;
+      const fix = locate ? locate() : Promise.resolve(null);
+      fix.then((got) => { if (got && !box.hidden && center().label !== before && tab === "today") render(); });
+      await Promise.all([loadStations(), Promise.race([fix, new Promise((r) => setTimeout(r, 2500))])]);
+      const want = k || defaultKey();
+      if (!want) { render(); return; }
+      if (!report || report.station.k !== want) await loadReport(want);
+      else render();
+    }
+
+    function syncTabs() {
+      box.querySelectorAll(".snow-tabs button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.tab === tab)));
+    }
+
+    function close() {
+      box.hidden = true;
+      tip.hidden = true;
+      document.body.classList.remove("snow-open");
+    }
+
+    // --- pieces ---
+
+    function progressNote() {
+      if (!progress) return "";
+      const parts = [];
+      if (progress.fmi < 1) parts.push(`Finland back to ${progress.fmi_from ? progress.fmi_from.slice(0, 4) : "this autumn"}`);
+      if (progress.smhi < 1 && progress.smhi_stations) parts.push(`Sweden ${Math.round(progress.smhi * progress.smhi_stations)} of ${progress.smhi_stations} stations`);
+      if (progress.met != null && progress.met < 1 && progress.met_stations) parts.push(`Norway ${Math.round(progress.met * progress.met_stations)} of ${progress.met_stations} stations`);
+      const err = progress.error ? ` Last try failed (${esc(progress.error)}); it tries again shortly.` : "";
+      return (parts.length || err ? `<p class="snow-progress">Still collecting the records (${parts.join(", ") || "paused"}). They fill in over the next hours.${err}</p>` : "") + norwayBox();
+    }
+
+    // Norway's snow needs MET Norway's free client ID (an email address is all it takes).
+    function norwayBox() {
+      if (!progress || progress.met_key === true) return "";
+      const refused = progress.met_key === "refused";
+      return `<form class="snow-norway">
+          <strong>${refused ? "MET Norway didn't accept that client ID" : "Add Norway"}</strong>
+          <span>Norway's snow comes from MET Norway's Frost service, which asks for a free client ID. Get one with your email address at <a href="https://frost.met.no/auth/requestCredentials.html" target="_blank" rel="noopener">frost.met.no</a> and paste the <em>client ID</em> here (not the secret).</span>
+          <span class="snow-norway-row"><input name="id" autocomplete="off" spellcheck="false" placeholder="Client ID" aria-label="MET Norway client ID"><button type="submit">Save</button></span>
+        </form>`;
+    }
+
+    function wireNorway() {
+      const f = body.querySelector(".snow-norway");
+      if (!f) return;
+      f.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const id = f.elements.id.value.trim();
+        if (!id) return;
+        f.querySelector("button").disabled = true;
+        try {
+          const got = await api("api/snow/frost", { method: "POST", body: { client_id: id } });
+          progress = got.progress;
+          f.outerHTML = '<p class="snow-progress">Saved. Norway\'s stations are being listed; their history fills in over the next hours.</p>';
+        } catch (err) {
+          f.querySelector("button").disabled = false;
+          f.querySelector("strong").textContent = "Couldn't save it";
+        }
+      });
+    }
+
+    function render() {
+      renderBody();
+      wireNorway();
+      body.querySelectorAll(".snow-today li[data-k]").forEach((li) => li.addEventListener("click", () => {
+        tab = "station"; syncTabs(); loadReport(li.dataset.k);
+        box.scrollTo({ top: 0 });
+      }));
+    }
+
+    function renderBody() {
+      tip.hidden = true;
+      if (!stations || !stations.length) {
+        body.innerHTML = `<p class="snow-wait">Collecting the snow records from FMI, SMHI and MET Norway. This winter's numbers come first, within a few minutes; the history back to 1959 fills in over the next hours.</p>${progressNote()}`;
+        return;
+      }
+      if (tab === "today") { renderToday(); return; }
+      if (!report) { body.innerHTML = '<p class="snow-wait">Loading…</p>'; return; }
+      renderStation();
+    }
+
+    function picker() {
+      const st = report.station;
+      const years = report.seasons.length ? `${report.seasons[0].y}–${report.seasons[report.seasons.length - 1].y + 1}` : "";
+      return `<div class="snow-pick">
+          <button type="button" class="snow-pick-button" aria-haspopup="listbox"><strong>${esc(st.n)}</strong><span>${src(st.src)[0]} · ${years}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          <div class="snow-pick-list" hidden>
+            <input type="search" placeholder="Find a station" aria-label="Find a station">
+            <ul role="listbox"></ul>
+          </div>
+        </div>`;
+    }
+
+    function fillPicker(listEl, query = "") {
+      const c = center();
+      const q = query.trim().toLowerCase();
+      const rows = nearestTo(stations.filter((s) => !q || s.n.toLowerCase().includes(q)), c, 80);
+      const head = rows.length && !q ? `<li class="snow-pick-from">Nearest to ${esc(c.label || "the map's centre")} first</li>` : "";
+      listEl.querySelector("ul").innerHTML = head + (rows.map((s) => `<li role="option" data-k="${esc(s.k)}" aria-selected="${s.k === key}">
+          <span class="snow-swatch" style="background:${s.cm != null ? depthColour(s.cm) : "transparent"}"></span>
+          <span><strong>${esc(s.n)}</strong><small>${src(s.src)[1]} · since ${s.y0} · ${kmText(s.d)}</small></span>
+          <span class="snow-pick-cm">${s.cm != null ? `${s.cm} cm` : ""}</span></li>`).join("") || '<li class="muted">No station by that name</li>');
+    }
+
+    function wirePicker() {
+      const wrap = body.querySelector(".snow-pick");
+      if (!wrap) return;
+      const list = wrap.querySelector(".snow-pick-list"), input = list.querySelector("input");
+      wrap.querySelector(".snow-pick-button").addEventListener("click", () => {
+        list.hidden = !list.hidden;
+        if (!list.hidden) { fillPicker(list); input.value = ""; input.focus({ preventScroll: true }); }
+      });
+      input.addEventListener("input", () => fillPicker(list, input.value));
+      list.querySelector("ul").addEventListener("click", (e) => {
+        const li = e.target.closest("li[data-k]");
+        if (!li) return;
+        list.hidden = true;
+        loadReport(li.dataset.k);
+      });
+    }
+
+    function hero() {
+      const t = report.today, now = report.seasons[report.seasons.length - 1];
+      const deep = report.records.deepest;
+      const tiles = [];
+      if (t) {
+        const vs = t.normal == null ? "" : t.cm > t.normal + 0.5 ? `${Math.round(t.cm - t.normal)} cm more than usual` : t.cm < t.normal - 0.5 ? `${Math.round(t.normal - t.cm)} cm less than usual` : "about the usual";
+        const rank = t.below != null && t.cm > 0 ? `Deeper than ${t.below}% of winters on this date`
+          : t.cm === 0 ? (t.normal > 0 ? "Bare ground, though there's usually snow by now" : "No snow, as usual for the date") : "";
+        tiles.push(`<div class="snow-hero-main"><span class="snow-big" style="--c:${depthColour(Math.max(t.cm, 10))}">${t.cm}<small> cm</small></span>
+          <span class="snow-hero-text"><strong>${t.d === report.dos ? "Today" : dosLabel(t.d)}${vs ? ` · ${vs}` : ""}</strong>${rank ? `<span>${rank}</span>` : ""}</span></div>`);
+      } else {
+        tiles.push('<div class="snow-hero-main"><span class="snow-hero-text"><strong>No measurement in the last week</strong><span>The station may be closed or late with its numbers.</span></span></div>');
+      }
+      const small = [];
+      if (t && t.days != null) small.push(["Snow days so far", `${t.days}`, t.days_normal != null ? `usual by now ${t.days_normal}` : ""]);
+      if (now && now.y === report.season && now.max != null) small.push(["Deepest this winter", `${now.max} cm`, now.max_d != null && now.max > 0 ? dosLabel(now.max_d) : ""]);
+      if (deep) small.push(["Deepest on record", `${deep.cm} cm`, `${dosLabel(deep.d)} ${yearOf(deep.y, deep.d)}`]);
+      const tr = report.trend;
+      if (tr.days != null) small.push(["Snow days trend", `${tr.days > 0 ? "+" : ""}${tr.days}`, "days a decade"]);
+      return `<div class="snow-hero">${tiles.join("")}<div class="snow-tiles">${small.map(([a, b, c]) => `<div class="snow-tile"><span>${esc(a)}</span><strong>${esc(b)}</strong><small>${esc(c)}</small></div>`).join("")}</div></div>`;
+    }
+
+    // This winter (and the compared ones) against the usual.
+    function seasonChart(width) {
+      const n = report.normal, depth = new Map(report.depth);
+      const cur = depth.get(report.season) || [];
+      const lines = [{ y: report.season, vals: cur.slice(0, report.dos + 1), colour: "#ffffff", width: 2.6, label: "This winter" },
+        ...compare.map((y, i) => ({ y, vals: depth.get(y) || [], colour: COMPARE[i], width: 1.8, label: seasonLabel(y) }))];
+      // The days to show: October to May, wider when snow came earlier or stayed later.
+      let x0 = 92, x1 = 334;
+      const any = (arr) => arr.forEach((v, d) => { if (v > 0) { x0 = Math.min(x0, d - 4); x1 = Math.max(x1, d + 4); } });
+      lines.forEach((l) => any(l.vals));
+      (n.p90 || []).forEach((v, d) => { if (v > 0.5) { x0 = Math.min(x0, d - 4); x1 = Math.max(x1, d + 4); } });
+      x0 = Math.max(0, x0); x1 = Math.min(364, x1);
+      let top = 5;
+      for (let d = x0; d <= x1; d++) {
+        top = Math.max(top, n.p90[d] ?? 0, n.rec[d] ?? 0);
+        for (const l of lines) if (l.vals[d] > top) top = l.vals[d];
+      }
+      const ymax = niceMax(top * 1.05);
+      const H = width < 560 ? 230 : 300, L = 34, R = 10, T = 12, B = 24;
+      const X = (d) => L + ((d - x0) / (x1 - x0)) * (width - L - R);
+      const Y = (v) => T + (1 - v / ymax) * (H - T - B);
+      const path = (arr, from = x0, to = x1) => {
+        let s = "", pen = false;
+        for (let d = from; d <= to; d++) {
+          const v = arr[d];
+          if (v == null || v === MISSING) { pen = false; continue; }
+          s += `${pen ? "L" : "M"}${X(d).toFixed(1)},${Y(v).toFixed(1)}`;
+          pen = true;
+        }
+        return s;
+      };
+      const band = (lo, hi) => {
+        let up = "", down = "";
+        for (let d = x0; d <= x1; d++) {
+          if (lo[d] == null || hi[d] == null) continue;
+          up += `${up ? "L" : "M"}${X(d).toFixed(1)},${Y(hi[d]).toFixed(1)}`;
+        }
+        for (let d = x1; d >= x0; d--) {
+          if (lo[d] == null || hi[d] == null) continue;
+          down += `L${X(d).toFixed(1)},${Y(lo[d]).toFixed(1)}`;
+        }
+        return up ? `${up}${down}Z` : "";
+      };
+      const ticks = [];
+      for (let v = 0; v <= ymax; v += ymax / 4) ticks.push(v);
+      const grid = ticks.map((v) => `<line x1="${L}" x2="${width - R}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${L - 6}" y="${Y(v) + 4}" class="ytick">${Math.round(v)}</text>`).join("");
+      const months = MONTH_DOS.map((d, m) => (d >= x0 && d <= x1 ? `<line x1="${X(d)}" x2="${X(d)}" y1="${T}" y2="${H - B}" class="mgrid"/><text x="${X(d) + 3}" y="${H - 8}" class="xtick">${MONTHS[m]}</text>` : "")).join("");
+      // This winter's area, fading down.
+      const curPath = path(lines[0].vals);
+      let area = "";
+      if (curPath) {
+        const last = lines[0].vals.length - 1;
+        const first = lines[0].vals.findIndex((v, d) => d >= x0 && v !== MISSING);
+        area = `<path d="${curPath}L${X(Math.min(last, x1)).toFixed(1)},${Y(0)}L${X(Math.max(first, x0)).toFixed(1)},${Y(0)}Z" fill="url(#snow-fill)"/>`;
+      }
+      const todayX = report.dos >= x0 && report.dos <= x1 ? `<line x1="${X(report.dos)}" x2="${X(report.dos)}" y1="${T}" y2="${H - B}" class="today"/>` : "";
+      const endLabel = (() => {
+        const v = lines[0].vals;
+        for (let d = Math.min(v.length - 1, x1); d >= x0; d--) if (v[d] !== MISSING && v[d] != null) {
+          return `<circle cx="${X(d)}" cy="${Y(v[d])}" r="4" fill="#fff" stroke="#0b1220" stroke-width="2"/>`;
+        }
+        return "";
+      })();
+      const svg = `<svg class="snow-chart" viewBox="0 0 ${width} ${H}" width="${width}" height="${H}" role="img" aria-label="Snow depth through this winter against the usual">
+        <defs><linearGradient id="snow-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#e0f2fe" stop-opacity="0.45"/><stop offset="1" stop-color="#e0f2fe" stop-opacity="0.02"/></linearGradient></defs>
+        ${grid}${months}
+        <path d="${band(n.p10, n.p90)}" class="band90"/>
+        <path d="${band(n.p25, n.p75)}" class="band50"/>
+        <path d="${path(n.rec)}" class="record"/>
+        <path d="${path(n.p50)}" class="median"/>
+        ${todayX}
+        ${lines.slice(1).map((l) => `<path d="${path(l.vals)}" fill="none" stroke="${l.colour}" stroke-width="${l.width}" stroke-linejoin="round" stroke-linecap="round"/>`).join("")}
+        ${area}<path d="${curPath}" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>${endLabel}
+        <line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/>
+        <rect class="hit" x="${L}" y="${T}" width="${width - L - R}" height="${H - T - B}" fill="transparent"/>
+      </svg>`;
+      const period = n.period ? `${n.period[0]}–${n.period[1]}` : "";
+      const legend = `<div class="snow-legend">
+          <span><i class="sw line" style="background:#fff"></i>${seasonLabel(report.season)}</span>
+          ${lines.slice(1).map((l, i) => `<span><i class="sw line" style="background:${COMPARE[i]}"></i>${l.label}<button type="button" class="snow-x" data-y="${l.y}" aria-label="Stop comparing ${l.label}">×</button></span>`).join("")}
+          <span><i class="sw dash"></i>Usual</span><span><i class="sw band"></i>Middle half</span><span><i class="sw band90"></i>8 winters in 10</span><span><i class="sw dot"></i>Record</span>
+        </div>`;
+      const quick = quickCompare();
+      return { html: `<section class="snow-card"><div class="snow-card-head"><h3>This winter against the usual</h3><small>Usual = ${period || "all winters"}${n.winters ? `, ${n.winters} winters` : ""}</small></div>${legend}<div class="snow-chart-wrap">${svg}</div>${quick}</section>`,
+        wire(el) {
+          const svgEl = el.querySelector(".snow-chart"), cross = svgEl.querySelector(".cross");
+          const show = (ev) => {
+            const r = svgEl.getBoundingClientRect();
+            const x = ((ev.clientX - r.left) / r.width) * width;
+            const d = Math.round(x0 + ((x - L) / (width - L - R)) * (x1 - x0));
+            if (d < x0 || d > x1) return;
+            cross.setAttribute("x1", X(d)); cross.setAttribute("x2", X(d)); cross.setAttribute("visibility", "visible");
+            const rows = lines.map((l, i) => {
+              const v = l.vals[d];
+              return v == null || v === MISSING ? "" : `<div><i style="background:${i ? COMPARE[i - 1] : "#fff"}"></i>${esc(i ? l.label : seasonLabel(l.y))}<b>${v} cm</b></div>`;
+            }).join("");
+            const usual = n.p50[d] != null ? `<div class="muted"><i class="dash"></i>Usual<b>${Math.round(n.p50[d])} cm</b></div><div class="muted">8 in 10: ${Math.round(n.p10[d])}–${Math.round(n.p90[d])} cm</div>` : "";
+            const rec = n.rec[d] != null ? `<div class="muted">Record ${n.rec[d]} cm (${yearOf(n.rec_y[d], d)})</div>` : "";
+            showTip(ev, `<strong>${dosLabel(d)}</strong>${rows}${usual}${rec}`);
+          };
+          svgEl.addEventListener("pointermove", show);
+          svgEl.addEventListener("pointerdown", show);
+          svgEl.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; });
+          el.querySelectorAll(".snow-x").forEach((b) => b.addEventListener("click", () => { compare = compare.filter((y) => y !== Number(b.dataset.y)); render(); }));
+          el.querySelectorAll(".snow-quick button").forEach((b) => b.addEventListener("click", () => toggleCompare(Number(b.dataset.y))));
+          el.querySelector(".snow-year")?.addEventListener("change", (e) => { if (e.target.value) toggleCompare(Number(e.target.value)); });
+        } };
+    }
+
+    function quickCompare() {
+      const done = report.seasons.filter((s) => s.ok && s.y < report.season && s.max != null);
+      if (!done.length) return "";
+      const pick = [];
+      const add = (label, s) => { if (s && !pick.some((p) => p[1] === s.y)) pick.push([label, s.y]); };
+      add("Last winter", done[done.length - 1]);
+      add("Snowiest", done.reduce((a, b) => (b.days > a.days ? b : a)));
+      add("Least snow", done.reduce((a, b) => (b.days < a.days ? b : a)));
+      add("Deepest", done.reduce((a, b) => (b.max > a.max ? b : a)));
+      const options = done.slice().reverse().map((s) => `<option value="${s.y}">${seasonLabel(s.y)} · ${s.days} days, max ${s.max} cm</option>`).join("");
+      return `<div class="snow-quick"><span class="muted small">Compare</span>${pick.map(([l, y]) => `<button type="button" data-y="${y}" aria-pressed="${compare.includes(y)}">${l} <small>${seasonLabel(y)}</small></button>`).join("")}
+        <select class="snow-year" aria-label="Compare a winter"><option value="">Any winter…</option>${options}</select></div>`;
+    }
+
+    function toggleCompare(y) {
+      if (y === report.season) return;
+      if (compare.includes(y)) compare = compare.filter((v) => v !== y);
+      else compare = [...compare, y].slice(-COMPARE.length);
+      render();
+    }
+
+    // Every winter as one stripe, newest on top.
+    function stripes(width) {
+      const rows = report.depth.slice().reverse();
+      const x0 = 92, x1 = 334; // 1 Oct - 31 May
+      const L = 40, R = 8, T = 18;
+      const rowH = rows.length > 50 ? (width < 560 ? 4 : 5) : 7;
+      const H = T + rows.length * rowH + 4;
+      return { html: `<section class="snow-card"><div class="snow-card-head"><h3>Every winter since ${report.depth[0]?.[0] ?? ""}</h3><small>One line a winter, October to May, coloured by the depth. Tap a winter to compare it.</small></div>
+          <div class="snow-stripes-wrap"><canvas class="snow-stripes" style="width:${width}px;height:${H}px"></canvas></div>
+          <div class="snow-scale"><span>Bare</span><i style="background:${GRADIENT}"></i><span>1 m+</span></div></section>`,
+        wire(el) {
+          const cv = el.querySelector(".snow-stripes"), dpr = Math.min(3, window.devicePixelRatio || 1);
+          cv.width = Math.round(width * dpr); cv.height = Math.round(H * dpr);
+          const ctx = cv.getContext("2d");
+          ctx.scale(dpr, dpr);
+          const cw = (width - L - R) / (x1 - x0 + 1);
+          ctx.font = "10px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+          ctx.fillStyle = "#94a3b8";
+          ctx.textBaseline = "middle";
+          MONTH_DOS.forEach((d, m) => { if (d >= x0 && d <= x1) ctx.fillText(MONTHS[m], L + (d - x0) * cw + 2, 8); });
+          rows.forEach(([y, vals], r) => {
+            const top = T + r * rowH;
+            for (let d = x0; d <= x1; d++) {
+              const v = vals[d];
+              ctx.fillStyle = v === MISSING || v == null ? "rgba(148,163,184,0.10)" : depthColour(v);
+              ctx.fillRect(L + (d - x0) * cw, top, cw + 0.6, rowH - (rowH > 4 ? 1 : 0.5));
+            }
+            const ci = compare.indexOf(y);
+            if (y === report.season || ci >= 0) {
+              ctx.fillStyle = y === report.season ? "#ffffff" : COMPARE[ci];
+              ctx.fillRect(L - 6, top, 3, rowH - 0.5);
+            }
+            if (y % 10 === 0 || r === 0) {
+              ctx.fillStyle = "#94a3b8";
+              ctx.textAlign = "right";
+              ctx.fillText(String(y), L - 9, top + rowH / 2);
+              ctx.textAlign = "left";
+            }
+          });
+          const pick = (ev) => {
+            const rc = cv.getBoundingClientRect();
+            const x = ev.clientX - rc.left, yy = ev.clientY - rc.top;
+            const r = Math.floor((yy - T) / rowH), d = Math.floor((x - L) / cw) + x0;
+            if (r < 0 || r >= rows.length || d < x0 || d > x1) return null;
+            return { y: rows[r][0], d, v: rows[r][1][d] };
+          };
+          cv.addEventListener("pointermove", (ev) => {
+            const p = pick(ev);
+            if (!p) { tip.hidden = true; return; }
+            const s = report.seasons.find((q) => q.y === p.y);
+            showTip(ev, `<strong>${dosLabel(p.d)} ${yearOf(p.y, p.d)}</strong><div>${p.v === MISSING || p.v == null ? "Not measured" : `${p.v} cm`}</div>${s?.days != null ? `<div class="muted">${seasonLabel(p.y)}: ${s.days} snow days, max ${s.max} cm</div>` : ""}`);
+          });
+          cv.addEventListener("pointerleave", () => { tip.hidden = true; });
+          cv.addEventListener("click", (ev) => { const p = pick(ev); if (p) toggleCompare(p.y); });
+        } };
+    }
+
+    const METRICS = {
+      days: { label: "Snow days", unit: "days", get: (s) => s.days, note: "Days with at least 1 cm on the ground" },
+      max: { label: "Deepest", unit: "cm", get: (s) => s.max, note: "The deepest snow of each winter" },
+      d25: { label: "25 cm+", unit: "days", get: (s) => s.d25, note: "Days with at least 25 cm, good for skiing" },
+      djf: { label: "Midwinter", unit: "cm", get: (s) => s.djf, note: "The average depth from December to February" },
+    };
+
+    // One bar a winter, with the trend over them.
+    function bars(width) {
+      const m = METRICS[metric] || METRICS.days;
+      const all = report.seasons.filter((s) => s.ok && s.y < report.season && m.get(s) != null);
+      const cur = report.seasons.find((s) => s.y === report.season);
+      if (all.length < 3) return { html: "", wire() {} };
+      const ys = all.map((s) => s.y);
+      const y0 = Math.min(...ys), y1 = report.season;
+      const ymax = niceMax(Math.max(...all.map(m.get), cur && m.get(cur) != null ? m.get(cur) : 0) * 1.05 || 10);
+      const H = width < 560 ? 170 : 200, L = 34, R = 10, T = 10, B = 22;
+      const bw = (width - L - R) / (y1 - y0 + 1);
+      const X = (y) => L + (y - y0) * bw;
+      const Y = (v) => T + (1 - v / ymax) * (H - T - B);
+      const normal = report.normal.ref || [];
+      const refVals = all.filter((s) => normal.includes(s.y)).map(m.get);
+      const refMean = refVals.length ? refVals.reduce((a, b) => a + b, 0) / refVals.length : null;
+      // Trend line by least squares.
+      const n = all.length, mx = ys.reduce((a, b) => a + b, 0) / n, my = all.map(m.get).reduce((a, b) => a + b, 0) / n;
+      const sxx = ys.reduce((a, y) => a + (y - mx) ** 2, 0);
+      const slope = sxx ? all.reduce((a, s) => a + (s.y - mx) * (m.get(s) - my), 0) / sxx : 0;
+      const trendAt = (y) => Math.max(0, my + slope * (y - mx));
+      const maxV = Math.max(...all.map(m.get)) || 1;
+      const colour = (v) => (metric === "max" || metric === "djf" ? depthColour(v) : depthColour((v / maxV) * 100));
+      const rects = all.map((s) => {
+        const v = m.get(s);
+        const h = Math.max(1, Y(0) - Y(v));
+        return `<rect x="${(X(s.y) + 0.5).toFixed(1)}" y="${(Y(0) - h).toFixed(1)}" width="${Math.max(1, bw - 1.2).toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(2, bw / 3).toFixed(1)}" fill="${colour(v)}" data-y="${s.y}"/>`;
+      }).join("");
+      const curBar = cur && m.get(cur) != null ? `<rect x="${X(cur.y) + 0.5}" y="${Y(m.get(cur))}" width="${Math.max(1, bw - 1.2)}" height="${Math.max(1, Y(0) - Y(m.get(cur)))}" fill="none" stroke="#fff" stroke-dasharray="2 2" data-y="${cur.y}"/>` : "";
+      const ticks = [0, ymax / 2, ymax].map((v) => `<line x1="${L}" x2="${width - R}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${L - 6}" y="${Y(v) + 4}" class="ytick">${Math.round(v)}</text>`).join("");
+      const decades = [];
+      for (let y = Math.ceil(y0 / 10) * 10; y <= y1; y += 10) decades.push(`<text x="${X(y) + bw / 2}" y="${H - 6}" class="xtick mid">${y}</text>`);
+      const ref = refMean != null ? `<line x1="${X(normal[0] ?? y0)}" x2="${X((normal[normal.length - 1] ?? y1) + 1)}" y1="${Y(refMean)}" y2="${Y(refMean)}" class="refline"/>` : "";
+      const per = slope * 10;
+      const sentence = Math.abs(per) < 0.02 * (my || 1) ? "No clear trend." : `${per > 0 ? "Up" : "Down"} about ${Math.abs(per).toFixed(per < 10 && per > -10 ? 1 : 0)} ${m.unit} a decade.`;
+      const tr = report.trend;
+      const then = metric === "days" && tr.then != null ? ` 1961–89 the average was ${tr.then} days; the last ten winters ${tr.recent}.` : "";
+      const seg = Object.entries(METRICS).map(([k, v]) => `<button type="button" data-m="${k}" aria-pressed="${k === metric}">${v.label}</button>`).join("");
+      const svg = `<svg class="snow-bars" viewBox="0 0 ${width} ${H}" width="${width}" height="${H}" role="img" aria-label="${esc(m.label)} each winter">${ticks}${ref}${rects}${curBar}
+        <line x1="${X(y0) + bw / 2}" x2="${X(y1 - 1) + bw / 2}" y1="${Y(trendAt(y0))}" y2="${Y(trendAt(y1 - 1))}" class="trend"/>${decades.join("")}</svg>`;
+      return { html: `<section class="snow-card"><div class="snow-card-head"><h3>Winter by winter</h3><div class="segmented snow-metric" role="group" aria-label="Measure">${seg}</div></div>
+          <p class="snow-sentence"><strong>${sentence}</strong>${then} <span class="muted">${esc(m.note)}. Dashed: the trend; thin line: the 1991–2020 average.</span></p>${svg}</section>`,
+        wire(el) {
+          el.querySelectorAll(".snow-metric button").forEach((b) => b.addEventListener("click", () => { metric = b.dataset.m; store.set("fw-snow-metric", metric); render(); }));
+          const svgEl = el.querySelector(".snow-bars");
+          const show = (ev) => {
+            const r = svgEl.getBoundingClientRect();
+            const x = ((ev.clientX - r.left) / r.width) * width;
+            const y = Math.floor((x - L) / bw) + y0;
+            const s = report.seasons.find((q) => q.y === y);
+            if (!s || m.get(s) == null) { tip.hidden = true; return; }
+            const extra = [s.first != null ? `First snow ${dosLabel(s.first)}` : null, s.last != null ? `last ${dosLabel(s.last)}` : null].filter(Boolean).join(", ");
+            showTip(ev, `<strong>${seasonLabel(y)}${y === report.season ? " (so far)" : ""}</strong><div>${esc(m.label)}<b>${Math.round(m.get(s))} ${m.unit}</b></div>${extra ? `<div class="muted">${extra}</div>` : ""}${s.ok ? "" : '<div class="muted">Some days not measured</div>'}`);
+          };
+          svgEl.addEventListener("pointermove", show);
+          svgEl.addEventListener("pointerleave", () => { tip.hidden = true; });
+          svgEl.addEventListener("click", (ev) => {
+            const r = svgEl.getBoundingClientRect();
+            const y = Math.floor((((ev.clientX - r.left) / r.width) * width - L) / bw) + y0;
+            if (report.seasons.some((q) => q.y === y)) toggleCompare(y);
+          });
+        } };
+    }
+
+    // The stations around this one, to see whether their snow agrees.
+    function nearby() {
+      const st = report.station;
+      const rows = nearestTo(stations, st, 6, st.k);
+      if (!rows.length) return "";
+      return `<section class="snow-card"><div class="snow-card-head"><h3>Nearby stations</h3><small>Nearest to ${esc(st.n)} · tap one to open it</small></div>
+        ${todayList(rows, true)}</section>`;
+    }
+
+    function records() {
+      const r = report.records;
+      const cells = [];
+      if (r.deepest) cells.push(["Deepest snow", `${r.deepest.cm} cm`, `${dosLabel(r.deepest.d)} ${yearOf(r.deepest.y, r.deepest.d)}`, r.deepest.y]);
+      if (r.most_days) cells.push(["Most snow days", `${r.most_days.days}`, seasonLabel(r.most_days.y), r.most_days.y]);
+      if (r.fewest_days) cells.push(["Fewest snow days", `${r.fewest_days.days}`, seasonLabel(r.fewest_days.y), r.fewest_days.y]);
+      if (r.earliest) cells.push(["Earliest snow", dosLabel(r.earliest.d), String(yearOf(r.earliest.y, r.earliest.d)), r.earliest.y]);
+      if (r.latest) cells.push(["Latest snow", dosLabel(r.latest.d), String(yearOf(r.latest.y, r.latest.d)), r.latest.y]);
+      if (r.longest) cells.push(["Longest lasting snow", `${r.longest.days} days`, seasonLabel(r.longest.y), r.longest.y]);
+      if (r.snowless) cells.push(["Winters under a week of snow", `${r.snowless.length}`, r.snowless.length ? r.snowless.slice(-3).map(seasonLabel).join(", ") : "none yet", r.snowless[r.snowless.length - 1]]);
+      if (!cells.length) return "";
+      return `<section class="snow-card"><div class="snow-card-head"><h3>Records</h3><small>Tap one to compare that winter</small></div><div class="snow-records">${cells.map(([a, b, c, y]) => `<button type="button" class="snow-record" ${y != null ? `data-y="${y}"` : "disabled"}><span>${esc(a)}</span><strong>${esc(b)}</strong><small>${esc(c)}</small></button>`).join("")}</div></section>`;
+    }
+
+    function renderStation() {
+      const width = Math.max(280, Math.min(920, body.clientWidth - 2) - 28);
+      const parts = [seasonChart(width), stripes(width), bars(width)];
+      const st = report.station;
+      body.innerHTML = `<div class="snow-station-body">${picker()}${hero()}${parts.map((p) => p.html).join("")}${nearby()}${records()}
+        <p class="snow-credit small muted">${src(st.src)[2]} · daily snow depth, open data (CC BY 4.0). A snow day has at least 1 cm on the ground; a winter runs from July to June.</p>${progressNote()}</div>`;
+      parts.forEach((p) => p.wire(body));
+      wirePicker();
+      body.querySelectorAll(".snow-record[data-y]").forEach((b) => b.addEventListener("click", () => toggleCompare(Number(b.dataset.y))));
+    }
+
+    // Today's snow at every station, by country, north at the top.
+    function renderToday() {
+      const rows = stations.filter((s) => s.cm != null);
+      if (!rows.length) { body.innerHTML = `<p class="snow-wait">No measurements from the last week yet.</p>${progressNote()}`; return; }
+      const group = (src, title) => {
+        const list = rows.filter((s) => s.src === src).sort((a, b) => b.lat - a.lat);
+        if (!list.length) return "";
+        const snowy = list.filter((s) => s.cm >= 1).length;
+        return `<section class="snow-card"><div class="snow-card-head"><h3>${title}</h3><small>Snow at ${snowy} of ${list.length} stations · north at the top</small></div>
+          ${todayList(list)}</section>`;
+      };
+      const c = center();
+      const close = nearestTo(rows, c, 8);
+      const closest = close.length ? `<section class="snow-card"><div class="snow-card-head"><h3>Closest to ${esc(c.label || "the map's centre")}</h3><small>Nearest first</small></div>${todayList(close, true)}</section>` : "";
+      body.innerHTML = `<div class="snow-today-body"><p class="snow-sentence muted">The latest depth at each station; the small mark is the usual depth for the date (1991–2020). Tap a station for its history.</p>
+        ${closest}${group("fmi", "Finland")}${group("smhi", "Sweden")}${group("met", "Norway")}${progressNote()}</div>`;
+    }
+
+    // Station rows with today's depth as a bar against the usual; with distances (d) when
+    // `far` is set. A tap opens the station.
+    function todayList(list, far = false) {
+      const max = niceMax(Math.max(10, ...stations.filter((s) => s.cm != null).map((s) => Math.max(s.cm, s.u ?? 0))));
+      return `<ul class="snow-today${far ? " far" : ""}">${list.map((s) => {
+        const has = s.cm != null;
+        const w = has ? (100 * s.cm) / max : 0, u = s.u != null ? (100 * s.u) / max : null;
+        const diff = !has || s.u == null ? "" : s.cm - s.u >= 1 ? `<span class="up">+${s.cm - s.u}</span>` : s.u - s.cm >= 1 ? `<span class="down">−${s.u - s.cm}</span>` : "";
+        const sub = far ? `<small>${kmText(s.d)} · ${src(s.src)[1]} · since ${s.y0}</small>` : "";
+        return `<li data-k="${esc(s.k)}"><span class="name">${esc(s.n)}${sub}</span><span class="bar"><i style="width:${w.toFixed(1)}%;background:${depthColour(Math.max(s.cm ?? 0, 6))}"></i>${u != null ? `<b style="left:${u.toFixed(1)}%" title="Usual ${s.u} cm"></b>` : ""}</span><span class="cm">${has ? `${s.cm}<small> cm</small>${diff}` : '<small>no reading</small>'}</span></li>`;
+      }).join("")}</ul>`;
+    }
+
+    function showTip(ev, html) {
+      tip.innerHTML = html;
+      tip.hidden = false;
+      const r = tip.getBoundingClientRect();
+      let x = ev.clientX + 14, y = ev.clientY - r.height - 12;
+      if (x + r.width > window.innerWidth - 8) x = ev.clientX - r.width - 14;
+      if (y < 8) y = ev.clientY + 16;
+      tip.style.left = `${Math.max(8, x)}px`;
+      tip.style.top = `${y}px`;
+    }
+
+    // The weather sheet's way in.
+    function button(onClick) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "snow-open-button";
+      b.innerHTML = `<span aria-hidden="true">❄</span><span><strong>Snow history</strong><small>Every winter since 1959 in Finland, Sweden and Norway</small></span><span aria-hidden="true">›</span>`;
+      b.addEventListener("click", () => { onClick?.(); open(); });
+      return b;
+    }
+
+    const renderer = mapRenderer((k) => open(k), api);
+    if (globalThis.FerryOverlays) globalThis.FerryOverlays.renderers.snow = renderer;
+    return { open, close, isOpen: () => !box.hidden, button, renderer };
+  }
+
+  return { create, depthColour, depthRgb, dosLabel, seasonLabel, niceMax, mapRenderer };
+});
