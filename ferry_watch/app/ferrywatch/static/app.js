@@ -3973,6 +3973,8 @@
   // Snow history (snow.js): its own view, opened from the weather sheet or a station on
   // the snow layer.
   function snowCenter() {
+    const me = here.lastDeviceFix();
+    if (me) return { lat: me.lat, lon: me.lon, label: "this device" };
     const ph = lastState?.phone;
     if (ph && now() - ph.ts < 3 * 86400) return { lat: ph.lat, lon: ph.lon, label: "your phone" };
     const c = map.getCenter();
@@ -3980,7 +3982,9 @@
   }
   const snowView = FerrySnow.create({
     api,
-    // Distances from the phone when it was seen in the last 3 days, else the map's centre.
+    // Distances from the device the panel is open on (its browser's location), else the
+    // phone Home Assistant tracks when it was seen in the last 3 days, else the map's centre.
+    locate: () => here.deviceFix(),
     center: () => snowCenter(),
   });
   window.ferrySnow = snowView;
@@ -3989,6 +3993,7 @@
   // the climate layer, or the snow view's neighbour; "See it on the map" turns the layer on.
   const climateView = FerryClimate.create({
     api,
+    locate: () => here.deviceFix(),
     center: () => snowCenter(),
     onShowMap: async () => {
       const e = overlays.entries.get("climate");

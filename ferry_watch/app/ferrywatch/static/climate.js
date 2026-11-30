@@ -354,7 +354,7 @@
     sun: { label: "Sunshine", short: "Sunshine", unit: "h", digits: 0, note: "Hours of sunshine in the year (ERA5)", colour: "#facc15", era: true },
   };
 
-  function create({ api, center, onShowMap }) {
+  function create({ api, center, locate, onShowMap }) {
     let stations = null, progress = null, report = null, key = store.get("fw-climate-station");
     let tab = "station", loading = 0;
     let metric = store.get("fw-climate-metric") || "t";
@@ -434,7 +434,9 @@
       document.body.classList.add("snow-open", "climate-open");
       if (k) { tab = "station"; syncTabs(); }
       if (!stations || !report) body.innerHTML = '<p class="snow-wait">Loading the climate records…</p>';
-      await loadStations();
+      // Where this device is, for the nearest station (waited for a moment at most).
+      const fix = locate ? Promise.resolve(locate()).catch(() => null) : Promise.resolve(null);
+      await Promise.all([loadStations(), Promise.race([fix, new Promise((r) => setTimeout(r, 2500))])]);
       const want = k || defaultKey();
       if (!want) { render(); return; }
       if (!report || report.station.k !== want) await loadReport(want);

@@ -333,7 +333,7 @@
 
   // --- the view ---------------------------------------------------------------------------
 
-  function create({ api, center }) {
+  function create({ api, center, locate }) {
     let stations = null, progress = null, report = null, key = store.get("fw-snow-station");
     let compare = [], metric = store.get("fw-snow-metric") || "days", tab = "station", loading = 0;
 
@@ -413,7 +413,12 @@
       document.body.classList.add("snow-open");
       if (k) { tab = "station"; syncTabs(); }
       if (!stations || !report) body.innerHTML = '<p class="snow-wait">Loading the snow records…</p>';
-      await loadStations();
+      // Ask where this device is; wait a moment for it (the first station is the nearest),
+      // and redraw the nearest-first lists if it comes later.
+      const before = center().label;
+      const fix = locate ? locate() : Promise.resolve(null);
+      fix.then((got) => { if (got && !box.hidden && center().label !== before && tab === "today") render(); });
+      await Promise.all([loadStations(), Promise.race([fix, new Promise((r) => setTimeout(r, 2500))])]);
       const want = k || defaultKey();
       if (!want) { render(); return; }
       if (!report || report.station.k !== want) await loadReport(want);
