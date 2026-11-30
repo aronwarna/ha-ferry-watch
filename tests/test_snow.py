@@ -245,6 +245,12 @@ def test_sparse_readings_are_bridged():
     assert filled == [[3, 15]]
     assert out[20] == M  # 23 days is too far apart
     assert out[0] == M and out[1] == M  # nothing made up before the first reading
+    # Bare, then snow two weeks later: the day it came isn't known, so nothing is filled.
+    vals = [M] * 20
+    vals[0], vals[14] = 0, 12
+    assert snow.bridged(vals)[0][7] == M
+    vals[0] = 3
+    assert snow.bridged(vals)[0][7] == 8
 
 
 def test_report_of_a_station_measured_twice_a_month():
@@ -252,9 +258,13 @@ def test_report_of_a_station_measured_twice_a_month():
     for d in range(snow.day_index(date(1985, 7, 1)), snow.day_index(date(1986, 7, 1))):
         if snow.day_of(d).day in (1, 15):
             m = snow.day_of(d).month
-            arr[d] = 50 if m in (12, 1, 2, 3) else 0
+            arr[d] = 50 if m in (11, 12, 1, 2, 3, 4) else 0
     rep = snow.report({"k": "se1"}, arr, date(1987, 2, 1))
     s = next(x for x in rep["seasons"] if x["y"] == 1985)
     assert s["ok"] and s["sparse"] >= 10  # read about every two weeks
     assert s["days"] > 100  # December to March counted, not just the reading days
     assert any(e[0] == 1985 for e in rep["est"])
+    # The record is a real reading, never a filled-in day.
+    raw = snow.season_values(arr, 1985)
+    for d, v in enumerate(rep["normal"]["rec"]):
+        assert v is None or raw[d] == v
