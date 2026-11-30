@@ -234,6 +234,11 @@ def test_change_over_the_decades(tmp_path):
     dec = dict(zip(c["decades"], row[4]))
     assert dec[1960] == 120 and dec[2010] == 90 and c["decades"][-1] == 2020
     assert row[5] == 120 and row[6] == 90 and c["median_change"] == -30 and c["fewer"] == 1
+    F = c["fields"]
+    assert row[F.index("then_max")] == 10 and row[F.index("now_max")] == 10
+    # Midwinter is days 153-242 (Dec-Feb): all 10 cm then; lately the snow ends on day 239.
+    assert row[F.index("then_djf")] == 10.0 and row[F.index("now_djf")] == 9.7
+    assert c["summary"]["max"]["median_change"] == 0 and c["summary"]["days"]["compared"] == 1
 
 
 def test_sparse_readings_are_bridged():
