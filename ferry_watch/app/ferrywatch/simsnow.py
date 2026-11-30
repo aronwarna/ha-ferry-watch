@@ -186,7 +186,11 @@ def _smhi_csv(sid: int, period: str) -> str:
     d = start
     key = 98230 if sid in (98210, 98230) else sid  # the old and new Stockholm see the same snow
     while d <= end:
-        if (d.toordinal() + sid) % 53:
+        # Östersund reads like a hill station: twice a month before 1990 and now and then
+        # in 2018-2024, as some real SMHI stations do.
+        sparse = sid == 134110 and ((d.year < 1990 and d.day not in (1, 15))
+                                    or (2018 <= d.year <= 2024 and (d.toordinal() * 7) % 11 > 2))
+        if (d.toordinal() + sid) % 53 and not sparse:
             v = max(0, _depth(key, lat, inland, d))
             lines.append(f"{d.isoformat()};06:00:00;{v / 100:.2f};G;;")
         d += timedelta(days=1)

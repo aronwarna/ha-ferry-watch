@@ -1004,6 +1004,12 @@
       render();
     }
 
+    // Was this day filled in between two readings (not measured itself)?
+    function estimated(y, d) {
+      const r = (report.est || []).find((e) => e[0] === y);
+      return !!r && r[1].some(([a, b]) => d >= a && d <= b);
+    }
+
     // Every winter as one stripe, newest on top.
     function stripes(width) {
       const rows = report.depth.slice().reverse();
@@ -1011,7 +1017,7 @@
       const L = 40, R = 8, T = 18;
       const rowH = rows.length > 50 ? (width < 560 ? 4 : 5) : 7;
       const H = T + rows.length * rowH + 4;
-      return { html: `<section class="snow-card"><div class="snow-card-head"><h3>Every winter since ${report.depth[0]?.[0] ?? ""}</h3><small>One line a winter, October to May, coloured by the depth. Tap a winter to compare it.</small></div>
+      return { html: `<section class="snow-card"><div class="snow-card-head"><h3>Every winter since ${report.depth[0]?.[0] ?? ""}</h3><small>One line a winter, October to May, coloured by the depth (filled in between readings where a station measured only now and then). Tap a winter to compare it.</small></div>
           <div class="snow-stripes-wrap"><canvas class="snow-stripes" style="width:${width}px;height:${H}px"></canvas></div>
           <div class="snow-scale"><span>Bare</span><i style="background:${GRADIENT}"></i><span>1 m+</span></div></section>`,
         wire(el) {
@@ -1064,7 +1070,9 @@
             const p = pick(ev);
             if (!p) { tip.hidden = true; return; }
             const s = report.seasons.find((q) => q.y === p.y);
-            showTip(ev, `<strong>${dosLabel(p.d)} ${yearOf(p.y, p.d)}</strong><div>${p.v === MISSING || p.v == null ? "Not measured" : `${p.v} cm`}</div>${s?.days != null ? `<div class="muted">${seasonLabel(p.y)}: ${s.days} snow days, max ${s.max} cm</div>` : ""}`);
+            const est = estimated(p.y, p.d);
+            const often = s?.sparse ? `<div class="muted">Measured about every ${Math.round(s.sparse)} days that winter</div>` : "";
+            showTip(ev, `<strong>${dosLabel(p.d)} ${yearOf(p.y, p.d)}</strong><div>${p.v === MISSING || p.v == null ? "Not measured" : est ? `About ${p.v} cm <span class="muted">(between readings)</span>` : `${p.v} cm`}</div>${s?.days != null ? `<div class="muted">${seasonLabel(p.y)}: ${s.days} snow days, max ${s.max} cm</div>` : ""}${often}`);
           });
           cv.addEventListener("pointerleave", () => { tip.hidden = true; });
           cv.addEventListener("click", (ev) => { const p = pick(ev); if (p) toggleCompare(p.y); });

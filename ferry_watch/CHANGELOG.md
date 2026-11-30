@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.79.1
+
+- **Snow history fills in between readings.** Some stations, often Swedish hill stations
+  like Höglekardalen, measured only every week or two in some years, or about twice a month
+  in the 1970s and 80s. Their winters showed as scattered dots and were left out of the
+  usual, the records and the trend. Days between two readings up to a month apart now get
+  a straight line from one reading to the next. So these winters read as whole lines, count
+  in the numbers, and the record line is no longer spiky. The tooltip says "About N cm
+  (between readings)" on a filled-in day and how often the station measured that winter.
+  Longer gaps stay empty.
+
 ## 0.79.0
 
 **Snow over the decades.** A new **Decades** tab in the Snow view shows how the snow has
