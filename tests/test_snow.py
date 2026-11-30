@@ -189,3 +189,22 @@ def test_parse_frost_and_pick():
         {"id": "SN4", "name": "SVALBARD", "geometry": {"coordinates": [15.5, 78.2]}, "validFrom": "1950-01-01T00:00:00.000Z"}]}
     picked = snow.pick_frost(sources, 1.79e9)
     assert [p["id"] for p in picked] == [1] and picked[0]["name"] == "Old"
+
+
+def test_fmi_fed_by_another_collector(tmp_path):
+    """Climate asks FMI's daily query once and hands the snow over: snow asks FMI for nothing."""
+    asked = []
+
+    async def spy(url, params=None, auth=None):
+        asked.append(url)
+        return ""
+
+    s = snow.SnowHistory(tmp_path, None, spy, today=lambda: date(2026, 2, 12))
+    s.fmi_fed_by = object()
+    assert asyncio.run(s.fmi_backfill_step()) is False
+    i = snow.day_index(date(2026, 2, 10))
+    n = s.feed_fmi({100971: ("Helsinki Kaisaniemi", 60.17, 24.94)}, {100971: {i: 12}},
+                   band="south", back=date(2025, 7, 1))
+    assert n and s.series("fi100971")[i] == 12 and s.cat["fi100971"]["n"] == "Helsinki Kaisaniemi"
+    assert s.state["fi_backs"]["south"] == "2025-07-01"
+    assert not [u for u in asked if u == snow.FMI_WFS]

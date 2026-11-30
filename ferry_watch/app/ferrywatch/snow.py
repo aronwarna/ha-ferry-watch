@@ -486,6 +486,9 @@ class SnowHistory:
         self.error: str | None = None
         self._fail = 0
         self._lock = asyncio.Lock()
+        # Set when another collector (climate) already asks FMI's daily query and hands the
+        # snow values over with feed_fmi(): then this one asks FMI for nothing itself.
+        self.fmi_fed_by: Any = None
 
     # files
 
@@ -581,6 +584,20 @@ class SnowHistory:
         self._save("stations.json", self.cat)
         return changed
 
+    def feed_fmi(self, sites: dict, series: dict, fill_only: bool = False, band: str | None = None,
+                 back: date | None = None) -> int:
+        """Snow values fetched by another collector: sites {fmisid: (name, lat, lon)}, series
+        {fmisid: {day index: cm}} with "no snow" (-1) already 0. With band and back, that
+        band's history is recorded as reaching back to that day (for the progress note).
+        Blocking file work: call it in a thread."""
+        changed = self._store_fmi(sites, series, fill_only)
+        if band and back:
+            backs = self._backs()
+            if not backs.get(band) or back.isoformat() < backs[band]:
+                backs[band] = back.isoformat()
+            self._save("state.json", self.state)
+        return changed
+
     def _backs(self) -> dict[str, str]:
         """How far back each band's history has come ({band: ISO date}). 0.76.0 had only
         the southern band, as "fi_back"."""
@@ -592,7 +609,9 @@ class SnowHistory:
 
     async def fmi_backfill_step(self) -> bool:
         """One more half year of FMI's history in a band, going back in time; False once
-        every band is done."""
+        every band is done (or another collector feeds FMI's snow)."""
+        if self.fmi_fed_by is not None:
+            return False
         backs = self._backs()
         windows = self.state.setdefault("fi_windows", {})
         for band in FMI_BANDS:
@@ -786,7 +805,7 @@ class SnowHistory:
 
     async def refresh_recent(self) -> None:
         today = self.today()
-        for band in FMI_BANDS:
+        for band in FMI_BANDS if self.fmi_fed_by is None else ():
             await self._fmi(today - timedelta(days=RECENT_DAYS), today + timedelta(days=1), band=band)
         for meta in [m for m in self.cat.values() if m["src"] == "smhi" and m["k"] in self.state.get("se_done", [])]:
             try:
