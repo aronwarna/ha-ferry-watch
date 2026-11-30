@@ -283,6 +283,24 @@ def monthly(day: dict[str, Series], mon: dict[str, Series], last_day: int | None
     return out
 
 
+def day_normal(norm: list[float | None], d: date, per_day: bool = False) -> float | None:
+    """The usual on a day from the 12 monthly normals, eased from the middle of one month to
+    the middle of the next (per_day: a month's total spread over its days, for rain)."""
+    def at(y: int, m: int) -> float | None:
+        v = norm[m - 1]
+        return None if v is None else v / calendar.monthrange(y, m)[1] if per_day else v
+    n = calendar.monthrange(d.year, d.month)[1]
+    pos = (d.day - 0.5) / n - 0.5  # -0.5 .. 0.5 around the middle of the month
+    if pos >= 0:
+        y2, m2 = (d.year, d.month + 1) if d.month < 12 else (d.year + 1, 1)
+    else:
+        y2, m2 = (d.year, d.month - 1) if d.month > 1 else (d.year - 1, 12)
+    a, b = at(d.year, d.month), at(y2, m2)
+    if a is None or b is None:
+        return a if b is None else None
+    return a + (b - a) * abs(pos)
+
+
 def growing_season(t: list[int]) -> int | None:
     """Days of the thermal growing season (ETCCDI GSL with 5 °C): from the first six days
     in a row above 5 °C to the first six days in a row below it after 1 July."""
@@ -1236,6 +1254,116 @@ class ClimateHistory:
         return {"period": f"{y}-{m:02d}" if m else str(y), "fields": ["t", "t_normal", "r", "r_normal"],
                 "points": points, "info": {"keys": keys, "names": names}}
 
+    def _slice(self, key: str, var: str, i0: int, i1: int) -> list[int]:
+        """Days (or months) i0..i1-1 of a station's file, read without the rest of it."""
+        out = [MISSING] * (i1 - i0)
+        try:
+            with open(self._path(key, var), "rb") as f:
+                head = f.read(4)
+                if len(head) < 4:
+                    return out
+                base = struct.unpack("<i", head)[0]
+                a = max(i0, base)
+                if i1 > a:
+                    f.seek(4 + 2 * (a - base))
+                    arr = array("h")
+                    raw = f.read(2 * (i1 - a))
+                    arr.frombytes(raw[: len(raw) // 2 * 2])
+                    out[a - i0: a - i0 + len(arr)] = arr
+        except OSError:
+            pass
+        return out
+
+    def history(self, days: list[int], step: str = "month") -> dict[str, Any]:
+        """The map layer on any days (UTC day numbers since 1970), for the shared playback:
+        each station's temperature and rain with the usual for it, as means over the step
+        that starts on each day: that day, the 7 days from it, its month or its year.
+        Points [lat, lon], values per day flat [t, t usual, rain, rain usual] per point.
+        A day's usual comes from the station's 1991-2020 monthly means, eased from month to
+        month (no 30 years of daily numbers are kept for every station)."""
+        ds = [date(1970, 1, 1) + timedelta(days=d) for d in days]
+        today = self.today()
+        span = 7 if step == "week" else 1
+        idx = [day_index(d) for d in ds]
+        lo, hi = min(idx), max(idx) + span
+        points: list[list[float]] = []
+        keys: list[str] = []
+        names: list[str] = []
+        cols: list[list[list[float | None]]] = []
+        for meta in list(self.cat.values()):
+            if not self._span(meta) or not self._has_temp(meta):
+                continue
+            if step in ("day", "week"):
+                if meta.get("d0") is None or meta["d1"] < lo or meta["d0"] >= hi:
+                    continue
+                have = set(meta.get("v", []))
+                tt = self._slice(meta["k"], "t", lo, hi) if "t" in have else None
+                rr = self._slice(meta["k"], "r", lo, hi) if "r" in have else None
+                rows = []
+                tab = None
+                for d, i in zip(ds, idx):
+                    if d + timedelta(days=span - 1) >= today:
+                        rows.append([None, None, None, None])
+                        continue
+                    tv = rv = None
+                    if tt is not None:
+                        got = [v for v in tt[i - lo: i - lo + span] if v != MISSING]
+                        tv = round(sum(got) / len(got) / 10, 1) if len(got) >= max(1, span - 2) else None
+                    if rr is not None:  # a total: only with every day's (none made up)
+                        got = [v for v in rr[i - lo: i - lo + span] if v != MISSING]
+                        rv = round(sum(got) / 10, 1) if len(got) == span else None
+                    tn = rn = None
+                    if tv is not None or rv is not None:
+                        tab = tab or self._station_months(meta["k"])
+                        win = [d + timedelta(days=k) for k in range(span)]
+                        tns = [day_normal(tab.norm["t"], x) for x in win]
+                        rns = [day_normal(tab.norm["r"], x, per_day=True) for x in win]
+                        tn = round(sum(tns) / span, 1) if all(v is not None for v in tns) else None
+                        rn = round(sum(rns), 1) if all(v is not None for v in rns) else None
+                    rows.append([tv, tn, rv, rn])
+            else:
+                tab = self._station_months(meta["k"])
+                rows = []
+                for d in ds:
+                    mm = [d.month] if step == "month" else list(range(1, 13))
+                    t = [tab.get("t", month_index(d.year, k)) for k in mm]
+                    r = [tab.get("r", month_index(d.year, k)) for k in mm]
+                    tn = [tab.norm["t"][k - 1] for k in mm]
+                    rn = [tab.norm["r"][k - 1] for k in mm]
+                    rows.append([round(sum(t) / len(t), 1) if all(v is not None for v in t) else None,
+                                 round(sum(tn) / len(tn), 1) if all(v is not None for v in tn) else None,
+                                 round(sum(r)) if all(v is not None for v in r) else None,
+                                 round(sum(rn)) if all(v is not None for v in rn) else None])
+            if all(row[0] is None and row[2] is None for row in rows):
+                continue
+            points.append([meta["lat"], meta["lon"]])
+            keys.append(meta["k"])
+            names.append(meta["n"])
+            cols.append(rows)
+        values = []
+        for j in range(len(days)):
+            row: list[float | None] = []
+            for c in cols:
+                row.extend(c[j])
+            values.append(row)
+        return {"fields": ["t", "t_normal", "r", "r_normal"], "points": points, "values": values,
+                "info": {"keys": keys, "names": names}}
+
+    def history_info(self, now: float) -> dict[str, Any]:
+        """What the playback can ask history() for: days since the first daily reading,
+        months and years since the first monthly one."""
+        d0 = [m["d0"] for m in self.cat.values() if m.get("d0") is not None and self._has_temp(m)]
+        m0 = [m["m0"] for m in self.cat.values() if m.get("m0") is not None and self._has_temp(m)]
+        first_day = day_of(min(d0)) if d0 else FMI_FROM
+        months = m0 + ([month_index(first_day.year, first_day.month)] if d0 else [])
+        y, mo = month_of(min(months)) if months else (first_day.year, first_day.month)
+
+        def ts(d: date) -> int:
+            return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp())
+        t = self.today()
+        return {"from": {"day": ts(first_day), "week": ts(first_day), "month": ts(date(y, mo, 1)), "year": ts(date(y, 1, 1))},
+                "to": ts(t - timedelta(days=1)), "prefer": "month", "what": "mean"}
+
     def map_run(self) -> dict[str, Any]:
         """The time bar: the last 13 complete months."""
         today = self.today()
@@ -1286,6 +1414,7 @@ def register(registry, climate: ClimateHistory) -> None:
 
     registry.register(Overlay(
         id="climate", title="Climate history", kind="points", points=points, max_age=12 * 3600, refresh=12 * 3600,
+        history=climate.history, history_info=climate.history_info, surface="land", lines=True,
         color="#f97316", icon="climate", group="top", opacity=0.85, min_zoom=3, valid_for=62 * 86400, frame_ms=900,
         bounds=(55.0, 10.5, 70.1, 31.6), attribution=ATTRIBUTION,
         note="How warm or wet each month was against the usual (1991-2020) at FMI and SMHI stations. Pick any month or year back to the start of the records.",

@@ -268,3 +268,24 @@ def test_report_of_a_station_measured_twice_a_month():
     raw = snow.season_values(arr, 1985)
     for d, v in enumerate(rep["normal"]["rec"]):
         assert v is None or raw[d] == v
+
+
+def test_history_on_any_days(tmp_path):
+    """The shared playback's frames: each station's depth on the day and the usual for the
+    date, readings only; days years apart are read one by one."""
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=lambda: date(2026, 2, 12))
+    s.cat["fi1"] = {"k": "fi1", "src": "fmi", "id": 1, "n": "Test", "lat": 60.2, "lon": 24.9}
+    days = {snow.day_index(date(2026, 1, d)): d for d in range(1, 32)}
+    days[snow.day_index(date(1990, 2, 12))] = 44
+    s.put("fi1", days)
+    s._note("fi1", days)
+    dn = lambda d: (d - date(1970, 1, 1)).days  # noqa: E731
+    h = s.history([dn(date(2026, 1, 5)), dn(date(2026, 1, 6)), dn(date(2026, 1, 7)), dn(date(2026, 3, 1))], "day")
+    assert h["fields"] == ["cm", "normal"] and h["info"]["keys"] == ["fi1"] and h["points"] == [[60.2, 24.9]]
+    assert [row[0] for row in h["values"]] == [5, 6, 7, None]  # nothing for a day still to come
+    far = s.history([dn(date(1990, 2, 12)), dn(date(1991, 2, 12)), dn(date(2026, 1, 12))], "year")
+    assert [row[0] for row in far["values"]] == [44, None, 12]  # a missing day stays missing
+    assert s.history([dn(date(1980, 1, 1))], "day")["points"] == []  # before its first reading
+    info = s.history_info(0)
+    assert info["prefer"] == "day" and info["what"] == "snapshot"
+    assert info["from"]["day"] == dn(date(1990, 2, 12)) * 86400 and info["to"] == dn(date(2026, 2, 12)) * 86400

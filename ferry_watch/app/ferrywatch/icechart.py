@@ -649,6 +649,7 @@ async def list_days(session: aiohttp.ClientSession | None, now: float, get: Get 
 
 
 READ_AHEAD = 4  # chart days fetched ahead of the one shown
+HOLD = 4 * 86400  # s a chart stands in for days without one (Monday's until Thursday's)
 CHART_NEAR = 4 * 86400  # a raster day this close to a chart day is left out
 
 
@@ -866,7 +867,10 @@ def overlay(chart: IceChart, **changes: Any) -> Overlay:
         id=ID, title="Sea ice", kind="local", times=chart.times, tile=chart.tile, value=chart.value,
         pickable=True, info=chart.info, max_age=400 * 86400, refresh=3 * 3600, color="#38bdf8", icon="ice", opacity=0.85,
         min_zoom=4, max_zoom=12, bounds=(53.0, 9.0, 66.0, 31.0), valid_for=86400, frame_ms=800, sea=True,
-        tile_rev=TILE_REV,
+        tile_rev=TILE_REV, surface="sea",
+        # Early and late in the winter the chart comes twice a week: a day without one shows
+        # the last chart (marked as held) when the playback steps day by day with other layers.
+        hold=HOLD,
         attribution=(icemap.ATTRIBUTION if chart.maps is not None else ATTRIBUTION),
         note="The ice services' daily ice chart: how close the ice is (chart colours), grey for fast ice, "
              "roof marks for ridged ice, thickness in cm. Tap the ice for what it is.",
