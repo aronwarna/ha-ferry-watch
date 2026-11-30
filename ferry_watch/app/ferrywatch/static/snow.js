@@ -100,6 +100,7 @@
   // stations within REACH_KM, fully coloured up to FULL_KM from the nearest station and
   // fading out by REACH_KM; then cut to land (Finland, Sweden and Norway's side of the sea).
   const SIGMA_KM = 55, FULL_KM = 100, REACH_KM = 180;
+  const PIC_SIGMA = 170, PIC_CORE = 35, PIC_FULL = 170, PIC_REACH = 320; // Decades pictures (km)
   const CELL = 6; // CSS px per field cell
 
   // Russia, east of the Finnish and Norwegian border: the border line from Natural Earth's
@@ -271,11 +272,15 @@
     const cell = Math.max(2, Math.round(w / 140));
     const gw = Math.ceil(w / cell) + 1, gh = Math.ceil(h / cell) + 1;
     const img = new ImageData(gw, gh);
-    const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
+    // A whole-country picture: a much wider, softer blend than the map's, so the stations
+    // melt into one spread instead of a blob each. Inverse-distance weights (no flat top
+    // round a station) under a wide Gaussian (far stations count little); land more than
+    // PIC_FULL km from every station fades out by PIC_REACH km.
+    const inv2s2 = 1 / (2 * PIC_SIGMA * PIC_SIGMA), R2 = PIC_REACH * PIC_REACH;
     const near = pts.map((p) => ({ ...p, c: Math.cos(p.lat * Math.PI / 180) }));
     for (let gy = 0; gy < gh; gy++) {
       const lat = PIC.n - (gy * cell) / h * (PIC.n - PIC.s);
-      const band = near.filter((p) => Math.abs(p.lat - lat) * 110.6 < REACH_KM);
+      const band = near.filter((p) => Math.abs(p.lat - lat) * 110.6 < PIC_REACH);
       if (!band.length) continue;
       const cl = Math.cos(lat * Math.PI / 180);
       for (let gx = 0; gx < gw; gx++) {
@@ -286,12 +291,13 @@
           const d2 = kx * kx + ky * ky;
           if (d2 >= R2) continue;
           if (d2 < best) best = d2;
-          const wgt = Math.exp(-d2 * inv2s2) + 1e-9;
+          const wgt = Math.exp(-d2 * inv2s2) / (d2 + PIC_CORE * PIC_CORE);
           sw += wgt; sv += wgt * p.v;
         }
         if (!sw) continue;
         const v = sv / sw, dist = Math.sqrt(best);
-        const cover = dist <= FULL_KM ? 1 : Math.max(0, 1 - (dist - FULL_KM) / (REACH_KM - FULL_KM));
+        const f = Math.max(0, Math.min(1, (dist - PIC_FULL) / (PIC_REACH - PIC_FULL)));
+        const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
         const [r, g, b] = colour(v);
         const j = 4 * (gy * gw + gx);
         img.data[j] = r; img.data[j + 1] = g; img.data[j + 2] = b;
@@ -360,7 +366,11 @@
       const north = mp.containerPointToLatLng([0, 0]).lat;
       const pxKmMax = pxKmEq / Math.cos(Math.min(85, Math.abs(north)) * Math.PI / 180);
       const Rpx = REACH_KM * pxKmMax;
-      const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
+      // A whole-country picture: a much wider, softer blend than the map's, so the stations
+    // melt into one spread instead of a blob each. Inverse-distance weights (no flat top
+    // round a station) under a wide Gaussian (far stations count little); land more than
+    // PIC_FULL km from every station fades out by PIC_REACH km.
+    const inv2s2 = 1 / (2 * PIC_SIGMA * PIC_SIGMA), R2 = PIC_REACH * PIC_REACH;
       if (REACH_KM * pxKmEq * 2 > CELL * 1.5) {
         const gw = Math.ceil(w / CELL) + 2, gh = Math.ceil(h / CELL) + 2;
         const img = new ImageData(gw, gh);
@@ -395,14 +405,15 @@
               const d2 = kx * kx + ky * ky;
               if (d2 >= R2) continue;
               if (d2 < best) best = d2;
-              const wgt = Math.exp(-d2 * inv2s2) + 1e-9;
+              const wgt = Math.exp(-d2 * inv2s2) / (d2 + PIC_CORE * PIC_CORE);
               sw += wgt;
               sv += wgt * p.v;
             }
             if (!sw) continue;
             const v = sv / sw;
             const dist = Math.sqrt(best);
-            const cover = dist <= FULL_KM ? 1 : Math.max(0, 1 - (dist - FULL_KM) / (REACH_KM - FULL_KM));
+            const f = Math.max(0, Math.min(1, (dist - PIC_FULL) / (PIC_REACH - PIC_FULL)));
+        const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
             let alpha;
             if (diff) {
               if (Math.abs(v) < 1) continue;
@@ -1259,11 +1270,11 @@
             ${decs.map((d, i) => `<figure><canvas class="snow-pic" data-i="${i}" data-w="${smallW}" data-h="${smallH}"></canvas><figcaption>${d}s${d + 9 >= n1 + 1 ? " so far" : ""}</figcaption></figure>`).join("")}
           </div>
           <div class="snow-scale"><span>0</span><i style="background:${GRADIENT}"></i><span>${DAYS_MAX} days</span></div></section>
-        <p class="snow-credit small muted">Each picture blends the stations that measured all through those winters (at least 4 winters of a decade, 15 of ${t0}–${t1}, 10 of the last 15); land far from any of them is left blank. FMI, SMHI and MET Norway open data (CC BY 4.0).</p>${progressNote()}</div>`;
+        <p class="snow-credit small muted">Each picture blends the stations that measured all through those winters (at least 4 winters of a decade, 15 of ${t0}–${t1}, 10 of the last 15); land more than about 200 km from any of them fades out. With few stations it shows the broad picture, not local detail. FMI, SMHI and MET Norway open data (CC BY 4.0).</p>${progressNote()}</div>`;
       const shape = land ? picLand(land, bigW, bigH) : null;
       const big = body.querySelector(".snow-pic-change");
       paintPicture(big, bigW, bigH, both.map((r) => ({ lat: r[0], lon: r[1], v: r[at("now")] - r[at("then")] })),
-        diffRgb, (v) => Math.min(0.9, 0.35 + Math.abs(v) / 25), shape);
+        diffRgb, () => 0.9, shape);
       const smallShape = land ? picLand(land, smallW, smallH) : null;
       body.querySelectorAll(".snow-decades canvas").forEach((cv) => {
         const i = Number(cv.dataset.i);

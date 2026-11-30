@@ -268,3 +268,29 @@ def test_report_of_a_station_measured_twice_a_month():
     raw = snow.season_values(arr, 1985)
     for d, v in enumerate(rep["normal"]["rec"]):
         assert v is None or raw[d] == v
+
+
+def test_frost_412_is_no_data_not_a_failure(tmp_path, monkeypatch):
+    """Frost answers 412 for a station and time with no snow depth expected (before its
+    sensor came, say): that window is skipped, the station still finishes."""
+    import aiohttp
+    from yarl import URL
+    monkeypatch.setattr(simsnow, "NO", simsnow.NO[:1])
+
+    async def get(url, params=None, auth=None):
+        span = dict(params or []).get("referencetime", "")
+        if "observations" in url and span < "1990":
+            raise aiohttp.ClientResponseError(aiohttp.RequestInfo(URL(url), "GET", {}, URL(url)), (), status=412)
+        return await simsnow.fake_get(url, params, auth)
+
+    s = snow.SnowHistory(tmp_path, None, get, today=lambda: date(2026, 2, 12), frost_key=lambda: "abc", pace=0)
+
+    async def go():
+        await s.frost_catalogue()
+        while await s.frost_backfill_step():
+            pass
+
+    asyncio.run(go())
+    assert s.progress()["met"] == 1.0
+    rep = s.station(f"no{simsnow.NO[0][0]}")
+    assert rep["seasons"] and rep["seasons"][0]["y"] >= 1989

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.79.2
+
+- **Smoother Decades maps.** The Then and now and decade-by-decade maps showed a round
+  blob around each station. They now blend the stations much more widely, about 170 km
+  instead of 55. They weight by inverse distance, so no station gets a flat disc. Land
+  more than about 200 km from any station fades out gently instead of in a ring. The
+  colour on Then and now is now equally strong at every value, so small changes no longer
+  look like holes.
+- **Norway downloads no longer get stuck.** MET Norway's Frost answers "412" when a station
+  has no snow depth for a stretch of years, for example before its sensor was put up. That
+  was taken as a failure, so the same station was retried over and over and Norway stopped
+  at 10 stations. A 412 now means "no readings then", and the download moves on.
+
 ## 0.79.1
 
 - **Snow history fills in between readings, clearly marked.** Some stations measured only

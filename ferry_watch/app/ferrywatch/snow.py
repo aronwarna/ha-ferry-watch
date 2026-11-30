@@ -762,7 +762,7 @@ class SnowHistory:
         try:
             text = await self.get(f"{FROST}{path}", params, auth=self.frost_key())
         except aiohttp.ClientResponseError as err:
-            if err.status == 404:  # Frost's "no data for this"
+            if err.status in (404, 412):  # Frost's "no data for this" (412: none expected for that station, element and time)
                 return {"data": []}
             if err.status in (401, 403):
                 self.state["no_refused"] = self.frost_key()
