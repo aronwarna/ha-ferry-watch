@@ -307,6 +307,10 @@ class Overlays:
             self._note(overlay)
             return times
 
+    def forget_times(self, overlay_id: str) -> None:
+        """An overlay's day list is made again on the next ask (it found new days)."""
+        self._times.pop(overlay_id, None)
+
     async def listing(self, with_times: set[str], now: float | None = None) -> list[dict[str, Any]]:
         """Every overlay in season for the panel, with the times of those in `with_times`
         (the ones switched on: the others' sources aren't asked)."""

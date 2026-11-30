@@ -804,8 +804,11 @@ class Web:
 
     async def overlays(self, request: web.Request) -> web.Response:
         on = {i for i in request.query.get("times", "").split(",") if i}
-        return web.json_response({"overlays": await self.fw.overlays.listing(on), "now": time.time()},
+        resp = web.json_response({"overlays": await self.fw.overlays.listing(on), "now": time.time()},
                                  headers={"Cache-Control": "no-store"})
+        # The sea ice lists every day since 1980 (with how much ice each had): sent packed.
+        resp.enable_compression()
+        return resp
 
     async def overlay_tile(self, request: web.Request) -> web.StreamResponse:
         try:

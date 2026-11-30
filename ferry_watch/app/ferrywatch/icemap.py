@@ -517,6 +517,7 @@ class IceMaps:
         self.get = get or self._get
         self._months: dict[str, tuple[float, list[int]]] = {}  # "YYYY/M" -> (read at, days)
         self._months_file: dict[str, list[int]] | None = None
+        self._summaries: dict[str, list[float]] | None = None
         self._open: dict[int, Day] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self.failed: dict[int, tuple[float, Exception]] = {}
@@ -610,18 +611,24 @@ class IceMaps:
         return self.summaries().get(str(day))
 
     def summaries(self) -> dict[str, list[float]]:
-        try:
-            return json.loads((self.dir / "summary.json").read_text())
-        except (OSError, ValueError):
-            return {}
+        if self._summaries is None:
+            try:
+                self._summaries = json.loads((self.dir / "summary.json").read_text())
+            except (OSError, ValueError):
+                self._summaries = {}
+        return self._summaries
 
     def _note_summary(self, day: int, d: Day) -> None:
         path = self.dir / "summary.json"
-        meta = self.summaries()
+        # A new dict swapped in whole: the listing may be reading the old one meanwhile.
+        meta = dict(self.summaries())
         path.parent.mkdir(parents=True, exist_ok=True)
         km2 = ice_km2(d)
         meta[str(day)] = [round(km2 / BALTIC_KM2, 4), d.thickest(), round(km2, -2)]
-        path.write_text(json.dumps(meta))
+        self._summaries = meta
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(meta, separators=(",", ":")))
+        tmp.replace(path)
 
     async def ready(self, day: int) -> Day | None:
         """The day, read from SMHI the first time; raises when it can't be read."""
