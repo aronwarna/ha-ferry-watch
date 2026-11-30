@@ -762,7 +762,7 @@ class SnowHistory:
         try:
             text = await self.get(f"{FROST}{path}", params, auth=self.frost_key())
         except aiohttp.ClientResponseError as err:
-            if err.status == 404:  # Frost's "no data for this"
+            if err.status in (404, 412):  # Frost's "no data for this" (412: none expected for that station, element and time)
                 return {"data": []}
             if err.status in (401, 403):
                 self.state["no_refused"] = self.frost_key()
@@ -1001,9 +1001,10 @@ class SnowHistory:
         return med
 
     def change(self) -> dict[str, Any]:
-        """Snow over the decades, for the "Over the decades" maps: per station the average
-        number of snow days (1 cm or more) a winter in each decade it measured well (at least
-        4 full winters of it), and the average in 1961-1990 against the last 15 winters.
+        """Snow over the decades, for the "Over the decades" maps: per station, for each
+        decade it measured well (at least 4 full winters of it), the average winter's snow
+        days (1 cm or more), midwinter depth (Dec-Feb mean, cm) and deepest (cm); and the
+        same averaged over 1961-1990 against the last 15 winters. Measured readings only.
         Worked out once a day, and again when more history has come in (a few seconds)."""
         stamp = f"{self.today()}|{sorted(self._backs().items())}|{len(self.state.get('se_done', []))}|{len(self.state.get('no_done', []))}"
         if self._change and self._change[0] == stamp:
@@ -1011,34 +1012,55 @@ class SnowHistory:
         cur = season_of(self.today())
         decades = list(range(1960, (cur - 1) // 10 * 10 + 1, 10))
         now_from = cur - CHANGE_NOW
+        metrics = ("days", "djf", "max")
         rows = []
         for key, meta in list(self.cat.items()):
             if "first" not in meta:
                 continue
             arr = self.series(key)
-            by_dec: dict[int, list[int]] = {}
-            then: list[int] = []
-            now: list[int] = []
+            by_dec: dict[str, dict[int, list[float]]] = {m: {} for m in metrics}
+            then: dict[str, list[float]] = {m: [] for m in metrics}
+            now: dict[str, list[float]] = {m: [] for m in metrics}
             for y in range(max(1959, season_of(day_of(meta["first"]))), cur):
                 vals = season_values(arr, y, bridge=False)
                 if sum(1 for v in vals[123:304] if v != MISSING) < 0.85 * 181:
                     continue  # not measured through the winter
-                days = sum(1 for v in vals if v != MISSING and v >= SNOW_CM)
-                by_dec.setdefault(y // 10 * 10, []).append(days)
-                if CHANGE_THEN[0] <= y <= CHANGE_THEN[1]:
-                    then.append(days)
-                if y >= now_from:
-                    now.append(days)
-            dec = [round(sum(v) / len(v)) if len(v := by_dec.get(d, [])) >= 4 else None for d in decades]
-            t = round(sum(then) / len(then), 1) if len(then) >= 15 else None
-            n = round(sum(now) / len(now), 1) if len(now) >= 10 else None
-            if any(v is not None for v in dec) or (t is not None and n is not None):
-                rows.append([meta["lat"], meta["lon"], key, meta["n"], dec, t, n])
-        both = sorted(r[6] - r[5] for r in rows if r[5] is not None and r[6] is not None)
+                have = [v for v in vals if v != MISSING]
+                djf = [v for v in vals[153:243] if v != MISSING]  # Dec - Feb
+                got = {"days": sum(1 for v in have if v >= SNOW_CM),
+                       "djf": sum(djf) / len(djf) if djf else None,
+                       "max": max(have) if have else None}
+                for m in metrics:
+                    if got[m] is None:
+                        continue
+                    by_dec[m].setdefault(y // 10 * 10, []).append(got[m])
+                    if CHANGE_THEN[0] <= y <= CHANGE_THEN[1]:
+                        then[m].append(got[m])
+                    if y >= now_from:
+                        now[m].append(got[m])
+            row: list[Any] = [meta["lat"], meta["lon"], key, meta["n"]]
+            useful = False
+            for m in metrics:
+                dec = [round(sum(v) / len(v), 1) if len(v := by_dec[m].get(d, [])) >= 4 else None for d in decades]
+                t = round(sum(then[m]) / len(then[m]), 1) if len(then[m]) >= 15 else None
+                n = round(sum(now[m]) / len(now[m]), 1) if len(now[m]) >= 10 else None
+                row += [dec, t, n]
+                useful = useful or any(v is not None for v in dec) or (t is not None and n is not None)
+            if useful:
+                rows.append(row)
+        fields = ["lat", "lon", "k", "n"]
+        for m in metrics:
+            sfx = "" if m == "days" else f"_{m}"
+            fields += [f"decades{sfx}", f"then{sfx}", f"now{sfx}"]
+        summary = {}
+        for m in metrics:
+            sfx = "" if m == "days" else f"_{m}"
+            ti, ni = fields.index(f"then{sfx}"), fields.index(f"now{sfx}")
+            both = sorted(r[ni] - r[ti] for r in rows if r[ti] is not None and r[ni] is not None)
+            summary[m] = {"compared": len(both), "median_change": round(_pct(both, 0.5), 1) if both else None,
+                          "fewer": sum(1 for v in both if v <= -5), "more": sum(1 for v in both if v >= 5)}
         out = {"decades": decades, "then": list(CHANGE_THEN), "now": [now_from, cur - 1],
-               "fields": ["lat", "lon", "k", "n", "decades", "then", "now"], "stations": rows,
-               "compared": len(both), "median_change": round(_pct(both, 0.5), 1) if both else None,
-               "fewer": sum(1 for v in both if v <= -5), "more": sum(1 for v in both if v >= 5)}
+               "fields": fields, "stations": rows, "summary": summary, **summary["days"]}
         self._change = (stamp, out)
         return out
 

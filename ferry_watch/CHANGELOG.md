@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.79.4
+
+- **Sea ice: every winter since 2017.** The calendar now goes back to November 2017, where
+  the ice services' open ice charts begin. Pick any day and its winter goes on the play bar.
+- **Past ice charts open fast.** While Sea ice is on, the NAS downloads every chart since
+  2017 in the background, one at a time (about 1,500 days, 1-1.5 GB, done in a few hours),
+  starting with the days after the one you're looking at. Charts are kept for good, so
+  any day then opens from the NAS's own copy. The month listings are kept on disk too.
+- A day still being downloaded no longer leaves the map blank: its tiles are asked for
+  again until they're ready, without moving the bar.
+
+## 0.79.3
+
+- **Snow depth on the Decades maps.** A switch at the top of Decades picks what the maps
+  show:
+  - **Snow days:** as before.
+  - **Midwinter depth:** the average depth from December to February.
+  - **Deepest:** each winter's deepest snow, averaged over the decade.
+
+  Then and now shows the change in cm (orange less, blue more), and the sentence and
+  tooltips follow the choice. All three use measured readings only.
+
+## 0.79.2
+
+- **Smoother Decades maps.** The Then and now and decade-by-decade maps showed a round
+  blob around each station. They now blend the stations much more widely, about 170 km
+  instead of 55. They weight by inverse distance, so no station gets a flat disc. Land
+  more than about 200 km from any station fades out gently instead of in a ring. The
+  colour on Then and now is now equally strong at every value, so small changes no longer
+  look like holes.
+- **Norway downloads no longer get stuck.** MET Norway's Frost answers "412" when a station
+  has no snow depth for a stretch of years, for example before its sensor was put up. That
+  was taken as a failure, so the same station was retried over and over and Norway stopped
+  at 10 stations. A 412 now means "no readings then", and the download moves on.
+
 ## 0.79.1
 
 - **Snow history fills in between readings, clearly marked.** Some stations measured only

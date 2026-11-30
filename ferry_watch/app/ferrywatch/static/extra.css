@@ -1822,6 +1822,7 @@ body.snow-open .leaflet-control-container { visibility: hidden; }
 .snow-map-day input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--text); font: inherit; }
 .snow-map-day button { min-width: 34px; min-height: 32px; border: 1px solid var(--border); border-radius: 10px; background: transparent; cursor: pointer; font-size: 16px; }
 .snow-map-day .snow-map-now { font-size: 13px; padding: 0 10px; }
+.snow-dec-metric { justify-self: start; }
 
 /* --- the shared player: periods, speed, lanes per layer, held frames (0.80.0) --------- */
 .timebar .player-time { align-items: center; gap: 6px; }

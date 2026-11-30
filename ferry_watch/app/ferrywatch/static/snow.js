@@ -102,6 +102,7 @@
   // stations within REACH_KM, fully coloured up to FULL_KM from the nearest station and
   // fading out by REACH_KM; then cut to land (Finland, Sweden and Norway's side of the sea).
   const SIGMA_KM = 55, FULL_KM = 100, REACH_KM = 180;
+  const PIC_SIGMA = 170, PIC_CORE = 35, PIC_FULL = 170, PIC_REACH = 320; // Decades pictures (km)
   const CELL = 6; // CSS px per field cell
 
   // Russia, east of the Finnish and Norwegian border: the border line from Natural Earth's
@@ -289,11 +290,15 @@
     const cell = Math.max(2, Math.round(w / 140));
     const gw = Math.ceil(w / cell) + 1, gh = Math.ceil(h / cell) + 1;
     const img = new ImageData(gw, gh);
-    const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
+    // A whole-country picture: a much wider, softer blend than the map's, so the stations
+    // melt into one spread instead of a blob each. Inverse-distance weights (no flat top
+    // round a station) under a wide Gaussian (far stations count little); land more than
+    // PIC_FULL km from every station fades out by PIC_REACH km.
+    const inv2s2 = 1 / (2 * PIC_SIGMA * PIC_SIGMA), R2 = PIC_REACH * PIC_REACH;
     const near = pts.map((p) => ({ ...p, c: Math.cos(p.lat * Math.PI / 180) }));
     for (let gy = 0; gy < gh; gy++) {
       const lat = PIC.n - (gy * cell) / h * (PIC.n - PIC.s);
-      const band = near.filter((p) => Math.abs(p.lat - lat) * 110.6 < REACH_KM);
+      const band = near.filter((p) => Math.abs(p.lat - lat) * 110.6 < PIC_REACH);
       if (!band.length) continue;
       const cl = Math.cos(lat * Math.PI / 180);
       for (let gx = 0; gx < gw; gx++) {
@@ -304,12 +309,13 @@
           const d2 = kx * kx + ky * ky;
           if (d2 >= R2) continue;
           if (d2 < best) best = d2;
-          const wgt = Math.exp(-d2 * inv2s2) + 1e-9;
+          const wgt = Math.exp(-d2 * inv2s2) / (d2 + PIC_CORE * PIC_CORE);
           sw += wgt; sv += wgt * p.v;
         }
         if (!sw) continue;
         const v = sv / sw, dist = Math.sqrt(best);
-        const cover = dist <= FULL_KM ? 1 : Math.max(0, 1 - (dist - FULL_KM) / (REACH_KM - FULL_KM));
+        const f = Math.max(0, Math.min(1, (dist - PIC_FULL) / (PIC_REACH - PIC_FULL)));
+        const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
         const [r, g, b] = colour(v);
         const j = 4 * (gy * gw + gx);
         img.data[j] = r; img.data[j + 1] = g; img.data[j + 2] = b;
@@ -388,7 +394,11 @@
       const north = mp.containerPointToLatLng([0, 0]).lat;
       const pxKmMax = pxKmEq / Math.cos(Math.min(85, Math.abs(north)) * Math.PI / 180);
       const Rpx = REACH_KM * pxKmMax;
-      const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
+      // A whole-country picture: a much wider, softer blend than the map's, so the stations
+    // melt into one spread instead of a blob each. Inverse-distance weights (no flat top
+    // round a station) under a wide Gaussian (far stations count little); land more than
+    // PIC_FULL km from every station fades out by PIC_REACH km.
+    const inv2s2 = 1 / (2 * PIC_SIGMA * PIC_SIGMA), R2 = PIC_REACH * PIC_REACH;
       const lines = style.mode === "lines";
       if (REACH_KM * pxKmEq * 2 > CELL * 1.5) {
         const gw = Math.ceil(w / CELL) + 2, gh = Math.ceil(h / CELL) + 2;
@@ -425,14 +435,15 @@
               const d2 = kx * kx + ky * ky;
               if (d2 >= R2) continue;
               if (d2 < best) best = d2;
-              const wgt = Math.exp(-d2 * inv2s2) + 1e-9;
+              const wgt = Math.exp(-d2 * inv2s2) / (d2 + PIC_CORE * PIC_CORE);
               sw += wgt;
               sv += wgt * p.v;
             }
             if (!sw) continue;
             const v = sv / sw;
             const dist = Math.sqrt(best);
-            const cover = dist <= FULL_KM ? 1 : Math.max(0, 1 - (dist - FULL_KM) / (REACH_KM - FULL_KM));
+            const f = Math.max(0, Math.min(1, (dist - PIC_FULL) / (PIC_REACH - PIC_FULL)));
+        const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
             if (lines) { if (cover >= 0.35) vals[gy * gw + gx] = v; continue; }
             let alpha;
             if (diff) {
@@ -1257,6 +1268,20 @@
       const t = Math.max(0, Math.min(1, d / DAYS_MAX)) * (RAMP.length - 1), i = Math.min(RAMP.length - 2, Math.floor(t));
       return depthRgb(RAMP[i] + (RAMP[i + 1] - RAMP[i]) * (t - i));
     };
+    // What the Decades maps show: snow days, midwinter depth (Dec-Feb mean) or the deepest.
+    const cmText = (v) => `${Math.round(v)} cm`;
+    const DEC_METRICS = {
+      days: { label: "Snow days", title: "Snow days a winter", note: "Average snow days a winter (1 cm or more on the ground)",
+        amount: (v) => `${Math.round(v)} snow days`, num: (v) => `${Math.round(v)}`, what: "snow days", less: "fewer snow days a winter", more: "more snow days a winter",
+        Less: "Fewer", unit: "days", lessShort: "fewer", moreShort: "more days", rgb: daysRgb, top: `${DAYS_MAX} days` },
+      djf: { label: "Midwinter depth", title: "Midwinter snow depth (Dec–Feb average)", note: "Average snow depth through December to February, in cm",
+        amount: cmText, num: cmText, what: "midwinter depth", less: "less snow in midwinter", more: "more snow in midwinter",
+        Less: "Less", unit: "cm", lessShort: "cm less", moreShort: "cm more", rgb: depthRgb, top: "1 m+" },
+      max: { label: "Deepest", title: "Deepest snow of the winter", note: "Average of each winter's deepest snow, in cm",
+        amount: cmText, num: cmText, what: "deepest snow", less: "less snow at its deepest", more: "more snow at its deepest",
+        Less: "Less", unit: "cm", lessShort: "cm less", moreShort: "cm more", rgb: depthRgb, top: "1 m+" },
+    };
+    let decMetric = store.get("fw-snow-dec-metric") || "days";
     async function loadChange() {
       try {
         const [got, polys] = await Promise.all([api("api/snow/change"), landPolys(api)]);
@@ -1272,38 +1297,46 @@
       }
       const W = Math.max(280, Math.min(920, body.clientWidth - 2) - 28);
       const rows = change.stations, F = change.fields;
-      const at = (k) => F.indexOf(k);
+      const DM = DEC_METRICS[decMetric] ? decMetric : "days", M = DEC_METRICS[DM];
+      const sfx = DM === "days" ? "" : `_${DM}`;
+      const at = (k) => F.indexOf(["decades", "then", "now"].includes(k) && F.includes(k + sfx) ? k + sfx : k);
       const both = rows.filter((r) => r[at("then")] != null && r[at("now")] != null);
-      const m = change.median_change;
+      const sum = change.summary?.[DM] || (DM === "days" ? change : {});
+      const m = sum.median_change;
       const [n0, n1] = change.now, [t0, t1] = change.then;
       const lead = m == null ? "Not enough long records yet: the history is still downloading."
-        : `${Math.abs(Math.round(m))} ${Math.abs(m) >= 0.5 ? (m < 0 ? "fewer" : "more") : "fewer"} snow days a winter`;
-      const sentence = m == null ? "" : `In the winters ${n0}–${n1 + 1} the middle station had <strong>${lead}</strong> than in ${t0}–${t1}. Fewer at ${change.fewer} of ${change.compared} stations, more at ${change.more} (by 5 days or more).`;
+        : Math.abs(m) < 0.5 ? `about the same ${M.what}` : `${M.num(Math.abs(m))} ${m < 0 ? M.less : M.more}`;
+      const sentence = m == null ? `<span class="muted">${lead}</span>` : `In the winters ${n0}–${n1 + 1} the middle station had <strong>${lead}</strong> than in ${t0}–${t1}. ${M.Less} at ${sum.fewer} of ${sum.compared} stations, ${M.more.split(" ")[0]} at ${sum.more} (by 5 ${M.unit} or more).`;
+      const seg = Object.entries(DEC_METRICS).map(([k, v]) => `<button type="button" data-m="${k}" aria-pressed="${k === DM}">${v.label}</button>`).join("");
       const bigW = Math.min(W, 560), bigH = picHeight(bigW);
       const cols = W >= 700 ? 4 : W >= 460 ? 3 : 2;
       const smallW = Math.floor((W - (cols - 1) * 10) / cols), smallH = picHeight(smallW);
       const decs = change.decades;
       body.innerHTML = `<div class="snow-decades-body">
-        <section class="snow-card"><div class="snow-card-head"><h3>Then and now</h3><small>Snow days a winter, ${n0}–${n1 + 1} against ${t0}–${t1}</small></div>
+        <div class="segmented snow-dec-metric" role="group" aria-label="Show">${seg}</div>
+        <section class="snow-card"><div class="snow-card-head"><h3>Then and now</h3><small>${M.title}, ${n0}–${n1 + 1} against ${t0}–${t1}</small></div>
           ${sentence ? `<p class="snow-sentence">${sentence}</p>` : ""}
           <div class="snow-pic-wrap"><canvas class="snow-pic snow-pic-change" data-w="${bigW}" data-h="${bigH}"></canvas></div>
-          <div class="snow-scale"><span>40 fewer</span><i style="background:${DIFF_GRADIENT}"></i><span>40 more days</span></div></section>
-        <section class="snow-card"><div class="snow-card-head"><h3>Decade by decade</h3><small>Average snow days a winter (1 cm or more on the ground)</small></div>
+          <div class="snow-scale"><span>40 ${M.lessShort}</span><i style="background:${DIFF_GRADIENT}"></i><span>40 ${M.moreShort}</span></div></section>
+        <section class="snow-card"><div class="snow-card-head"><h3>Decade by decade</h3><small>${M.note}</small></div>
           <div class="snow-decades" style="grid-template-columns:repeat(${cols}, 1fr)">
             ${decs.map((d, i) => `<figure><canvas class="snow-pic" data-i="${i}" data-w="${smallW}" data-h="${smallH}"></canvas><figcaption>${d}s${d + 9 >= n1 + 1 ? " so far" : ""}</figcaption></figure>`).join("")}
           </div>
-          <div class="snow-scale"><span>0</span><i style="background:${GRADIENT}"></i><span>${DAYS_MAX} days</span></div></section>
-        <p class="snow-credit small muted">Each picture blends the stations that measured all through those winters (at least 4 winters of a decade, 15 of ${t0}–${t1}, 10 of the last 15); land far from any of them is left blank. FMI, SMHI and MET Norway open data (CC BY 4.0).</p>${progressNote()}</div>`;
+          <div class="snow-scale"><span>0</span><i style="background:${GRADIENT}"></i><span>${M.top}</span></div></section>
+        <p class="snow-credit small muted">Each picture blends the stations that measured all through those winters (at least 4 winters of a decade, 15 of ${t0}–${t1}, 10 of the last 15); land more than about 200 km from any of them fades out. With few stations it shows the broad picture, not local detail. FMI, SMHI and MET Norway open data (CC BY 4.0).</p>${progressNote()}</div>`;
       const shape = land ? picLand(land, bigW, bigH) : null;
       const big = body.querySelector(".snow-pic-change");
       paintPicture(big, bigW, bigH, both.map((r) => ({ lat: r[0], lon: r[1], v: r[at("now")] - r[at("then")] })),
-        diffRgb, (v) => Math.min(0.9, 0.35 + Math.abs(v) / 25), shape);
+        diffRgb, () => 0.9, shape);
       const smallShape = land ? picLand(land, smallW, smallH) : null;
       body.querySelectorAll(".snow-decades canvas").forEach((cv) => {
         const i = Number(cv.dataset.i);
         const pts = rows.filter((r) => r[at("decades")][i] != null).map((r) => ({ lat: r[0], lon: r[1], v: r[at("decades")][i] }));
-        paintPicture(cv, smallW, smallH, pts, daysRgb, () => 0.92, smallShape);
+        paintPicture(cv, smallW, smallH, pts, M.rgb, () => 0.92, smallShape);
       });
+      body.querySelectorAll(".snow-dec-metric button").forEach((b) => b.addEventListener("click", () => {
+        decMetric = b.dataset.m; store.set("fw-snow-dec-metric", decMetric); renderDecades();
+      }));
       // Hover or tap the big map: the nearest station's numbers.
       const pick = (ev) => {
         const rc = big.getBoundingClientRect(), x = ev.clientX - rc.left, y = ev.clientY - rc.top;
@@ -1319,7 +1352,7 @@
         const r = pick(ev);
         if (!r) { tip.hidden = true; return; }
         const d = r[at("now")] - r[at("then")];
-        showTip(ev, `<strong>${esc(r[3])}</strong><div>${t0}–${t1}: ${Math.round(r[at("then")])} snow days</div><div>${n0}–${n1 + 1}: ${Math.round(r[at("now")])} snow days</div><div class="muted">${d <= -0.5 ? `${Math.round(-d)} fewer` : d >= 0.5 ? `${Math.round(d)} more` : "about the same"}</div>`);
+        showTip(ev, `<strong>${esc(r[3])}</strong><div>${t0}–${t1}: ${M.amount(r[at("then")])}</div><div>${n0}–${n1 + 1}: ${M.amount(r[at("now")])}</div><div class="muted">${d <= -0.5 ? `${M.amount(-d)} ${M.less.split(" ")[0]}` : d >= 0.5 ? `${M.amount(d)} ${M.more.split(" ")[0]}` : "about the same"}</div>`);
       };
       big.addEventListener("pointermove", show);
       big.addEventListener("pointerleave", () => { tip.hidden = true; });

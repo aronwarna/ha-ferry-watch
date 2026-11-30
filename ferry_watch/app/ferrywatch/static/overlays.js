@@ -620,7 +620,8 @@
             entry.img = null;
             resolve(c);
           };
-          img.onerror = () => { entry.done = true; entry.img = null; resolve(null); };
+          // Not kept: asked for again, a tile still being drawn on the NAS may come later.
+          img.onerror = () => { entry.done = true; entry.img = null; if (pictures.get(src) === entry) pictures.delete(src); resolve(null); };
         });
         img.src = src;
         pictures.set(src, entry);
@@ -647,6 +648,7 @@
     }
     function seaTiles(url, opts, ov) {
       const native = ov.max_zoom;
+      const dayOf = (url.match(/\/overlay\/[^/]+\/(\d+)\//) || [])[1];
       let gone = false;
       const Layer = L.GridLayer.extend({
         onRemove(map) {
@@ -665,7 +667,11 @@
             if (gone) return "none";
             const ctx = tile.getContext("2d");
             ctx.clearRect(0, 0, px, px);
-            if (!src) return "none";
+            if (!src) {
+              // Nothing from a day the NAS has read: no ice there. Otherwise maybe not yet.
+              const read = entries.get(ov.id)?.ov.info?.read;
+              return ov.kind === "local" && !(read && dayOf in read) ? "missing" : "none";
+            }
             const part = src.width / d;
             const paint = () => {
               ctx.imageSmoothingEnabled = d > 1;
@@ -686,6 +692,12 @@
               if (!gone && tile.isConnected) draw().then((st) => { if (st === "pending" && n < 8) again(n + 1); });
             }, (ov.pickable ? 3000 : SEA_RETRY_MS) * Math.min(4, n));
             if (state === "pending") again(1);
+            // A tile drawn on the NAS that failed or timed out (the day's chart still being
+            // downloaded there, or no ice in it): asked for again a few times, later each time.
+            const retry = (n) => setTimeout(() => {
+              if (!gone && tile.isConnected) draw().then((st) => { if (st === "missing" && n < 5) retry(n + 1); });
+            }, 4000 * n);
+            if (state === "missing") retry(1);
           }, (err) => done(err, tile));
           return tile;
         },
