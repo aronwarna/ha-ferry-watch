@@ -648,7 +648,9 @@ async def list_days(session: aiohttp.ClientSession | None, now: float, get: Get 
     return fallback_days(now)
 
 
-READ_AHEAD = 4  # chart days fetched ahead of the one shown
+FILL_AHEAD = 10 * 86400  # the background fill takes the days just after the one shown first
+FILL_PAUSE = 2.0  # s between background downloads (all winters in about two hours)
+FILL_RETRY = 1800  # s before a day that failed is tried again in the background
 CHART_NEAR = 4 * 86400  # a raster day this close to a chart day is left out
 
 
@@ -681,14 +683,15 @@ class IceChart:
         self.chart_days: set[int] = set()
         self.overlay: Overlay | None = None
         self._reading: asyncio.Task | None = None
-        self._ahead: asyncio.Task | None = None
+        self._fill: asyncio.Task | None = None
+        self._focus: int | None = None
 
     async def times(self, session: Any, now: float) -> list[float]:
         raster = await list_days(self.session, now, self.get)
         chart: list[int] = []
         if self.maps is not None:
             try:
-                chart = await self.maps.days(last_season(now)[0], now)
+                chart = await self.maps.days(icemap.FIRST_DAY, now)
             except Exception as err:  # noqa: BLE001 - the raster's days still work
                 _LOGGER.warning("SMHI ice chart days could not be listed: %s", err)
         self.chart_days = set(chart)
@@ -697,6 +700,8 @@ class IceChart:
         # (and show last winter's instead if not).
         if self.days and self._summary(self.days[-1]) is None and not self._reading:
             self._reading = asyncio.create_task(self._read_latest(self.days[-1]))
+        # Asked only while the layer is on: its winters' charts come down in the background.
+        self._start_fill()
         return self.days
 
     async def _read_latest(self, day: int) -> None:
@@ -735,22 +740,52 @@ class IceChart:
         return day
 
     def _read_ahead(self, ts: int) -> None:
-        """The next few chart days are fetched in the background, so playing through the
-        winter finds them read (one download at a time)."""
-        if self._ahead is not None and not self._ahead.done():
-            return
-        later = sorted(d for d in self.chart_days if d > ts)[:READ_AHEAD]
-        todo = [d for d in later if self.maps is not None and not self.maps.kept(d)]
-        if todo:
-            self._ahead = asyncio.create_task(self._fetch_ahead(todo))
+        """The day shown steers the background fill: the days after it come first."""
+        self._focus = ts
+        self._start_fill()
 
-    async def _fetch_ahead(self, days: list[int]) -> None:
-        for d in days:
+    def _start_fill(self) -> None:
+        if self.maps is None or not self.chart_days:
+            return
+        if self._fill is None or self._fill.done():
+            self._fill = asyncio.create_task(self._fill_days())
+
+    def _next_to_fill(self) -> int | None:
+        """The next chart day to download: those just after the day shown first (playing
+        goes that way), then the nearest to it, newest first when nothing is shown."""
+        maps = self.maps
+        if maps is None:
+            return None
+        now = time.time()
+        focus = self._focus if self._focus is not None else max(self.chart_days, default=0)
+        # Every winter since 2017 (about 1,800 days, 1-1.5 GB), one at a time.
+        todo = [d for d in self.chart_days if not maps.kept(d)
+                and not (d in maps.failed and now - maps.failed[d][0] < FILL_RETRY)]
+        if not todo:
+            return None
+        # The days just after the one shown first (playing goes that way), then its winter,
+        # then this winter and last, then older winters newest first.
+        since = last_season(now)[0]
+        shown = season_start(focus)
+        return min(todo, key=lambda d: (0 if 0 <= d - focus <= FILL_AHEAD else 1 if season_start(d) == shown
+                                        else 2 if d >= since else 3, abs(d - focus) if d >= since or season_start(d) == shown else -d))
+
+    async def _fill_days(self) -> None:
+        """All the shown winters' charts, downloaded one at a time while the layer is on,
+        so any day on the bar opens from the NAS's own copy."""
+        got = 0
+        while True:
+            day = self._next_to_fill()
+            if day is None:
+                break
             try:
-                await self.maps.ready(d)
-            except Exception as err:  # noqa: BLE001 - asked again when shown
-                _LOGGER.debug("SMHI ice chart for %s not read ahead: %s", iso(d)[:10], err)
-                return
+                if await self.maps.store(day):
+                    got += 1
+            except Exception as err:  # noqa: BLE001 - skipped for a while, the rest go on
+                _LOGGER.debug("SMHI ice chart for %s not downloaded: %s", iso(day)[:10], err)
+            await asyncio.sleep(FILL_PAUSE)
+        if got:
+            _LOGGER.info("Ice charts: %d days downloaded in the background", got)
 
     async def _water(self, z: int, x: int, y: int) -> tuple[Any | None, bool]:
         """The tile's water mask and whether it's final (the chart may still be downloading)."""
@@ -866,7 +901,7 @@ def overlay(chart: IceChart, **changes: Any) -> Overlay:
         id=ID, title="Sea ice", kind="local", times=chart.times, tile=chart.tile, value=chart.value,
         pickable=True, info=chart.info, max_age=400 * 86400, refresh=3 * 3600, color="#38bdf8", icon="ice", opacity=0.85,
         min_zoom=4, max_zoom=12, bounds=(53.0, 9.0, 66.0, 31.0), valid_for=86400, frame_ms=800, sea=True,
-        tile_rev=TILE_REV,
+        tile_rev=TILE_REV, max_times=4000,
         attribution=(icemap.ATTRIBUTION if chart.maps is not None else ATTRIBUTION),
         note="The ice services' daily ice chart: how close the ice is (chart colours), grey for fast ice, "
              "roof marks for ridged ice, thickness in cm. Tap the ice for what it is.",

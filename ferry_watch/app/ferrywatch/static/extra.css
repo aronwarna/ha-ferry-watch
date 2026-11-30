@@ -1711,6 +1711,14 @@ body:has(#fw-updated) .sky-note { display: none; }
 .snow-pick-list li:hover, .snow-pick-list li[aria-selected="true"] { background: rgba(59, 130, 246, 0.16); }
 .snow-pick-list li > span:nth-child(2) { flex: 1; display: grid; }
 .snow-pick-list li small { color: var(--muted); }
+.snow-pick-list li.closed { opacity: 0.6; }
+.snow-decades-body { display: grid; gap: 14px; }
+.snow-pic-wrap { display: flex; justify-content: center; }
+.snow-pic { display: block; cursor: crosshair; }
+.snow-decades { display: grid; gap: 10px; }
+.snow-decades figure { margin: 0; }
+.snow-decades .snow-pic { cursor: default; }
+.snow-decades figcaption { text-align: center; font-size: 12px; color: var(--muted); margin-top: 2px; }
 .snow-swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(148, 163, 184, 0.5); flex: 0 0 auto; }
 .snow-pick-cm { font-variant-numeric: tabular-nums; color: #e0f2fe; }
 
@@ -1734,6 +1742,8 @@ body:has(#fw-updated) .sky-note { display: none; }
 .sw.band { height: 10px; background: rgba(148, 163, 184, 0.34); }
 .sw.band90 { height: 10px; background: rgba(148, 163, 184, 0.16); }
 .sw.dot { height: 0; border-top: 2px dotted #64748b; }
+.sw.est { height: 0; border-top: 2px dotted #e2e8f0; border-radius: 0; }
+.snow-note { margin: 0 0 6px; font-size: 12px; }
 .snow-x { margin-left: -2px; padding: 0 4px; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
 .snow-chart-wrap, .snow-stripes-wrap { overflow: hidden; }
 .snow-chart, .snow-bars, .snow-stripes { display: block; max-width: 100%; touch-action: pan-y; }
@@ -1810,3 +1820,4 @@ body.snow-open .leaflet-control-container { visibility: hidden; }
 .snow-map-day input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--text); font: inherit; }
 .snow-map-day button { min-width: 34px; min-height: 32px; border: 1px solid var(--border); border-radius: 10px; background: transparent; cursor: pointer; font-size: 16px; }
 .snow-map-day .snow-map-now { font-size: 13px; padding: 0 10px; }
+.snow-dec-metric { justify-self: start; }

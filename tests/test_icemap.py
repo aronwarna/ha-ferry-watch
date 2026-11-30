@@ -106,3 +106,24 @@ def test_raster_days_only_where_the_chart_has_none():
     # Far from any chart day the raster still fills in.
     assert 0 in days and 39 * day in days and 5 * day in days and 7 * day not in days and 21 * day not in days
     assert ic.merge_days(raster, []) == raster
+
+
+def test_background_fill_downloads_every_chart_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(ic, "FILL_PAUSE", 0)
+
+    async def run():
+        maps = im.IceMaps(tmp_path / "maps", None, fake_icemap_get)
+        reg = Overlays(tmp_path / "ov", None)
+        chart = ic.register(reg, tmp_path / "ic", None, None, None, maps)
+        now = parse_instant("2026-02-10")
+        days = await chart.times(None, now)
+        chart.chart_days = set(sorted(chart.chart_days)[-12:])  # a short winter for the test
+        chart._focus = sorted(chart.chart_days)[3]
+        # The days just after the one shown come first.
+        assert chart._next_to_fill() == sorted(chart.chart_days)[3]
+        await chart._fill_days()
+        assert days and all(maps.kept(d) for d in chart.chart_days)
+        assert all(str(d) in maps.summaries() for d in chart.chart_days)
+        assert chart._next_to_fill() is None
+        assert await maps.store(sorted(chart.chart_days)[0]) is False  # already kept
+    asyncio.run(run())

@@ -1,5 +1,112 @@
 # Changelog
 
+## 0.79.4
+
+- **Sea ice: every winter since 2017.** The calendar now goes back to November 2017, where
+  the ice services' open ice charts begin. Pick any day and its winter goes on the play bar.
+- **Past ice charts open fast.** While Sea ice is on, the NAS downloads every chart since
+  2017 in the background, one at a time (about 1,500 days, 1-1.5 GB, done in a few hours),
+  starting with the days after the one you're looking at. Charts are kept for good, so
+  any day then opens from the NAS's own copy. The month listings are kept on disk too.
+- A day still being downloaded no longer leaves the map blank: its tiles are asked for
+  again until they're ready, without moving the bar.
+
+## 0.79.3
+
+- **Snow depth on the Decades maps.** A switch at the top of Decades picks what the maps
+  show:
+  - **Snow days:** as before.
+  - **Midwinter depth:** the average depth from December to February.
+  - **Deepest:** each winter's deepest snow, averaged over the decade.
+
+  Then and now shows the change in cm (orange less, blue more), and the sentence and
+  tooltips follow the choice. All three use measured readings only.
+
+## 0.79.2
+
+- **Smoother Decades maps.** The Then and now and decade-by-decade maps showed a round
+  blob around each station. They now blend the stations much more widely, about 170 km
+  instead of 55. They weight by inverse distance, so no station gets a flat disc. Land
+  more than about 200 km from any station fades out gently instead of in a ring. The
+  colour on Then and now is now equally strong at every value, so small changes no longer
+  look like holes.
+- **Norway downloads no longer get stuck.** MET Norway's Frost answers "412" when a station
+  has no snow depth for a stretch of years, for example before its sensor was put up. That
+  was taken as a failure, so the same station was retried over and over and Norway stopped
+  at 10 stations. A 412 now means "no readings then", and the download moves on.
+
+## 0.79.1
+
+- **Snow history fills in between readings, clearly marked.** Some stations measured only
+  every week or two, or about twice a month in the 1970s and 80s. Höglekardalen is one,
+  and it showed as scattered dots. Now the station view fills the days between two
+  readings up to a month apart with a straight line. It does this only when both readings
+  had snow, or both had none. Between a bare and a snowy reading, the day the snow came is
+  unknown, so those days stay empty. Filled-in days are never shown as if measured:
+  - **Every winter:** a filled-in day is a thin line through the middle of its row, and a
+    measured day fills the whole row.
+  - **Through the winter:** filled-in stretches are dotted and measured ones solid.
+    Tapping one says "≈ N cm, filled in".
+  - **Winter by winter:** a partly filled-in winter has a striped bar, and tapping it says
+    how often the station measured that winter.
+  - **Records and usual:** the record line comes from real readings only. A note says how
+    many of the winters behind the usual were partly filled in.
+  - **Maps and Decades:** these use real readings only, as before.
+
+## 0.79.0
+
+**Snow over the decades.** A new **Decades** tab in the Snow view shows how the snow has
+changed across Finland, Sweden and Norway as a whole, not station by station:
+
+- **Then and now**: one map coloured by how many more or fewer snow days a winter the
+  last 15 winters had than 1961–1990 (orange fewer, blue more), with a sentence for the
+  middle station and how many stations lost or gained. Hover or tap for a station's
+  numbers; a tap opens it.
+- **Decade by decade**: a small map for each decade from the 1960s to now, coloured by
+  the average snow days a winter (1 cm or more on the ground), side by side on one scale.
+- The maps blend the stations the same way as the map layer, cut to land. A station
+  counts for a decade with at least 4 fully measured winters in it. Worked out on the NAS
+  once a day from the saved history (a few seconds), nothing new is downloaded.
+- **One marker per station on the snow map.** The depth now sits right on the station
+  as an oval filled with its snow colour and a white outline, instead of a badge above a
+  dot; stations crowded out of a label keep a small dot.
+- **The snow fill follows the real Russian border** (Natural Earth's border line, ~330
+  points) instead of a rough hand-drawn one, so Finland's eastern edge is as smooth as
+  Norway's coast.
+- **Coast at full detail, softened zoomed in.** The land outline is no longer rounded to
+  ~1 km (which merged sea into land and dropped pieces of islands, as round Åland), and
+  zoomed in its edge is blurred a little, as the outline is only good to a few hundred
+  metres.
+- **Sharp coast in Finnish waters.** From zoom 9, where the drawn chart's data is on the
+  NAS, the snow is cut along the chart's own coastline, skerries and all; Natural Earth's
+  outline is used everywhere else.
+
+## 0.78.3
+
+- **Stopped stations are marked.** In the snow station list, a station that no longer
+  measures shows its years ("1967–1979") instead of "since 1967", greyed, and is listed
+  after the stations still measuring under "Stopped measuring (history only)". You can
+  still open them for their old winters.
+- The Snow view opens on the nearest station that still measures. If it had remembered a
+  stopped one (which could happen while the history was still downloading), it picks
+  again.
+
+## 0.78.2
+
+- **Snow map is one smooth fill over the land.** The snow between stations is now a
+  smooth blend of the nearby stations (no more round blobs with gaps), worked out in
+  kilometres on a grid fixed to the map, so it no longer changes when you pan. It covers
+  only the land of Finland, Sweden and Norway: no snow over the sea, Estonia, Denmark or
+  Russia. Thin snow shows too (a lavender tint from 1 cm), so a few cm in the south no
+  longer looks like nothing.
+- **More Swedish stations.** SMHI's stations are now picked one per ~22 km patch instead
+  of ~50 km, so several times as many Swedish stations are followed. Their history
+  downloads in the background, the same as before. Norway gets the same denser pick once
+  the client ID is in.
+- **Every winter since…**: this winter and the winters you compare get a thin outline
+  round their whole row (white for this winter, the compare colour for the others), so
+  they're easy to find, not just a small tick at the row's start.
+
 ## 0.78.1
 
 - **Sea ice playback no longer flickers to nothing.** Early and late in the winter the

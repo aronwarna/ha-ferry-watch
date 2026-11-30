@@ -182,8 +182,8 @@ def test_parse_frost_and_pick():
     got = snow.parse_frost(listing)
     assert got == {18700: {snow.day_index(date(2020, 1, 2)): 0, snow.day_index(date(2020, 1, 3)): 14}}
     sources = {"data": [
-        {"id": "SN1", "name": "OLD", "geometry": {"coordinates": [10.7, 59.9]}, "validFrom": "1950-01-01T00:00:00.000Z"},
-        {"id": "SN2", "name": "NEW", "geometry": {"coordinates": [10.75, 59.91]}, "validFrom": "2000-01-01T00:00:00.000Z"},
+        {"id": "SN1", "name": "OLD", "geometry": {"coordinates": [10.7, 59.95]}, "validFrom": "1950-01-01T00:00:00.000Z"},
+        {"id": "SN2", "name": "NEW", "geometry": {"coordinates": [10.705, 59.952]}, "validFrom": "2000-01-01T00:00:00.000Z"},
         {"id": "SN3", "name": "GONE", "geometry": {"coordinates": [20.0, 69.0]}, "validFrom": "1950-01-01T00:00:00.000Z",
          "validTo": "1990-01-01T00:00:00.000Z"},
         {"id": "SN4", "name": "SVALBARD", "geometry": {"coordinates": [15.5, 78.2]}, "validFrom": "1950-01-01T00:00:00.000Z"}]}
@@ -208,3 +208,94 @@ def test_fmi_fed_by_another_collector(tmp_path):
     assert n and s.series("fi100971")[i] == 12 and s.cat["fi100971"]["n"] == "Helsinki Kaisaniemi"
     assert s.state["fi_backs"]["south"] == "2025-07-01"
     assert not [u for u in asked if u == snow.FMI_WFS]
+
+
+def test_land_outline_leaves_out_the_far_shores():
+    import json
+    polys = json.loads(snow.land_outline())
+    centres = [((min(r[0][0::2]) + max(r[0][0::2])) / 2, (min(r[0][1::2]) + max(r[0][1::2])) / 2) for r in polys]
+    assert any(23 < lon < 26 and 60 < lat < 61 for lon, lat in centres)  # Uusimaa
+    assert not any(23 < lon < 26 and 58.5 < lat < 59.5 for lon, lat in centres)  # Estonia
+
+
+def test_change_over_the_decades(tmp_path):
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=lambda: date(2026, 2, 12))
+    s.cat["fi1"] = {"k": "fi1", "src": "fmi", "id": 1, "n": "Test", "lat": 60.2, "lon": 24.9}
+    days = {}
+    for y in range(1960, 2025):
+        snowy = 120 if y < 1991 else 90  # 30 fewer snow days a winter lately
+        for i, d in enumerate(snow.season_days(y)):
+            if 92 <= i < 304:
+                days[d] = 10 if 150 <= i < 150 + snowy else 0
+    s.put("fi1", days)
+    s._note("fi1", days)
+    c = s.change()
+    row = c["stations"][0]
+    dec = dict(zip(c["decades"], row[4]))
+    assert dec[1960] == 120 and dec[2010] == 90 and c["decades"][-1] == 2020
+    assert row[5] == 120 and row[6] == 90 and c["median_change"] == -30 and c["fewer"] == 1
+    F = c["fields"]
+    assert row[F.index("then_max")] == 10 and row[F.index("now_max")] == 10
+    # Midwinter is days 153-242 (Dec-Feb): all 10 cm then; lately the snow ends on day 239.
+    assert row[F.index("then_djf")] == 10.0 and row[F.index("now_djf")] == 9.7
+    assert c["summary"]["max"]["median_change"] == 0 and c["summary"]["days"]["compared"] == 1
+
+
+def test_sparse_readings_are_bridged():
+    M = snow.MISSING
+    vals = [M] * 40
+    vals[2], vals[16], vals[39] = 10, 24, 30  # 14 days apart, then 23
+    out, filled = snow.bridged(vals, gap=20)
+    assert out[9] == 17 and out[16] == 24 and out[2] == 10
+    assert filled == [[3, 15]]
+    assert out[20] == M  # 23 days is too far apart
+    assert out[0] == M and out[1] == M  # nothing made up before the first reading
+    # Bare, then snow two weeks later: the day it came isn't known, so nothing is filled.
+    vals = [M] * 20
+    vals[0], vals[14] = 0, 12
+    assert snow.bridged(vals)[0][7] == M
+    vals[0] = 3
+    assert snow.bridged(vals)[0][7] == 8
+
+
+def test_report_of_a_station_measured_twice_a_month():
+    arr = array("h", [snow.MISSING] * snow.day_index(date(1987, 7, 1)))
+    for d in range(snow.day_index(date(1985, 7, 1)), snow.day_index(date(1986, 7, 1))):
+        if snow.day_of(d).day in (1, 15):
+            m = snow.day_of(d).month
+            arr[d] = 50 if m in (11, 12, 1, 2, 3, 4) else 0
+    rep = snow.report({"k": "se1"}, arr, date(1987, 2, 1))
+    s = next(x for x in rep["seasons"] if x["y"] == 1985)
+    assert s["ok"] and s["sparse"] >= 10  # read about every two weeks
+    assert s["days"] > 100  # December to March counted, not just the reading days
+    assert any(e[0] == 1985 for e in rep["est"])
+    # The record is a real reading, never a filled-in day.
+    raw = snow.season_values(arr, 1985)
+    for d, v in enumerate(rep["normal"]["rec"]):
+        assert v is None or raw[d] == v
+
+
+def test_frost_412_is_no_data_not_a_failure(tmp_path, monkeypatch):
+    """Frost answers 412 for a station and time with no snow depth expected (before its
+    sensor came, say): that window is skipped, the station still finishes."""
+    import aiohttp
+    from yarl import URL
+    monkeypatch.setattr(simsnow, "NO", simsnow.NO[:1])
+
+    async def get(url, params=None, auth=None):
+        span = dict(params or []).get("referencetime", "")
+        if "observations" in url and span < "1990":
+            raise aiohttp.ClientResponseError(aiohttp.RequestInfo(URL(url), "GET", {}, URL(url)), (), status=412)
+        return await simsnow.fake_get(url, params, auth)
+
+    s = snow.SnowHistory(tmp_path, None, get, today=lambda: date(2026, 2, 12), frost_key=lambda: "abc", pace=0)
+
+    async def go():
+        await s.frost_catalogue()
+        while await s.frost_backfill_step():
+            pass
+
+    asyncio.run(go())
+    assert s.progress()["met"] == 1.0
+    rep = s.station(f"no{simsnow.NO[0][0]}")
+    assert rep["seasons"] and rep["seasons"][0]["y"] >= 1989

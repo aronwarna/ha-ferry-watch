@@ -56,7 +56,7 @@ FMI_WINDOW = 183  # days per backfill request, halved when FMI says no
 FMI_MIN_WINDOW = 15
 SMHI = "https://opendata-download-metobs.smhi.se/api/version/1.0/parameter/8"
 SMHI_BOX = (55.0, 10.5, 69.1, 24.5)  # south, west, north, east: all of Sweden
-SMHI_CELL = (0.45, 0.9)  # degrees: one station per patch this size
+SMHI_CELL = (0.2, 0.4)  # degrees (~22 km): one station per patch this size; 0.77 had 0.45 x 0.9
 SMHI_DONOR_KM = 5.0
 SMHI_MIN_YEARS = 10  # a patch's station must have this much history, with its donors
 FROST = "https://frost.met.no"
@@ -76,7 +76,11 @@ KEPT = 10  # station records kept in memory
 NORMAL = (1991, 2020)  # the climate normal period, as WMO uses now
 NORMAL_MIN = 15  # complete winters needed in it; else all winters are used
 MAP_DAYS = 21  # days on the map's time bar
+CHANGE_THEN = (1961, 1990)  # "then" on the Over the decades map (winters starting these years)
+CHANGE_NOW = 15  # "now": the last this many full winters
 SNOW_CM = 1  # a "snow day" has at least this much
+BRIDGE_DAYS = 31  # days between two readings that are filled in (some stations only measured
+#                   every week or two, or once a month): a straight line from one to the next
 ATTRIBUTION = "Snow depth: Finnish Meteorological Institute, SMHI and MET Norway (CC BY 4.0)"
 
 Fetch = Callable[[str, Any], Awaitable[str]]
@@ -124,9 +128,36 @@ def dos_label(dos: int) -> str:
 
 # --- one station's numbers ------------------------------------------------------------
 
-def season_values(arr: array, y: int) -> list[int]:
+def season_values(arr: array, y: int, bridge: bool = False) -> list[int]:
+    """One winter's depths, day by day. With bridge, the days between two readings at most
+    BRIDGE_DAYS apart get a straight line from one reading to the next, so a station that
+    measured once a week or twice a month still has a whole winter. Only the station view
+    fills in (and marks what it filled); the maps and Decades use readings alone."""
     n = len(arr)
-    return [arr[i] if 0 <= i < n else MISSING for i in season_days(y)]
+    vals = [arr[i] if 0 <= i < n else MISSING for i in season_days(y)]
+    return bridged(vals)[0] if bridge else vals
+
+
+def bridged(vals: list[int], gap: int = BRIDGE_DAYS) -> tuple[list[int], list[list[int]]]:
+    """vals with the gaps of at most `gap` days between two readings filled in a straight
+    line (when both readings had snow, or both none), and the filled stretches as
+    [first day, last day]."""
+    out = list(vals)
+    filled: list[list[int]] = []
+    last = None
+    for i, v in enumerate(vals):
+        if v == MISSING:
+            continue
+        a = vals[last] if last is not None else MISSING
+        # Only when both readings agree on whether there was snow: between bare and snowy
+        # we can't tell on which day it came or went, so those days stay unmeasured.
+        if last is not None and 1 < i - last <= gap and (a >= SNOW_CM) == (v >= SNOW_CM):
+            b = v
+            for j in range(last + 1, i):
+                out[j] = round(a + (b - a) * (j - last) / (i - last))
+            filled.append([last + 1, i - 1])
+        last = i
+    return out, filled
 
 
 def _longest_run(vals: list[int], bridge: int = 5) -> tuple[int, int] | None:
@@ -196,7 +227,8 @@ def _smooth(vals: list[float | None], half: int = 3) -> list[float | None]:
     return out
 
 
-def normals(by_season: dict[int, list[int]], stats: dict[int, dict[str, Any]]) -> dict[str, Any]:
+def normals(by_season: dict[int, list[int]], stats: dict[int, dict[str, Any]],
+            measured: dict[int, list[int]] | None = None) -> dict[str, Any]:
     """The usual depth for each day of the winter: median, the middle half and 8 winters
     in 10, from the complete winters of 1991-2020 (all complete winters when that period
     has too few), plus the deepest on record for each day and the winter it was in."""
@@ -214,13 +246,14 @@ def normals(by_season: dict[int, list[int]], stats: dict[int, dict[str, Any]]) -
         for key, q in (("p10", 0.1), ("p25", 0.25), ("p50", 0.5), ("p75", 0.75), ("p90", 0.9)):
             bands[key].append(round(_pct(vals, q), 1) if len(vals) >= 5 else None)
         best, best_y = None, None
-        for y, v in by_season.items():
+        for y, v in (measured or by_season).items():  # the record is always a real reading
             if v[d] != MISSING and (best is None or v[d] > best):
                 best, best_y = v[d], y
         rec.append(best)
         rec_y.append(best_y)
     out: dict[str, Any] = {k: _smooth(v) for k, v in bands.items()}
-    out.update({"rec": rec, "rec_y": rec_y, "period": period, "winters": len(ref), "ref": sorted(ref)})
+    out.update({"rec": rec, "rec_y": rec_y, "period": period, "winters": len(ref), "ref": sorted(ref),
+                "filled": sum(1 for y in ref if stats.get(y, {}).get("sparse"))})
     return out
 
 
@@ -247,13 +280,24 @@ def report(meta: dict[str, Any], arr: array, today: date) -> dict[str, Any]:
     y0 = season_of(day_of(first_i))
     by_season: dict[int, list[int]] = {}
     stats: dict[int, dict[str, Any]] = {}
+    est: dict[int, list[list[int]]] = {}
+    raw_by: dict[int, list[int]] = {}
     for y in range(y0, now_season + 1):
-        vals = season_values(arr, y)
-        if all(v == MISSING for v in vals):
+        raw = season_values(arr, y)
+        if all(v == MISSING for v in raw):
             continue
+        raw_by[y] = raw
+        vals, filled = bridged(raw)
         by_season[y] = vals
         stats[y] = season_stats(vals, y, today_dos if y == now_season else None)
-    norm = normals({y: v for y, v in by_season.items() if y != now_season}, stats)
+        if filled:
+            est[y] = filled
+            # Mostly filled in between readings: say how often it was measured.
+            measured = sum(1 for v in raw[123:304] if v != MISSING)
+            if measured < 0.85 * 181 and stats[y].get("ok"):
+                stats[y]["sparse"] = round(181 / max(1, measured), 1)  # about every this many days
+    norm = normals({y: v for y, v in by_season.items() if y != now_season}, stats,
+                   {y: v for y, v in raw_by.items() if y != now_season})
     done = [s for y, s in stats.items() if s.get("ok") and y != now_season]
     records: dict[str, Any] = {}
     if done:
@@ -286,6 +330,7 @@ def report(meta: dict[str, Any], arr: array, today: date) -> dict[str, Any]:
     out: dict[str, Any] = {"station": meta, "today": None, "season": now_season, "dos": today_dos,
                            "seasons": [stats[y] for y in sorted(stats)],
                            "depth": [[y, by_season[y]] for y in sorted(by_season)],
+                           "est": [[y, est[y]] for y in sorted(est)],
                            "normal": norm, "records": records, "trend": trend}
     cur = by_season.get(now_season)
     if cur:
@@ -483,6 +528,7 @@ class SnowHistory:
         self._kept: OrderedDict[str, tuple[float, array]] = OrderedDict()
         self._reports: OrderedDict[str, tuple[float, str, dict]] = OrderedDict()
         self._medians: dict[str, tuple[str, array]] = {}
+        self._change: tuple[str, dict] | None = None
         self.error: str | None = None
         self._fail = 0
         self._lock = asyncio.Lock()
@@ -663,6 +709,7 @@ class SnowHistory:
             self._path(key).unlink(missing_ok=True)
         self.state["se_list"] = time.time()
         self.state["se_box"] = list(SMHI_BOX)
+        self.state["se_cell"] = list(SMHI_CELL)
         self.state.setdefault("se_done", [])
         self.state["se_done"] = [k for k in self.state["se_done"] if k in keep]
         self._save("stations.json", self.cat)
@@ -715,7 +762,7 @@ class SnowHistory:
         try:
             text = await self.get(f"{FROST}{path}", params, auth=self.frost_key())
         except aiohttp.ClientResponseError as err:
-            if err.status == 404:  # Frost's "no data for this"
+            if err.status in (404, 412):  # Frost's "no data for this" (412: none expected for that station, element and time)
                 return {"data": []}
             if err.status in (401, 403):
                 self.state["no_refused"] = self.frost_key()
@@ -834,7 +881,8 @@ class SnowHistory:
                 if now - self.state.get("recent", 0) >= RECENT_EVERY:
                     await self.refresh_recent()
                 elif (now - self.state.get("se_list", 0) >= CATALOGUE_EVERY
-                      or self.state.get("se_box") != list(SMHI_BOX)):  # a wider area than before
+                      or self.state.get("se_box") != list(SMHI_BOX)  # a wider area than before
+                      or self.state.get("se_cell") != list(SMHI_CELL)):  # or denser
                     await self.smhi_catalogue()
                 elif self.frost_ready() and (now - self.state.get("no_list", 0) >= CATALOGUE_EVERY
                                              or self.state.get("no_key") != self.frost_key()):
@@ -938,7 +986,7 @@ class SnowHistory:
         cur = season_of(self.today())
         seasons = {}
         for y in range(season_of(day_of(self.cat.get(key, {}).get("first", 0))), cur):
-            vals = season_values(arr, y)
+            vals = season_values(arr, y, bridge=False)
             if sum(1 for v in vals[123:304] if v != MISSING) >= 0.85 * 181:
                 seasons[y] = vals
         ref = [y for y in seasons if NORMAL[0] <= y < NORMAL[1]]
@@ -951,6 +999,70 @@ class SnowHistory:
                 med[d] = round(_pct(vals, 0.5))
         self._medians[key] = (stamp, med)
         return med
+
+    def change(self) -> dict[str, Any]:
+        """Snow over the decades, for the "Over the decades" maps: per station, for each
+        decade it measured well (at least 4 full winters of it), the average winter's snow
+        days (1 cm or more), midwinter depth (Dec-Feb mean, cm) and deepest (cm); and the
+        same averaged over 1961-1990 against the last 15 winters. Measured readings only.
+        Worked out once a day, and again when more history has come in (a few seconds)."""
+        stamp = f"{self.today()}|{sorted(self._backs().items())}|{len(self.state.get('se_done', []))}|{len(self.state.get('no_done', []))}"
+        if self._change and self._change[0] == stamp:
+            return self._change[1]
+        cur = season_of(self.today())
+        decades = list(range(1960, (cur - 1) // 10 * 10 + 1, 10))
+        now_from = cur - CHANGE_NOW
+        metrics = ("days", "djf", "max")
+        rows = []
+        for key, meta in list(self.cat.items()):
+            if "first" not in meta:
+                continue
+            arr = self.series(key)
+            by_dec: dict[str, dict[int, list[float]]] = {m: {} for m in metrics}
+            then: dict[str, list[float]] = {m: [] for m in metrics}
+            now: dict[str, list[float]] = {m: [] for m in metrics}
+            for y in range(max(1959, season_of(day_of(meta["first"]))), cur):
+                vals = season_values(arr, y, bridge=False)
+                if sum(1 for v in vals[123:304] if v != MISSING) < 0.85 * 181:
+                    continue  # not measured through the winter
+                have = [v for v in vals if v != MISSING]
+                djf = [v for v in vals[153:243] if v != MISSING]  # Dec - Feb
+                got = {"days": sum(1 for v in have if v >= SNOW_CM),
+                       "djf": sum(djf) / len(djf) if djf else None,
+                       "max": max(have) if have else None}
+                for m in metrics:
+                    if got[m] is None:
+                        continue
+                    by_dec[m].setdefault(y // 10 * 10, []).append(got[m])
+                    if CHANGE_THEN[0] <= y <= CHANGE_THEN[1]:
+                        then[m].append(got[m])
+                    if y >= now_from:
+                        now[m].append(got[m])
+            row: list[Any] = [meta["lat"], meta["lon"], key, meta["n"]]
+            useful = False
+            for m in metrics:
+                dec = [round(sum(v) / len(v), 1) if len(v := by_dec[m].get(d, [])) >= 4 else None for d in decades]
+                t = round(sum(then[m]) / len(then[m]), 1) if len(then[m]) >= 15 else None
+                n = round(sum(now[m]) / len(now[m]), 1) if len(now[m]) >= 10 else None
+                row += [dec, t, n]
+                useful = useful or any(v is not None for v in dec) or (t is not None and n is not None)
+            if useful:
+                rows.append(row)
+        fields = ["lat", "lon", "k", "n"]
+        for m in metrics:
+            sfx = "" if m == "days" else f"_{m}"
+            fields += [f"decades{sfx}", f"then{sfx}", f"now{sfx}"]
+        summary = {}
+        for m in metrics:
+            sfx = "" if m == "days" else f"_{m}"
+            ti, ni = fields.index(f"then{sfx}"), fields.index(f"now{sfx}")
+            both = sorted(r[ni] - r[ti] for r in rows if r[ti] is not None and r[ni] is not None)
+            summary[m] = {"compared": len(both), "median_change": round(_pct(both, 0.5), 1) if both else None,
+                          "fewer": sum(1 for v in both if v <= -5), "more": sum(1 for v in both if v >= 5)}
+        out = {"decades": decades, "then": list(CHANGE_THEN), "now": [now_from, cur - 1],
+               "fields": fields, "stations": rows, "summary": summary, **summary["days"]}
+        self._change = (stamp, out)
+        return out
 
     def _slice(self, key: str, i0: int, i1: int) -> list[int]:
         """Days i0..i1-1 of a station's file, read without the rest of it."""
@@ -997,6 +1109,40 @@ class SnowHistory:
 
     def memory_bytes(self) -> int:
         return sum(len(a) * 2 for _, a in self._kept.values()) + sum(len(a) * 2 for _, a in self._medians.values())
+
+
+def _abroad(ring: list[float]) -> bool:
+    """Land across the sea with no stations of ours: Estonia and Latvia, Denmark and Germany
+    (the snow field would otherwise reach over from Helsinki or Skåne)."""
+    lon = (min(ring[0::2]) + max(ring[0::2])) / 2
+    lat = (min(ring[1::2]) + max(ring[1::2])) / 2
+    return (lat < 59.75 and 21.3 < lon < 28.5) or (lat < 57.75 and lon < 12.35) or lat < 55.3
+
+
+def land_outline(step: float = 0.002) -> str:
+    """Natural Earth's land (vchart's ne_base.json, 5-40°E 53-75°N) for the map layer to cut
+    the snow field to: [[ring, ...], ...] with rings flat [lon, lat, ...] snapped to `step`
+    degrees (Natural Earth's own 0.002°; ~0.3 MB of JSON, ~90 kB gzipped). Lakes stay in: snow lies on their
+    ice."""
+    from .vchart import NE_BASE_FILE
+    data = json.loads(NE_BASE_FILE.read_text())
+    out = []
+    for poly in data.get("land", ()):
+        rings = []
+        for flat in poly:
+            pts: list[float] = []
+            last = None
+            for i in range(0, len(flat) - 1, 2):
+                pt = (round(round(flat[i] / step) * step, 3), round(round(flat[i + 1] / step) * step, 3))
+                if pt != last:
+                    pts.extend(pt)
+                    last = pt
+            if len(pts) >= 6:
+                rings.append(pts)
+        if rings and not _abroad(rings[0]):
+            out.append(rings)
+    del data
+    return json.dumps(out, separators=(",", ":"))
 
 
 def in_season(ts: float) -> bool:
