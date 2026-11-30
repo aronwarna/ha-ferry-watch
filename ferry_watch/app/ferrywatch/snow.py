@@ -1,9 +1,10 @@
 """Snow history: the daily snow depth at the weather stations of Finland and Sweden since
 1959, the winters' numbers worked out from it, and today's snow on the map.
 
-Sources (both open data, no key):
+Sources (open data):
 - FMI (Finnish Meteorological Institute, CC BY 4.0): the daily snow depth of every station
-  in Finland south of 66° N, from one WFS request per half year for all of them at once
+  in Finland, Lapland included, from one WFS request per half year for all of them at once
+  in each of two bands (south and north of 66° N, so each answer stays a few MB)
   (fmi::observations::weather::daily::multipointcoverage over a box). FMI writes -1 for
   "no snow on the ground" and NaN when nothing was measured.
 - SMHI (Swedish Meteorological and Hydrological Institute, CC BY 4.0): parameter 8, snow
@@ -12,6 +13,9 @@ Sources (both open data, no key):
   one active station is picked per patch of the map, and the closed stations within 5 km
   of it fill the days it hadn't measured yet (Stockholm's old and new stations make one
   long series).
+- MET Norway's Frost service (CC BY 4.0, needs a free client ID, pasted in the snow
+  view): element surface_snow_thickness (cm) for one station per patch of Norway, the
+  station's whole record in a few requests.
 
 Nothing big is kept in memory: each station's whole record is one small file of 16-bit
 numbers, a day each since 1 July 1950 (about 56 kB), read when someone opens that
@@ -45,15 +49,21 @@ EPOCH = date(1950, 7, 1)  # day 0 of every station file
 MISSING = -1  # no measurement, in the files (depths are never negative there)
 FMI_WFS = "https://opendata.fmi.fi/wfs"
 FMI_QUERY = "fmi::observations::weather::daily::multipointcoverage"
-FMI_BBOX = "19.0,59.3,31.6,66.0"  # lon/lat: Finland south of 66° N, Åland included
+# lon/lat boxes, asked for one at a time: the south with Åland, and Lapland
+FMI_BANDS = {"south": "19.0,59.3,31.6,66.0", "north": "19.0,66.0,31.6,70.1"}
 FMI_FROM = date(1959, 7, 1)  # FMI's daily open data goes back to about here
 FMI_WINDOW = 183  # days per backfill request, halved when FMI says no
 FMI_MIN_WINDOW = 15
 SMHI = "https://opendata-download-metobs.smhi.se/api/version/1.0/parameter/8"
-SMHI_BOX = (55.0, 10.5, 64.6, 24.5)  # south, west, north, east: Sweden up to Umeå
+SMHI_BOX = (55.0, 10.5, 69.1, 24.5)  # south, west, north, east: all of Sweden
 SMHI_CELL = (0.45, 0.9)  # degrees: one station per patch this size
 SMHI_DONOR_KM = 5.0
 SMHI_MIN_YEARS = 10  # a patch's station must have this much history, with its donors
+FROST = "https://frost.met.no"
+FROST_ELEMENT = "surface_snow_thickness"
+NO_BOX = (57.9, 4.5, 71.3, 31.2)  # mainland Norway (Svalbard left out)
+FROST_YEARS = 20  # years of one station per observations request
+FROST_BATCH = 40  # stations per request for the last weeks
 BACKFILL_EVERY = 20  # s between history requests
 RECENT_EVERY = 6 * 3600
 RECENT_DAYS = 40
@@ -67,7 +77,7 @@ NORMAL = (1991, 2020)  # the climate normal period, as WMO uses now
 NORMAL_MIN = 15  # complete winters needed in it; else all winters are used
 MAP_DAYS = 21  # days on the map's time bar
 SNOW_CM = 1  # a "snow day" has at least this much
-ATTRIBUTION = "Snow depth: Finnish Meteorological Institute and SMHI (CC BY 4.0)"
+ATTRIBUTION = "Snow depth: Finnish Meteorological Institute, SMHI and MET Norway (CC BY 4.0)"
 
 Fetch = Callable[[str, Any], Awaitable[str]]
 
@@ -345,6 +355,62 @@ def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
     return 111.2 * math.hypot(a[0] - b[0], (a[1] - b[1]) * k)
 
 
+def _iso_ts(text: Any) -> float:
+    try:
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def pick_frost(listing: dict[str, Any], now: float) -> list[dict[str, Any]]:
+    """The Norwegian stations to follow: of the stations measuring snow depth now, the
+    one with the longest record in each patch of the map."""
+    s, w, n, e = NO_BOX
+    cells: dict[tuple[int, int], dict[str, Any]] = {}
+    for st in listing.get("data", []):
+        try:
+            lon, lat = (float(v) for v in st["geometry"]["coordinates"][:2])
+            sid = int(str(st["id"]).upper().lstrip("SN").split(":")[0])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (s <= lat <= n and w <= lon <= e):
+            continue
+        if st.get("validTo") and _iso_ts(st["validTo"]) < now - 30 * 86400:
+            continue
+        start = _iso_ts(st.get("validFrom")) or now
+        if now - start < SMHI_MIN_YEARS * 365.25 * 86400:
+            continue
+        name = str(st.get("name", sid)).title()
+        cell = (int((lat - s) // SMHI_CELL[0]), int((lon - w) // SMHI_CELL[1]))
+        best = cells.get(cell)
+        if best is None or start < best["start"]:
+            cells[cell] = {"id": sid, "name": name, "lat": lat, "lon": lon, "start": start}
+    return sorted(cells.values(), key=lambda c: (-c["lat"], c["lon"]))
+
+
+def parse_frost(listing: dict[str, Any]) -> dict[int, dict[int, int]]:
+    """Frost observations: {station number: {day index: cm}} (below zero = bare ground)."""
+    out: dict[int, dict[int, int]] = {}
+    for row in listing.get("data", []):
+        try:
+            sid = int(str(row["sourceId"]).upper().lstrip("SN").split(":")[0])
+            d = date.fromisoformat(str(row["referenceTime"])[:10])
+        except (KeyError, ValueError):
+            continue
+        if d < EPOCH:
+            continue
+        for ob in row.get("observations", []):
+            if ob.get("elementId") != FROST_ELEMENT:
+                continue
+            try:
+                v = float(ob["value"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not math.isnan(v):
+                out.setdefault(sid, {})[day_index(d)] = max(0, round(v))
+    return out
+
+
 def pick_smhi(listing: dict[str, Any], now: float) -> list[dict[str, Any]]:
     """The Swedish stations to follow: one active station per patch of the map (the one
     with the longest history, counting the closed stations within 5 km that fill in for
@@ -382,10 +448,11 @@ def pick_smhi(listing: dict[str, Any], now: float) -> list[dict[str, Any]]:
 # --- the collector ----------------------------------------------------------------------
 
 def _http(session: aiohttp.ClientSession | None) -> Fetch:
-    async def get(url: str, params: Any = None) -> str:
+    async def get(url: str, params: Any = None, auth: str | None = None) -> str:
         if session is None:
             raise ValueError("no connection")
         async with session.get(url, params=params, headers={"User-Agent": USER_AGENT},
+                               auth=aiohttp.BasicAuth(auth, "") if auth else None,
                                timeout=aiohttp.ClientTimeout(total=TIMEOUT)) as resp:
             if resp.status >= 400:
                 raise aiohttp.ClientResponseError(resp.request_info, (), status=resp.status,
@@ -402,9 +469,12 @@ def _http(session: aiohttp.ClientSession | None) -> Fetch:
 
 class SnowHistory:
     def __init__(self, folder: Path, session: aiohttp.ClientSession | None, fetch: Fetch | None = None,
-                 today: Callable[[], date] | None = None, pace: float = 1.0):
+                 today: Callable[[], date] | None = None, pace: float = 1.0,
+                 frost_key: Callable[[], str] | None = None):
         self.dir = Path(folder)
         self.pace = pace  # the simulator collects its made-up history much faster
+        self.frost_key = frost_key or (lambda: "")  # MET Norway client ID ("" = no Norway)
+        self._wake = asyncio.Event()
         (self.dir / "st").mkdir(parents=True, exist_ok=True)
         self.get = fetch or _http(session)
         self.today = today or (lambda: datetime.now(timezone.utc).date())
@@ -488,13 +558,13 @@ class SnowHistory:
 
     # FMI
 
-    def _fmi_params(self, start: date, end: date) -> list[tuple[str, str]]:
+    def _fmi_params(self, start: date, end: date, band: str = "south") -> list[tuple[str, str]]:
         return [("service", "WFS"), ("version", "2.0.0"), ("request", "getFeature"),
-                ("storedquery_id", FMI_QUERY), ("parameters", "snow"), ("bbox", FMI_BBOX),
+                ("storedquery_id", FMI_QUERY), ("parameters", "snow"), ("bbox", FMI_BANDS[band]),
                 ("starttime", f"{start.isoformat()}T00:00:00Z"), ("endtime", f"{end.isoformat()}T00:00:00Z")]
 
-    async def _fmi(self, start: date, end: date, fill_only: bool = False) -> int:
-        text = await self.get(FMI_WFS, self._fmi_params(start, end))
+    async def _fmi(self, start: date, end: date, fill_only: bool = False, band: str = "south") -> int:
+        text = await self.get(FMI_WFS, self._fmi_params(start, end, band))
         sites, series = await asyncio.to_thread(parse_fmi, text)
         del text
         return await asyncio.to_thread(self._store_fmi, sites, series, fill_only)
@@ -511,33 +581,48 @@ class SnowHistory:
         self._save("stations.json", self.cat)
         return changed
 
+    def _backs(self) -> dict[str, str]:
+        """How far back each band's history has come ({band: ISO date}). 0.76.0 had only
+        the southern band, as "fi_back"."""
+        backs = self.state.setdefault("fi_backs", {})
+        if "fi_back" in self.state:
+            backs.setdefault("south", self.state.pop("fi_back"))
+            self.state.setdefault("fi_windows", {})["south"] = self.state.pop("fi_window", FMI_WINDOW)
+        return backs
+
     async def fmi_backfill_step(self) -> bool:
-        """One more half year of FMI's history, going back in time; False once done."""
-        back = self.state.get("fi_back")
-        end = date.fromisoformat(back) if back else self.today() + timedelta(days=1)
-        if end <= FMI_FROM:
+        """One more half year of FMI's history in a band, going back in time; False once
+        every band is done."""
+        backs = self._backs()
+        windows = self.state.setdefault("fi_windows", {})
+        for band in FMI_BANDS:
+            back = backs.get(band)
+            end = date.fromisoformat(back) if back else self.today() + timedelta(days=1)
+            if end > FMI_FROM:
+                break
+        else:
             return False
-        window = self.state.get("fi_window", FMI_WINDOW)
+        window = windows.get(band, FMI_WINDOW)
         start = max(FMI_FROM, end - timedelta(days=window))
         try:
-            await self._fmi(start, end)
+            await self._fmi(start, end, band=band)
         except aiohttp.ClientResponseError as err:
             if err.status == 400 and window > FMI_MIN_WINDOW:
-                self.state["fi_window"] = max(FMI_MIN_WINDOW, window // 2)
+                windows[band] = max(FMI_MIN_WINDOW, window // 2)
                 _LOGGER.info("Snow: FMI refused %s days at once (%s), asking for %s", window,
-                             err.message[:120], self.state["fi_window"])
+                             err.message[:120], windows[band])
                 self._save("state.json", self.state)
                 return True
             raise
         except ValueError as err:
             if "too big" in str(err) and window > FMI_MIN_WINDOW:
-                self.state["fi_window"] = max(FMI_MIN_WINDOW, window // 2)
+                windows[band] = max(FMI_MIN_WINDOW, window // 2)
                 self._save("state.json", self.state)
                 return True
             raise
-        self.state["fi_back"] = start.isoformat()
+        backs[band] = start.isoformat()
         if start <= FMI_FROM:
-            _LOGGER.info("Snow: FMI history complete back to %s (%s stations)", FMI_FROM,
+            _LOGGER.info("Snow: FMI history (%s) complete back to %s (%s stations)", band, FMI_FROM,
                          sum(1 for m in self.cat.values() if m["src"] == "fmi"))
         self._save("state.json", self.state)
         return True
@@ -558,6 +643,7 @@ class SnowHistory:
             self.cat.pop(key)
             self._path(key).unlink(missing_ok=True)
         self.state["se_list"] = time.time()
+        self.state["se_box"] = list(SMHI_BOX)
         self.state.setdefault("se_done", [])
         self.state["se_done"] = [k for k in self.state["se_done"] if k in keep]
         self._save("stations.json", self.cat)
@@ -604,11 +690,104 @@ class SnowHistory:
         self._save("state.json", self.state)
         return True
 
+    # Norway (Frost)
+
+    async def _frost(self, path: str, params: list[tuple[str, str]]) -> dict[str, Any]:
+        try:
+            text = await self.get(f"{FROST}{path}", params, auth=self.frost_key())
+        except aiohttp.ClientResponseError as err:
+            if err.status == 404:  # Frost's "no data for this"
+                return {"data": []}
+            if err.status in (401, 403):
+                self.state["no_refused"] = self.frost_key()
+                self._save("state.json", self.state)
+                raise ValueError("MET Norway didn't accept the client ID") from err
+            raise
+        return json.loads(text)
+
+    def frost_ready(self) -> bool:
+        key = self.frost_key()
+        return bool(key) and self.state.get("no_refused") != key
+
+    async def frost_catalogue(self) -> None:
+        listing = await self._frost("/sources/v0.jsonld", [
+            ("types", "SensorSystem"), ("country", "NO"), ("elements", FROST_ELEMENT),
+            ("fields", "id,name,geometry,validFrom,validTo")])
+        picked = await asyncio.to_thread(pick_frost, listing, time.time())
+        keep = set()
+        for st in picked:
+            key = f"no{st['id']}"
+            keep.add(key)
+            meta = self.cat.setdefault(key, {"k": key, "src": "met", "id": st["id"]})
+            meta.update({"n": st["name"], "lat": round(st["lat"], 4), "lon": round(st["lon"], 4),
+                         "since": time.gmtime(st["start"]).tm_year})
+        for key in [k for k, m in self.cat.items() if m["src"] == "met" and k not in keep]:
+            self.cat.pop(key)
+            self._path(key).unlink(missing_ok=True)
+        self.state["no_list"] = time.time()
+        self.state["no_key"] = self.frost_key()
+        self.state["no_done"] = [k for k in self.state.get("no_done", []) if k in keep]
+        self._save("stations.json", self.cat)
+        self._save("state.json", self.state)
+        _LOGGER.info("Snow: following %s MET Norway stations", len(picked))
+
+    async def frost_backfill_step(self) -> bool:
+        if not self.frost_ready():
+            return False
+        done = set(self.state.get("no_done", []))
+        todo = [m for m in self.cat.values() if m["src"] == "met" and m["k"] not in done]
+        if not todo:
+            return False
+        meta = min(todo, key=lambda m: _km((m["lat"], m["lon"]), (60.1, 24.4)))
+        end = self.today() + timedelta(days=1)
+        start = date(max(EPOCH.year + 1, meta.get("since", 1950)), 1, 1)
+        got: dict[int, int] = {}
+        a = start
+        while a < end:
+            b = min(end, date(a.year + FROST_YEARS, 1, 1))
+            listing = await self._frost("/observations/v0.jsonld", [
+                ("sources", f"SN{meta['id']}"), ("elements", FROST_ELEMENT),
+                ("referencetime", f"{a.isoformat()}/{b.isoformat()}"), ("timeresolutions", "P1D")])
+            got.update(parse_frost(listing).get(meta["id"], {}))
+            a = b
+            await asyncio.sleep(2 * self.pace)
+        if got:
+            await asyncio.to_thread(self.put, meta["k"], got)
+            self._note(meta["k"], got)
+        self.state.setdefault("no_done", []).append(meta["k"])
+        self._save("stations.json", self.cat)
+        self._save("state.json", self.state)
+        return True
+
+    async def _frost_recent(self) -> None:
+        done = [self.cat[k] for k in self.state.get("no_done", []) if k in self.cat]
+        today = self.today()
+        span = f"{(today - timedelta(days=RECENT_DAYS)).isoformat()}/{(today + timedelta(days=1)).isoformat()}"
+        for i in range(0, len(done), FROST_BATCH):
+            batch = done[i: i + FROST_BATCH]
+            listing = await self._frost("/observations/v0.jsonld", [
+                ("sources", ",".join(f"SN{m['id']}" for m in batch)), ("elements", FROST_ELEMENT),
+                ("referencetime", span), ("timeresolutions", "P1D")])
+            for sid, days in parse_frost(listing).items():
+                key = f"no{sid}"
+                if key in self.cat and days:
+                    await asyncio.to_thread(self.put, key, days)
+                    self._note(key, days)
+            await asyncio.sleep(1)
+
+    def set_frost_key(self) -> None:
+        """A new client ID was pasted: Norway's stations are listed again right away."""
+        self.state.pop("no_refused", None)
+        self.state["no_list"] = 0
+        self.error = None
+        self._wake.set()
+
     # the last weeks
 
     async def refresh_recent(self) -> None:
         today = self.today()
-        await self._fmi(today - timedelta(days=RECENT_DAYS), today + timedelta(days=1))
+        for band in FMI_BANDS:
+            await self._fmi(today - timedelta(days=RECENT_DAYS), today + timedelta(days=1), band=band)
         for meta in [m for m in self.cat.values() if m["src"] == "smhi" and m["k"] in self.state.get("se_done", [])]:
             try:
                 days = await self._smhi_csv(meta["id"], "latest-months")
@@ -620,6 +799,8 @@ class SnowHistory:
                 await asyncio.to_thread(self.put, meta["k"], days)
                 self._note(meta["k"], days)
             await asyncio.sleep(1)
+        if self.frost_ready():
+            await self._frost_recent()
         self._save("stations.json", self.cat)
         self.state["recent"] = time.time()
         self._save("state.json", self.state)
@@ -633,15 +814,29 @@ class SnowHistory:
                 now = time.time()
                 if now - self.state.get("recent", 0) >= RECENT_EVERY:
                     await self.refresh_recent()
-                elif now - self.state.get("se_list", 0) >= CATALOGUE_EVERY:
+                elif (now - self.state.get("se_list", 0) >= CATALOGUE_EVERY
+                      or self.state.get("se_box") != list(SMHI_BOX)):  # a wider area than before
                     await self.smhi_catalogue()
+                elif self.frost_ready() and (now - self.state.get("no_list", 0) >= CATALOGUE_EVERY
+                                             or self.state.get("no_key") != self.frost_key()):
+                    await self.frost_catalogue()
                 else:
-                    # Finland and Sweden take turns, so both fill in from this winter back.
-                    turn = self.state.get("turn", 0)
-                    self.state["turn"] = 1 - turn
-                    steps = (self.fmi_backfill_step, self.smhi_backfill_step)
-                    if not (await steps[turn]() or await steps[1 - turn]()):
-                        await asyncio.sleep(600)
+                    # The countries take turns, so all fill in from this winter back.
+                    steps = (self.fmi_backfill_step, self.smhi_backfill_step, self.frost_backfill_step)
+                    turn = self.state.get("turn", 0) % len(steps)
+                    self.state["turn"] = turn + 1
+                    order = steps[turn:] + steps[:turn]
+                    worked = False
+                    for step in order:
+                        if await step():
+                            worked = True
+                            break
+                    if not worked:
+                        self._wake.clear()
+                        try:
+                            await asyncio.wait_for(self._wake.wait(), 600)
+                        except asyncio.TimeoutError:
+                            pass
                         continue
                 self.error = None
                 self._fail = 0
@@ -660,13 +855,20 @@ class SnowHistory:
     # answers
 
     def progress(self) -> dict[str, Any]:
-        back = self.state.get("fi_back")
+        backs = self._backs()
         fi_total = (self.today() - FMI_FROM).days or 1
-        fi = 0.0 if not back else min(1.0, (self.today() - date.fromisoformat(back)).days / fi_total)
+        parts = [backs.get(b) for b in FMI_BANDS]
+        fi = sum(0.0 if not b else min(1.0, (self.today() - date.fromisoformat(b)).days / fi_total) for b in parts) / len(parts)
+        back = max(parts) if all(parts) else None  # the band that has come least far
         se = [m for m in self.cat.values() if m["src"] == "smhi"]
         done = len([k for k in self.state.get("se_done", []) if k in self.cat])
+        no = [m for m in self.cat.values() if m["src"] == "met"]
+        no_done = len([k for k in self.state.get("no_done", []) if k in self.cat])
+        key = self.frost_key()
         return {"fmi": round(fi, 3), "fmi_from": back, "smhi": round(done / len(se), 3) if se else 0.0,
-                "smhi_stations": len(se), "error": self.error}
+                "smhi_stations": len(se), "error": self.error,
+                "met": round(no_done / len(no), 3) if no else (0.0 if key else None), "met_stations": len(no),
+                "met_key": "refused" if key and self.state.get("no_refused") == key else bool(key)}
 
     def stations(self) -> dict[str, Any]:
         today_i = day_index(self.today())
@@ -709,7 +911,7 @@ class SnowHistory:
         """A station's usual depth by day of the winter (for the map's "against normal"),
         worked out once a day."""
         # Made again each day, and whenever more of the history has come in.
-        stamp = f"{self.today()}|{self.state.get('fi_back')}|{len(self.state.get('se_done', []))}"
+        stamp = f"{self.today()}|{sorted(self._backs().items())}|{len(self.state.get('se_done', []))}|{len(self.state.get('no_done', []))}"
         got = self._medians.get(key)
         if got and got[0] == stamp:
             return got[1]
@@ -743,16 +945,16 @@ class SnowHistory:
         arr.frombytes(raw[: len(raw) // 2 * 2])
         return list(arr) + [MISSING] * (i1 - i0 - len(arr))
 
-    def map_run(self) -> dict[str, Any]:
-        """The map layer: each station's depth on each of the last 21 days, with the usual
-        depth on that day."""
-        today = self.today()
-        days = [today - timedelta(days=k) for k in range(MAP_DAYS - 1, -1, -1)]
+    def map_run(self, end: date | None = None, count: int = MAP_DAYS) -> dict[str, Any]:
+        """The map layer: each station's depth on each of the `count` days up to `end`
+        (today), with the usual depth on that day."""
+        end = end or self.today()
+        days = [end - timedelta(days=k) for k in range(count - 1, -1, -1)]
         idx = [day_index(d) for d in days]
         times = [int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp()) for d in days]
         points, keys, names, rows = [], [], [], []
         for m in self.cat.values():
-            if m.get("last", -1) < idx[0]:
+            if m.get("last", -1) < idx[0] or m.get("first", 10 ** 9) > idx[-1]:
                 continue
             vals = [None if v == MISSING else v for v in self._slice(m["k"], idx[0], idx[-1] + 1)]
             if all(v is None for v in vals):
@@ -766,6 +968,13 @@ class SnowHistory:
         values = {str(t): [[r[j][0], r[j][1]] for r in rows] for j, t in enumerate(times)}
         return {"times": times, "fields": ["cm", "normal"], "points": points, "values": values,
                 "info": {"keys": keys, "names": names}}
+
+    def map_day(self, d: date) -> dict[str, Any]:
+        """One day of the map layer, any day since the records began (the panel's day picker)."""
+        run = self.map_run(d, 1)
+        t = run["times"][0]
+        return {"time": t, "date": d.isoformat(), "fields": run["fields"],
+                "points": [[*p, *v] for p, v in zip(run["points"], run["values"][str(t)])], "info": run["info"]}
 
     def memory_bytes(self) -> int:
         return sum(len(a) * 2 for _, a in self._kept.values()) + sum(len(a) * 2 for _, a in self._medians.values())
@@ -785,6 +994,6 @@ def register(registry, snow: SnowHistory) -> None:
     registry.register(Overlay(
         id="snow", title="Snow depth", kind="points", points=points, max_age=3 * 3600, refresh=3 * 3600,
         color="#93c5fd", icon="snow", group="top", opacity=1.0, min_zoom=3, valid_for=86400, frame_ms=700,
-        bounds=(55.0, 10.5, 66.0, 31.6), attribution=ATTRIBUTION, season=in_season,
-        note="Snow on the ground at FMI and SMHI stations, once a day, against the usual for the date. Tap one for its history.",
+        bounds=(55.0, 4.5, 71.3, 31.6), attribution=ATTRIBUTION, season=in_season,
+        note="Snow on the ground at FMI, SMHI and MET Norway stations, once a day, against the usual for the date. Tap one for its history.",
     ))

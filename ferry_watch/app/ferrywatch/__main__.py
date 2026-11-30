@@ -250,7 +250,8 @@ class FerryWatch:
         if fake_snow and os.environ.get("FW_FAKE_SNOW_TODAY"):  # e.g. 2026-02-10, to see a snowy day
             from .simsnow import sim_today as snow_today
         self.snow = snow.SnowHistory(DATA_DIR / "snow", self.session, fake_snow, today=snow_today,
-                                     pace=0.01 if fake_snow else 1.0)
+                                     pace=0.01 if fake_snow else 1.0,
+                                     frost_key=lambda: self.store.kv_get("frost_client_id", ""))
         snow.register(self.overlays, self.snow)
         mml_key = "simulated" if fake_chart else self.store.kv_get("mml_api_key", "")
         self.vchart = VectorChart(DATA_DIR / "vchart", self.session, fake_chart, mml_key)

@@ -308,6 +308,8 @@ class Web:
         r.add_get("/api/passages.csv", self.passages_csv)
         r.add_get("/api/stats", self.stats)
         r.add_get("/api/snow", self.snow_stations)
+        r.add_post("/api/snow/frost", self.snow_frost_key)
+        r.add_get("/api/snow/map", self.snow_map_day)
         r.add_get("/api/snow/{key}", self.snow_station)
         r.add_post("/api/notify/test", self.test_notification)
         r.add_get("/api/notify/picture/{name}", self.notify_picture)
@@ -464,7 +466,8 @@ class Web:
     async def diagnostics(self, request: web.Request) -> web.Response:
         fw = self.fw
         listing = await fw.overlays.listing(set()) if fw.overlays else []
-        secrets = [config.HA_TOKEN, config.PASSWORD, config.NTFY_URL, fw.store.kv_get("mml_api_key")]
+        secrets = [config.HA_TOKEN, config.PASSWORD, config.NTFY_URL, fw.store.kv_get("mml_api_key"),
+                   fw.store.kv_get("frost_client_id")]
         text = diagnostics.report(await fw.state(), listing, secrets)
         return web.Response(text=text, headers={"Cache-Control": "no-store"})
 
@@ -1504,6 +1507,30 @@ class Web:
         if not self.fw.snow:
             raise web.HTTPNotFound()
         return web.json_response(await asyncio.to_thread(self.fw.snow.stations))
+
+    async def snow_map_day(self, request: web.Request) -> web.Response:
+        from datetime import date as _date
+        if not self.fw.snow:
+            raise web.HTTPNotFound()
+        try:
+            d = _date.fromisoformat(request.query.get("date", ""))
+        except ValueError:
+            raise web.HTTPBadRequest(text="date=YYYY-MM-DD")
+        if d.year < 1950 or d > self.fw.snow.today():
+            raise web.HTTPBadRequest(text="No snow records for that day")
+        return web.json_response(await asyncio.to_thread(self.fw.snow.map_day, d))
+
+    async def snow_frost_key(self, request: web.Request) -> web.Response:
+        """MET Norway's client ID for Norway's snow (kept with the options, never sent back)."""
+        if not self.fw.snow:
+            raise web.HTTPNotFound()
+        body = await request.json()
+        key = str(body.get("client_id", "")).strip()
+        if len(key) > 100 or any(c.isspace() for c in key):
+            raise web.HTTPBadRequest(text="That doesn't look like a client ID")
+        self.fw.store.kv_set("frost_client_id", key)
+        self.fw.snow.set_frost_key()
+        return web.json_response({"ok": True, "progress": self.fw.snow.progress()})
 
     async def snow_station(self, request: web.Request) -> web.Response:
         key = request.match_info["key"]

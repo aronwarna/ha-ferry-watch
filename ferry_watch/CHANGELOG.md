@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.77.0
+
+Snow history for all of Finland, Sweden and Norway.
+
+- **Lapland and northern Sweden are in.** FMI's stations north of 66° N (Rovaniemi to
+  Utsjoki) are fetched as their own band, so the southern history already on the NAS is
+  kept and only the north is added. SMHI now covers all of Sweden up to Kiruna.
+- **Norway**, from MET Norway's Frost service: one station per area of mainland Norway,
+  each station's whole record. Frost needs a free client ID (just an email address at
+  frost.met.no); paste it in the box at the bottom of the Snow view. It is kept with the
+  app's settings and left out of Copy diagnostics.
+- **Closest stations.** The station list puts the nearest first, measured from your phone
+  when it was seen in the last 3 days (else the map's centre), and says which. "Today
+  everywhere" starts with the 8 stations closest to you, with their distances, and each
+  station's page has **Nearby stations** with today's snow at its neighbours, so you can
+  see whether a station agrees with the ones around it.
+- **Snow on the map, any day since 1959.** The Snow depth layer (Weather sheet) now has a
+  date picker with day steps and Back to now, and two colourings for the whole land area
+  between stations: **Depth**, or **Against the usual** (blue more snow than usual for that
+  date, orange less, from each station's 1991–2020 normal).
+- **Snow history is kept in Home Assistant backups.** It is only numbers (about 30–40 MB
+  for all three countries), so it is no longer left out of backups and can't be lost.
+
 ## 0.76.0
 
 **Snow history.** The daily snow depth at the weather stations of Finland (all of FMI's

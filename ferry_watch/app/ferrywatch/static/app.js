@@ -3973,7 +3973,13 @@
   // the snow layer.
   const snowView = FerrySnow.create({
     api,
-    center: () => { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; },
+    // Distances from the phone when it was seen in the last 3 days, else the map's centre.
+    center: () => {
+      const ph = lastState?.phone;
+      if (ph && now() - ph.ts < 3 * 86400) return { lat: ph.lat, lon: ph.lon, label: "your phone" };
+      const c = map.getCenter();
+      return { lat: c.lat, lon: c.lng, label: "the map's centre" };
+    },
   });
   window.ferrySnow = snowView;
 
