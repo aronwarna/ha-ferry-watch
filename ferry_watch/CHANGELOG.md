@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.80.0
+## 0.81.0
 
 - **One playback for all the time layers.** The play bar now plays every layer that is on
   together, on one shared timeline: the ice chart with the snow, the ice with the climate
