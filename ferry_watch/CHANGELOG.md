@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.79.3
+
+- **Snow depth on the Decades maps.** A switch at the top of Decades picks what the maps
+  show:
+  - **Snow days:** as before.
+  - **Midwinter depth:** the average depth from December to February.
+  - **Deepest:** each winter's deepest snow, averaged over the decade.
+
+  Then and now shows the change in cm (orange less, blue more), and the sentence and
+  tooltips follow the choice. All three use measured readings only.
+
 ## 0.79.2
 
 - **Smoother Decades maps.** The Then and now and decade-by-decade maps showed a round
