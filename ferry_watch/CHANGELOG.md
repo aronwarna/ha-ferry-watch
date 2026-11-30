@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.79.0
+
+**Snow over the decades.** A new **Decades** tab in the Snow view shows how the snow has
+changed across Finland, Sweden and Norway as a whole, not station by station:
+
+- **Then and now**: one map coloured by how many more or fewer snow days a winter the
+  last 15 winters had than 1961–1990 (orange fewer, blue more), with a sentence for the
+  middle station and how many stations lost or gained. Hover or tap for a station's
+  numbers; a tap opens it.
+- **Decade by decade**: a small map for each decade from the 1960s to now, coloured by
+  the average snow days a winter (1 cm or more on the ground), side by side on one scale.
+- The maps blend the stations the same way as the map layer, cut to land. A station
+  counts for a decade with at least 4 fully measured winters in it. Worked out on the NAS
+  once a day from the saved history (a few seconds), nothing new is downloaded.
+- **One marker per station on the snow map.** The depth now sits right on the station
+  as an oval filled with its snow colour and a white outline, instead of a badge above a
+  dot; stations crowded out of a label keep a small dot.
+- **The snow fill follows the real Russian border** (Natural Earth's border line, ~330
+  points) instead of a rough hand-drawn one, so Finland's eastern edge is as smooth as
+  Norway's coast.
+- **Coast at full detail, softened zoomed in.** The land outline is no longer rounded to
+  ~1 km (which merged sea into land and dropped pieces of islands, as round Åland), and
+  zoomed in its edge is blurred a little, as the outline is only good to a few hundred
+  metres.
+- **Sharp coast in Finnish waters.** From zoom 9, where the drawn chart's data is on the
+  NAS, the snow is cut along the chart's own coastline, skerries and all; Natural Earth's
+  outline is used everywhere else.
+
 ## 0.78.3
 
 - **Stopped stations are marked.** In the snow station list, a station that no longer

@@ -311,6 +311,7 @@ class Web:
         r.add_post("/api/snow/frost", self.snow_frost_key)
         r.add_get("/api/snow/map", self.snow_map_day)
         r.add_get("/api/snow/land", self.snow_land)
+        r.add_get("/api/snow/change", self.snow_change)
         r.add_get("/api/snow/{key}", self.snow_station)
         r.add_get("/api/climate", self.climate_stations)
         r.add_get("/api/climate/map", self.climate_map)
@@ -1523,6 +1524,12 @@ class Web:
         if d.year < 1950 or d > self.fw.snow.today():
             raise web.HTTPBadRequest(text="No snow records for that day")
         return web.json_response(await asyncio.to_thread(self.fw.snow.map_day, d))
+
+    async def snow_change(self, request: web.Request) -> web.Response:
+        if not self.fw.snow:
+            raise web.HTTPNotFound()
+        data = await asyncio.to_thread(self.fw.snow.change)
+        return web.json_response(data, dumps=lambda o: json.dumps(o, separators=(",", ":")))
 
     async def snow_land(self, request: web.Request) -> web.Response:
         """The land the snow layer is cut to (not kept here: the browser keeps it a day)."""

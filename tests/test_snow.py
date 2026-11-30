@@ -216,3 +216,21 @@ def test_land_outline_leaves_out_the_far_shores():
     centres = [((min(r[0][0::2]) + max(r[0][0::2])) / 2, (min(r[0][1::2]) + max(r[0][1::2])) / 2) for r in polys]
     assert any(23 < lon < 26 and 60 < lat < 61 for lon, lat in centres)  # Uusimaa
     assert not any(23 < lon < 26 and 58.5 < lat < 59.5 for lon, lat in centres)  # Estonia
+
+
+def test_change_over_the_decades(tmp_path):
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=lambda: date(2026, 2, 12))
+    s.cat["fi1"] = {"k": "fi1", "src": "fmi", "id": 1, "n": "Test", "lat": 60.2, "lon": 24.9}
+    days = {}
+    for y in range(1960, 2025):
+        snowy = 120 if y < 1991 else 90  # 30 fewer snow days a winter lately
+        for i, d in enumerate(snow.season_days(y)):
+            if 92 <= i < 304:
+                days[d] = 10 if 150 <= i < 150 + snowy else 0
+    s.put("fi1", days)
+    s._note("fi1", days)
+    c = s.change()
+    row = c["stations"][0]
+    dec = dict(zip(c["decades"], row[4]))
+    assert dec[1960] == 120 and dec[2010] == 90 and c["decades"][-1] == 2020
+    assert row[5] == 120 and row[6] == 90 and c["median_change"] == -30 and c["fewer"] == 1

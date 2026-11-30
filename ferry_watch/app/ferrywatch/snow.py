@@ -76,6 +76,8 @@ KEPT = 10  # station records kept in memory
 NORMAL = (1991, 2020)  # the climate normal period, as WMO uses now
 NORMAL_MIN = 15  # complete winters needed in it; else all winters are used
 MAP_DAYS = 21  # days on the map's time bar
+CHANGE_THEN = (1961, 1990)  # "then" on the Over the decades map (winters starting these years)
+CHANGE_NOW = 15  # "now": the last this many full winters
 SNOW_CM = 1  # a "snow day" has at least this much
 ATTRIBUTION = "Snow depth: Finnish Meteorological Institute, SMHI and MET Norway (CC BY 4.0)"
 
@@ -483,6 +485,7 @@ class SnowHistory:
         self._kept: OrderedDict[str, tuple[float, array]] = OrderedDict()
         self._reports: OrderedDict[str, tuple[float, str, dict]] = OrderedDict()
         self._medians: dict[str, tuple[str, array]] = {}
+        self._change: tuple[str, dict] | None = None
         self.error: str | None = None
         self._fail = 0
         self._lock = asyncio.Lock()
@@ -954,6 +957,48 @@ class SnowHistory:
         self._medians[key] = (stamp, med)
         return med
 
+    def change(self) -> dict[str, Any]:
+        """Snow over the decades, for the "Over the decades" maps: per station the average
+        number of snow days (1 cm or more) a winter in each decade it measured well (at least
+        4 full winters of it), and the average in 1961-1990 against the last 15 winters.
+        Worked out once a day, and again when more history has come in (a few seconds)."""
+        stamp = f"{self.today()}|{sorted(self._backs().items())}|{len(self.state.get('se_done', []))}|{len(self.state.get('no_done', []))}"
+        if self._change and self._change[0] == stamp:
+            return self._change[1]
+        cur = season_of(self.today())
+        decades = list(range(1960, (cur - 1) // 10 * 10 + 1, 10))
+        now_from = cur - CHANGE_NOW
+        rows = []
+        for key, meta in list(self.cat.items()):
+            if "first" not in meta:
+                continue
+            arr = self.series(key)
+            by_dec: dict[int, list[int]] = {}
+            then: list[int] = []
+            now: list[int] = []
+            for y in range(max(1959, season_of(day_of(meta["first"]))), cur):
+                vals = season_values(arr, y)
+                if sum(1 for v in vals[123:304] if v != MISSING) < 0.85 * 181:
+                    continue  # not measured through the winter
+                days = sum(1 for v in vals if v != MISSING and v >= SNOW_CM)
+                by_dec.setdefault(y // 10 * 10, []).append(days)
+                if CHANGE_THEN[0] <= y <= CHANGE_THEN[1]:
+                    then.append(days)
+                if y >= now_from:
+                    now.append(days)
+            dec = [round(sum(v) / len(v)) if len(v := by_dec.get(d, [])) >= 4 else None for d in decades]
+            t = round(sum(then) / len(then), 1) if len(then) >= 15 else None
+            n = round(sum(now) / len(now), 1) if len(now) >= 10 else None
+            if any(v is not None for v in dec) or (t is not None and n is not None):
+                rows.append([meta["lat"], meta["lon"], key, meta["n"], dec, t, n])
+        both = sorted(r[6] - r[5] for r in rows if r[5] is not None and r[6] is not None)
+        out = {"decades": decades, "then": list(CHANGE_THEN), "now": [now_from, cur - 1],
+               "fields": ["lat", "lon", "k", "n", "decades", "then", "now"], "stations": rows,
+               "compared": len(both), "median_change": round(_pct(both, 0.5), 1) if both else None,
+               "fewer": sum(1 for v in both if v <= -5), "more": sum(1 for v in both if v >= 5)}
+        self._change = (stamp, out)
+        return out
+
     def _slice(self, key: str, i0: int, i1: int) -> list[int]:
         """Days i0..i1-1 of a station's file, read without the rest of it."""
         try:
@@ -1009,10 +1054,10 @@ def _abroad(ring: list[float]) -> bool:
     return (lat < 59.75 and 21.3 < lon < 28.5) or (lat < 57.75 and lon < 12.35) or lat < 55.3
 
 
-def land_outline(step: float = 0.01) -> str:
+def land_outline(step: float = 0.002) -> str:
     """Natural Earth's land (vchart's ne_base.json, 5-40°E 53-75°N) for the map layer to cut
     the snow field to: [[ring, ...], ...] with rings flat [lon, lat, ...] snapped to `step`
-    degrees (about 1 km; ~0.3 MB of JSON, ~80 kB gzipped). Lakes stay in: snow lies on their
+    degrees (Natural Earth's own 0.002°; ~0.3 MB of JSON, ~90 kB gzipped). Lakes stay in: snow lies on their
     ice."""
     from .vchart import NE_BASE_FILE
     data = json.loads(NE_BASE_FILE.read_text())

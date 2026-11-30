@@ -521,8 +521,12 @@
       px[j] = on ? 255 : 0;
     }
     c.putImageData(img, 0, 0);
+    // The tiles whose chart data is in ([x, y, size] in CSS px): there the canvas says
+    // exactly where the water is (and so where the land is); elsewhere it knows nothing.
+    const cover = [];
+    keys.forEach(([x, y], i) => { if (got[i]?.fills) cover.push([x * size - o.x, y * size - o.y, size]); });
     lastMask = {
-      canvas, view, box: boxKey, gen: waterGen, w, h,
+      canvas, view, box: boxKey, gen: waterGen, w, h, cover,
       matches: (m) => viewKey(m) === view,
       isWater: (x, y) => {
         const i = Math.floor(y) * w + Math.floor(x);

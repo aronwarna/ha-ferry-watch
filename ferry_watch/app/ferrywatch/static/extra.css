@@ -1712,6 +1712,13 @@ body:has(#fw-updated) .sky-note { display: none; }
 .snow-pick-list li > span:nth-child(2) { flex: 1; display: grid; }
 .snow-pick-list li small { color: var(--muted); }
 .snow-pick-list li.closed { opacity: 0.6; }
+.snow-decades-body { display: grid; gap: 14px; }
+.snow-pic-wrap { display: flex; justify-content: center; }
+.snow-pic { display: block; cursor: crosshair; }
+.snow-decades { display: grid; gap: 10px; }
+.snow-decades figure { margin: 0; }
+.snow-decades .snow-pic { cursor: default; }
+.snow-decades figcaption { text-align: center; font-size: 12px; color: var(--muted); margin-top: 2px; }
 .snow-swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(148, 163, 184, 0.5); flex: 0 0 auto; }
 .snow-pick-cm { font-variant-numeric: tabular-nums; color: #e0f2fe; }
 
