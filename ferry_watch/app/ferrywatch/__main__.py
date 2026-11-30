@@ -129,6 +129,7 @@ class FerryWatch:
         self.satellite: Satellite | None = None
         self.recent = None  # RecentSatellite (recentsat.py): Sentinel-2 by day
         self.snow = None  # SnowHistory (snow.py): station snow depth since 1959
+        self.climate = None  # ClimateHistory (climate.py): temperature, rain, wind as far back as open data goes
         self.maps: MapSources | None = None
         self.buildings: Buildings | None = None
         self.here: Here | None = None
@@ -253,6 +254,16 @@ class FerryWatch:
                                      pace=0.01 if fake_snow else 1.0,
                                      frost_key=lambda: self.store.kv_get("frost_client_id", ""))
         snow.register(self.overlays, self.snow)
+        # Climate history (temperature, rain, frost, heat, wind, sunshine) and its map layer.
+        # It fetches FMI's daily numbers for the snow history too, so they come once.
+        from . import climate
+        fake_climate = None
+        if os.environ.get("FW_SIMULATE") == "1":
+            from .simclimate import fake_get as fake_climate
+        self.climate = climate.ClimateHistory(DATA_DIR / "climate", self.session, fake_climate, today=snow_today,
+                                              pace=0.01 if fake_climate else 1.0, snow=self.snow)
+        self.snow.fmi_fed_by = self.climate
+        climate.register(self.overlays, self.climate)
         mml_key = "simulated" if fake_chart else self.store.kv_get("mml_api_key", "")
         self.vchart = VectorChart(DATA_DIR / "vchart", self.session, fake_chart, mml_key)
         self.vchart.set_foreign(self.store.kv_get("vchart_foreign", True))
@@ -338,6 +349,7 @@ class FerryWatch:
         self.tasks.append(asyncio.create_task(self.ports.run()))
         self.tasks.append(asyncio.create_task(self.ice.run()))
         self.tasks.append(asyncio.create_task(self.snow.run()))
+        self.tasks.append(asyncio.create_task(self.climate.run()))
         self.tasks.append(asyncio.create_task(self.outlook.run()))
         self.tasks.append(asyncio.create_task(self.outlook.run_log()))
         self.tasks.append(asyncio.create_task(self._while_panel_open(self._weather_tick)))
@@ -651,6 +663,7 @@ class FerryWatch:
             "memory": memory.breakdown(self),
             "alerts": self.alert_settings(),
             "snow": self.snow.progress() if self.snow else None,
+            "climate": self.climate.progress() if self.climate else None,
             "aircraft": {
                 "enabled": self.aircraft_enabled,
                 "flights_stored": self.air_history.count(),

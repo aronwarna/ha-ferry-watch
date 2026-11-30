@@ -311,6 +311,9 @@ class Web:
         r.add_post("/api/snow/frost", self.snow_frost_key)
         r.add_get("/api/snow/map", self.snow_map_day)
         r.add_get("/api/snow/{key}", self.snow_station)
+        r.add_get("/api/climate", self.climate_stations)
+        r.add_get("/api/climate/map", self.climate_map)
+        r.add_get("/api/climate/{key}", self.climate_station)
         r.add_post("/api/notify/test", self.test_notification)
         r.add_get("/api/notify/picture/{name}", self.notify_picture)
         r.add_post("/api/fleets/{fleet_id}", self.set_fleet)
@@ -1537,6 +1540,40 @@ class Web:
         if not self.fw.snow or not key.isalnum():
             raise web.HTTPNotFound()
         data = await asyncio.to_thread(self.fw.snow.station, key)
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.json_response(data, dumps=lambda o: json.dumps(o, separators=(",", ":")))
+
+    # --- climate history (climate.py) ---------------------------------------------------
+
+    async def climate_stations(self, request: web.Request) -> web.Response:
+        if not self.fw.climate:
+            raise web.HTTPNotFound()
+        return web.json_response(await asyncio.to_thread(self.fw.climate.stations),
+                                 dumps=lambda o: json.dumps(o, separators=(",", ":")))
+
+    async def climate_map(self, request: web.Request) -> web.Response:
+        """Every station's temperature and rain in one month (period=YYYY-MM) or year (YYYY)."""
+        if not self.fw.climate:
+            raise web.HTTPNotFound()
+        period = request.query.get("period", "")
+        try:
+            y = int(period[:4])
+            m = int(period[5:7]) if len(period) == 7 and period[4] == "-" else None
+            if len(period) not in (4, 7) or (m is not None and not 1 <= m <= 12):
+                raise ValueError
+        except ValueError:
+            raise web.HTTPBadRequest(text="period=YYYY or YYYY-MM") from None
+        if y < 1700 or y > self.fw.climate.today().year:
+            raise web.HTTPBadRequest(text="No climate records for that time")
+        return web.json_response(await asyncio.to_thread(self.fw.climate.map_period, y, m),
+                                 dumps=lambda o: json.dumps(o, separators=(",", ":")))
+
+    async def climate_station(self, request: web.Request) -> web.Response:
+        key = request.match_info["key"]
+        if not self.fw.climate or not key.isalnum():
+            raise web.HTTPNotFound()
+        data = await asyncio.to_thread(self.fw.climate.station, key)
         if data is None:
             raise web.HTTPNotFound()
         return web.json_response(data, dumps=lambda o: json.dumps(o, separators=(",", ":")))
