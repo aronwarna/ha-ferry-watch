@@ -1711,6 +1711,7 @@ body:has(#fw-updated) .sky-note { display: none; }
 .snow-pick-list li:hover, .snow-pick-list li[aria-selected="true"] { background: rgba(59, 130, 246, 0.16); }
 .snow-pick-list li > span:nth-child(2) { flex: 1; display: grid; }
 .snow-pick-list li small { color: var(--muted); }
+.snow-pick-list li.closed { opacity: 0.6; }
 .snow-swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(148, 163, 184, 0.5); flex: 0 0 auto; }
 .snow-pick-cm { font-variant-numeric: tabular-nums; color: #e0f2fe; }
 
