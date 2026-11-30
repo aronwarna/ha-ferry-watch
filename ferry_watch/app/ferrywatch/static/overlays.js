@@ -133,6 +133,7 @@
   const ICON_OF = { "rain-radar": "radar", "sea-ice": "ice", "ice-chart": "ice", wind: "wind" };
 
   const LOAD_WAIT = 4000; // ms playing waits at most for the next frame's tiles
+  const DAY_WAIT = 15000; // the same for a day layer drawn on the NAS
   const LAST_HOLD = 1200; // ms the last frame stays up before playing starts over
   const MIN_REFRESH = 60; // s between time list refreshes while an overlay is on
 
@@ -279,7 +280,9 @@
       const times = e.ov.times || [];
       if (!e.ov.pickable || e.ov.static || !times.length) return times;
       const [a, b] = winterOf(pickFor(e));
-      const win = times.filter((ts) => ts >= a && ts < b);
+      // Days the NAS couldn't read are skipped, so playing doesn't flash empty frames.
+      const failed = e.ov.info?.failed || {};
+      const win = times.filter((ts) => ts >= a && ts < b && !(String(ts) in failed && ts !== e.pick));
       return win.length ? win : times;
     }
 
@@ -397,17 +400,24 @@
             ctx.clearRect(0, 0, px, px);
             if (!src) return "none";
             const part = src.width / d;
-            ctx.imageSmoothingEnabled = d > 1;
-            ctx.drawImage(src, (coords.x - sx * d) * part, (coords.y - sy * d) * part, part, part, 0, 0, px, px);
+            const paint = () => {
+              ctx.imageSmoothingEnabled = d > 1;
+              ctx.drawImage(src, (coords.x - sx * d) * part, (coords.y - sy * d) * part, part, part, 0, 0, px, px);
+            };
+            paint();
             const cut = typeof FerryFields !== "undefined" && FerryFields.cutTileToWater;
-            return cut ? cut(ctx, px, coords.z, coords.x, coords.y) : "none";
+            const state = cut ? await cut(ctx, px, coords.z, coords.x, coords.y) : "none";
+            // The sea ice (a day layer played through) shows uncut while the coast is still
+            // coming, rather than a blank frame; it is cut when drawn again.
+            if (state === "pending" && ov.pickable && !gone) { ctx.clearRect(0, 0, px, px); paint(); }
+            return state;
           };
           draw().then((state) => {
             done(null, tile);
             // Chart data still downloading there: drawn again when it may have come.
             const again = (n) => setTimeout(() => {
               if (!gone && tile.isConnected) draw().then((st) => { if (st === "pending" && n < 8) again(n + 1); });
-            }, SEA_RETRY_MS * Math.min(4, n));
+            }, (ov.pickable ? 3000 : SEA_RETRY_MS) * Math.min(4, n));
             if (state === "pending") again(1);
           }, (err) => done(err, tile));
           return tile;
@@ -711,7 +721,9 @@
         if (!playing) return;
         // Wait for the next frame's tiles, so a slow phone shows every frame, not gaps.
         const waiting = active().some((e) => !ready(e, frameAt(timesOf(e), next, e.ov.valid_for)));
-        if (waiting && performance.now() - started < LOAD_WAIT) { playTimer = setTimeout(advance, 100); return; }
+        // A day drawn on the NAS (the sea ice) may first need its chart downloaded there.
+        const wait = active().some((e) => e.ov.kind === "local" && e.ov.pickable) ? DAY_WAIT : LOAD_WAIT;
+        if (waiting && performance.now() - started < wait) { playTimer = setTimeout(advance, 100); return; }
         setTime(next);
         tick();
       };

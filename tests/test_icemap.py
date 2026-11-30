@@ -94,3 +94,15 @@ def test_store_and_overlay(tmp_path):
         assert v and v["src"] == "chart"
         assert str(DAY) in chart.info(DAY + 86400)["read"]
     asyncio.run(run())
+
+
+def test_raster_days_only_where_the_chart_has_none():
+    day = 86400
+    chart = [10 * day, 13 * day, 17 * day]  # twice a week
+    raster = list(range(0, 40 * day, day))
+    days = ic.merge_days(raster, chart)
+    # Between chart days: no raster days in between (playback stays on the chart).
+    assert [d for d in days if 10 * day <= d <= 17 * day] == chart
+    # Far from any chart day the raster still fills in.
+    assert 0 in days and 39 * day in days and 5 * day in days and 7 * day not in days and 21 * day not in days
+    assert ic.merge_days(raster, []) == raster
