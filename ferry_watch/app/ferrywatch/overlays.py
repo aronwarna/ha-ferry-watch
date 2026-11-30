@@ -103,6 +103,7 @@ class Overlay:
     info: Callable[[float], dict[str, Any]] | None = None
     sea: bool = False  # tiles cut to the drawn chart's water by the panel (as the sea layers)
     tile_rev: str = ""  # "local": changed when the drawing changes, so kept tiles are made again
+    max_times: int = 0  # times listed at most (0: MAX_TIMES)
     # Tiles overlays that carry on past their source's newest frame with pictures made here
     # (the radar's extrapolation): `future(ts, z, x, y)` gives the path of such a tile, and
     # `future_from()` the newest real frame's time (None while there is no forecast).
@@ -277,7 +278,7 @@ class Overlays:
             old = cached[1] if cached else []
             try:
                 listed = await overlay.times(self.session, now)
-                times = sorted({int(t) for t in listed})[-MAX_TIMES:]
+                times = sorted({int(t) for t in listed})[-(overlay.max_times or MAX_TIMES):]
             except Exception as err:  # noqa: BLE001 - a broken source never stops the rest
                 self._errors[overlay.id] = str(err) or type(err).__name__
                 self._times[overlay.id] = (now - overlay.refresh + RETRY, old)

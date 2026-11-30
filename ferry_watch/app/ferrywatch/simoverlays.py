@@ -336,6 +336,10 @@ async def fake_icemap_get(url: str) -> bytes:
         return b""
     year, month = int(m.group(1)), int(m.group(2))
     if m.group(4):
+        import asyncio
+        import os
+        # FW_FAKE_SMHI_S: seconds a day's zip takes, as a slow download from the NAS.
+        await asyncio.sleep(float(os.environ.get("FW_FAKE_SMHI_S", "0") or 0))
         day = _cal.timegm((year, month, int(m.group(3)), 0, 0, 0, 0, 0, 0))
         return shapefile_zip(sim_icemap_day(day), _t.strftime("%Y-%m-%d", _t.gmtime(day)))
     if m.group(3):
