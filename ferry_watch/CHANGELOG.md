@@ -11,8 +11,10 @@ Snow history for all of Finland, Sweden and Norway.
   each station's whole record. Frost needs a free client ID (just an email address at
   frost.met.no); paste it in the box at the bottom of the Snow view. It is kept with the
   app's settings and left out of Copy diagnostics.
-- **Closest stations.** The station list puts the nearest first, measured from your phone
-  when it was seen in the last 3 days (else the map's centre), and says which. "Today
+- **Closest stations.** The station list puts the nearest first, measured from the device
+  you're using (the browser asks once for its location; it only can on https), else your
+  phone's position in Home Assistant when seen in the last 3 days, else the map's centre,
+  and says which. "Today
   everywhere" starts with the 8 stations closest to you, with their distances, and each
   station's page has **Nearby stations** with today's snow at its neighbours, so you can
   see whether a station agrees with the ones around it.
