@@ -371,43 +371,50 @@
         ctx.drawImage(field, 0, 0);
         ctx.restore();
       }
-      // The stations: a dot, and the depth on a tag where there's room (deepest first).
-      const placed = [];
+      // The stations: one badge with the depth right on the station where there's room
+      // (deepest first), ringed in its colour; a small dot for those crowded out.
+      const placed = [], dots = [];
       pts.sort((p, q) => q.cm - p.cm);
-      ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
       for (const p of pts) {
         if (p.x < -20 || p.y < -20 || p.x > w + 20 || p.y > h + 20) continue;
         const free = placed.every((q) => Math.abs(q.x - p.x) > 30 || Math.abs(q.y - p.y) > 18);
-        if (free && (zoom >= 6 || p.cm > 0 || (diff && Math.abs(p.v) >= 1))) {
-          placed.push(p);
-          const dv = Math.round(p.v);
-          const text = diff ? (dv > 0 ? `+${dv}` : dv < 0 ? `−${-dv}` : "±0") : `${p.cm}`;
-          const tw = Math.max(18, ctx.measureText(text).width + 10);
-          const y = p.y - 13;
-          ctx.fillStyle = "rgba(8, 13, 26, 0.82)";
-          ctx.beginPath();
-          ctx.roundRect(p.x - tw / 2, y - 8, tw, 16, 8);
-          ctx.fill();
-          ctx.fillStyle = diff ? (dv >= 1 ? "#93c5fd" : dv <= -1 ? "#fdba74" : "#cbd5e1") : p.cm > 0 ? "#ffffff" : "#94a3b8";
-          ctx.fillText(text, p.x, y + 0.5);
-          // A small mark: above or below the usual for the day.
-          if (!diff && p.normal != null && Math.abs(p.cm - p.normal) >= Math.max(3, 0.25 * p.normal)) {
-            ctx.fillStyle = p.cm > p.normal ? "#7dd3fc" : "#fca5a5";
-            ctx.beginPath();
-            const up = p.cm > p.normal, ax = p.x + tw / 2 + 4;
-            ctx.moveTo(ax - 3, y + (up ? 2 : -2)); ctx.lineTo(ax + 3, y + (up ? 2 : -2)); ctx.lineTo(ax, y + (up ? -3 : 3));
-            ctx.fill();
-          }
-        }
+        if (free && (zoom >= 6 || p.cm > 0 || (diff && Math.abs(p.v) >= 1))) placed.push(p);
+        else dots.push(p);
+      }
+      const ring = (p) => (diff ? diffColour(p.v) : p.cm > 0 ? mapColour(p.cm) : "#94a3b8");
+      for (const p of dots) {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 3.6, 0, 2 * Math.PI);
-        ctx.fillStyle = diff ? diffColour(p.v) : p.cm > 0 ? mapColour(p.cm) : "#94a3b8";
+        ctx.arc(p.x, p.y, 3.4, 0, 2 * Math.PI);
+        ctx.fillStyle = ring(p);
         ctx.fill();
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = "rgba(8, 13, 26, 0.85)";
         ctx.stroke();
+      }
+      ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const p of placed) {
+        const dv = Math.round(p.v);
+        const text = diff ? (dv > 0 ? `+${dv}` : dv < 0 ? `−${-dv}` : "±0") : `${p.cm}`;
+        const tw = Math.max(20, ctx.measureText(text).width + 11);
+        ctx.fillStyle = "rgba(8, 13, 26, 0.86)";
+        ctx.beginPath();
+        ctx.roundRect(p.x - tw / 2, p.y - 8.5, tw, 17, 8.5);
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = ring(p);
+        ctx.stroke();
+        ctx.fillStyle = diff ? (dv >= 1 ? "#93c5fd" : dv <= -1 ? "#fdba74" : "#cbd5e1") : p.cm > 0 ? "#ffffff" : "#94a3b8";
+        ctx.fillText(text, p.x, p.y + 0.5);
+        // A small mark: above or below the usual for the day.
+        if (!diff && p.normal != null && Math.abs(p.cm - p.normal) >= Math.max(3, 0.25 * p.normal)) {
+          ctx.fillStyle = p.cm > p.normal ? "#7dd3fc" : "#fca5a5";
+          ctx.beginPath();
+          const up = p.cm > p.normal, ax = p.x + tw / 2 + 5, y = p.y;
+          ctx.moveTo(ax - 3, y + (up ? 2 : -2)); ctx.lineTo(ax + 3, y + (up ? 2 : -2)); ctx.lineTo(ax, y + (up ? -3 : 3));
+          ctx.fill();
+        }
       }
     }
 
