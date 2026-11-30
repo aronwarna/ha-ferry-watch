@@ -88,6 +88,11 @@
   // The stations nearest a place, nearest first, with their distance (d, km).
   const nearestTo = (list, at, n, skip) => list.filter((s) => s.k !== skip)
     .map((s) => ({ ...s, d: km(at, s) })).sort((a, b) => a.d - b.d).slice(0, n);
+  // A station still measuring: it has a winter this season or last (seasons start in July).
+  const thisSeason = () => { const d = new Date(); return d.getFullYear() - (d.getMonth() < 6 ? 1 : 0); };
+  const isActive = (s) => s.y1 >= thisSeason() - 1;
+  // "since 1966", or "1967–1979" for a station that has stopped (its last winter's spring).
+  const spanText = (s) => (isActive(s) ? `since ${s.y0}` : `${s.y0}–${s.y1 + 1}`);
 
   // --- the map layer ---------------------------------------------------------------------
 
@@ -488,11 +493,13 @@
 
     function defaultKey() {
       if (!stations?.length) return null;
-      if (key && stations.some((s) => s.k === key)) return key;
+      // The last station looked at, unless it has stopped measuring (an earlier version could
+      // pick one of those by itself while the history was still downloading).
+      if (key && stations.some((s) => s.k === key && isActive(s))) return key;
       const c = center();
-      const now = new Date().getFullYear();
-      const long = stations.filter((s) => s.y0 <= 1990 && s.y1 >= now - 2);
-      const pool = long.length ? long : stations;
+      const active = stations.filter(isActive);
+      const long = active.filter((s) => s.y0 <= 1990);
+      const pool = long.length ? long : active.length ? active : stations;
       return pool.reduce((a, b) => (km(c, b) < km(c, a) ? b : a)).k;
     }
 
@@ -623,12 +630,19 @@
     function fillPicker(listEl, query = "") {
       const c = center();
       const q = query.trim().toLowerCase();
-      const rows = nearestTo(stations.filter((s) => !q || s.n.toLowerCase().includes(q)), c, 80);
-      const head = rows.length && !q ? `<li class="snow-pick-from">Nearest to ${esc(c.label || "the map's centre")} first</li>` : "";
-      listEl.querySelector("ul").innerHTML = head + (rows.map((s) => `<li role="option" data-k="${esc(s.k)}" aria-selected="${s.k === key}">
+      const found = stations.filter((s) => !q || s.n.toLowerCase().includes(q));
+      // Stations still measuring first, nearest first; the stopped ones after them, greyed.
+      const open = nearestTo(found.filter(isActive), c, 80);
+      const shut = nearestTo(found.filter((s) => !isActive(s)), c, q ? 80 : 30);
+      const row = (s) => `<li role="option" data-k="${esc(s.k)}" aria-selected="${s.k === key}"${isActive(s) ? "" : ' class="closed"'}>
           <span class="snow-swatch" style="background:${s.cm != null ? depthColour(s.cm) : "transparent"}"></span>
-          <span><strong>${esc(s.n)}</strong><small>${src(s.src)[1]} · since ${s.y0} · ${kmText(s.d)}</small></span>
-          <span class="snow-pick-cm">${s.cm != null ? `${s.cm} cm` : ""}</span></li>`).join("") || '<li class="muted">No station by that name</li>');
+          <span><strong>${esc(s.n)}</strong><small>${src(s.src)[1]} · ${spanText(s)} · ${kmText(s.d)}</small></span>
+          <span class="snow-pick-cm">${s.cm != null ? `${s.cm} cm` : ""}</span></li>`;
+      const head = open.length && !q ? `<li class="snow-pick-from">Nearest to ${esc(c.label || "the map's centre")} first</li>` : "";
+      const shutHead = shut.length ? `<li class="snow-pick-from">Stopped measuring (history only)</li>` : "";
+      listEl.querySelector("ul").innerHTML = (open.length || shut.length)
+        ? head + open.map(row).join("") + shutHead + shut.map(row).join("")
+        : '<li class="muted">No station by that name</li>';
     }
 
     function wirePicker() {
@@ -998,7 +1012,7 @@
         const has = s.cm != null;
         const w = has ? (100 * s.cm) / max : 0, u = s.u != null ? (100 * s.u) / max : null;
         const diff = !has || s.u == null ? "" : s.cm - s.u >= 1 ? `<span class="up">+${s.cm - s.u}</span>` : s.u - s.cm >= 1 ? `<span class="down">−${s.u - s.cm}</span>` : "";
-        const sub = far ? `<small>${kmText(s.d)} · ${src(s.src)[1]} · since ${s.y0}</small>` : "";
+        const sub = far ? `<small>${kmText(s.d)} · ${src(s.src)[1]} · ${spanText(s)}</small>` : "";
         return `<li data-k="${esc(s.k)}"><span class="name">${esc(s.n)}${sub}</span><span class="bar"><i style="width:${w.toFixed(1)}%;background:${depthColour(Math.max(s.cm ?? 0, 6))}"></i>${u != null ? `<b style="left:${u.toFixed(1)}%" title="Usual ${s.u} cm"></b>` : ""}</span><span class="cm">${has ? `${s.cm}<small> cm</small>${diff}` : '<small>no reading</small>'}</span></li>`;
       }).join("")}</ul>`;
     }

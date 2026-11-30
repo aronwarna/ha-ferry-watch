@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.78.3
+
+- **Stopped stations are marked.** In the snow station list, a station that no longer
+  measures shows its years ("1967–1979") instead of "since 1967", greyed, and is listed
+  after the stations still measuring under "Stopped measuring (history only)". You can
+  still open them for their old winters.
+- The Snow view opens on the nearest station that still measures. If it had remembered a
+  stopped one (which could happen while the history was still downloading), it picks
+  again.
+
 ## 0.78.2
 
 - **Snow map is one smooth fill over the land.** The snow between stations is now a
