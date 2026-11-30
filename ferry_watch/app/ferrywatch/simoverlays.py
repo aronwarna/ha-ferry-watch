@@ -197,7 +197,16 @@ async def fake_icechart_get(url: str) -> bytes:
                 '</Dimension></Layer></Contents></Capabilities>').encode()
     day = parse_instant(q["TIME"])
     z, col, row = int(q["TILEMATRIX"]), int(q["TILECOL"]), int(q["TILEROW"])
-    thick = "THICK" in q["LAYER"]
+    thick = "thick" in q["LAYER"].lower()
+    if "_MY_" in q["LAYER"] and req == "GetTile":
+        import time as _t
+        # As the reprocessed product: older winters charted only on some days (here Monday
+        # and Thursday before 1995); other days come back all clear.
+        if day < parse_instant("1995-07-01") and _t.gmtime(day).tm_wday not in (0, 3):
+            from PIL import Image
+            out = io.BytesIO()
+            Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0)).save(out, "PNG")
+            return out.getvalue()
     top = 200.0 if thick else 100.0
     n = 2 ** z
 
