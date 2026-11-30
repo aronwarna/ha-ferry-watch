@@ -56,7 +56,7 @@ FMI_WINDOW = 183  # days per backfill request, halved when FMI says no
 FMI_MIN_WINDOW = 15
 SMHI = "https://opendata-download-metobs.smhi.se/api/version/1.0/parameter/8"
 SMHI_BOX = (55.0, 10.5, 69.1, 24.5)  # south, west, north, east: all of Sweden
-SMHI_CELL = (0.45, 0.9)  # degrees: one station per patch this size
+SMHI_CELL = (0.2, 0.4)  # degrees (~22 km): one station per patch this size; 0.77 had 0.45 x 0.9
 SMHI_DONOR_KM = 5.0
 SMHI_MIN_YEARS = 10  # a patch's station must have this much history, with its donors
 FROST = "https://frost.met.no"
@@ -663,6 +663,7 @@ class SnowHistory:
             self._path(key).unlink(missing_ok=True)
         self.state["se_list"] = time.time()
         self.state["se_box"] = list(SMHI_BOX)
+        self.state["se_cell"] = list(SMHI_CELL)
         self.state.setdefault("se_done", [])
         self.state["se_done"] = [k for k in self.state["se_done"] if k in keep]
         self._save("stations.json", self.cat)
@@ -834,7 +835,8 @@ class SnowHistory:
                 if now - self.state.get("recent", 0) >= RECENT_EVERY:
                     await self.refresh_recent()
                 elif (now - self.state.get("se_list", 0) >= CATALOGUE_EVERY
-                      or self.state.get("se_box") != list(SMHI_BOX)):  # a wider area than before
+                      or self.state.get("se_box") != list(SMHI_BOX)  # a wider area than before
+                      or self.state.get("se_cell") != list(SMHI_CELL)):  # or denser
                     await self.smhi_catalogue()
                 elif self.frost_ready() and (now - self.state.get("no_list", 0) >= CATALOGUE_EVERY
                                              or self.state.get("no_key") != self.frost_key()):
@@ -997,6 +999,40 @@ class SnowHistory:
 
     def memory_bytes(self) -> int:
         return sum(len(a) * 2 for _, a in self._kept.values()) + sum(len(a) * 2 for _, a in self._medians.values())
+
+
+def _abroad(ring: list[float]) -> bool:
+    """Land across the sea with no stations of ours: Estonia and Latvia, Denmark and Germany
+    (the snow field would otherwise reach over from Helsinki or Skåne)."""
+    lon = (min(ring[0::2]) + max(ring[0::2])) / 2
+    lat = (min(ring[1::2]) + max(ring[1::2])) / 2
+    return (lat < 59.75 and 21.3 < lon < 28.5) or (lat < 57.75 and lon < 12.35) or lat < 55.3
+
+
+def land_outline(step: float = 0.01) -> str:
+    """Natural Earth's land (vchart's ne_base.json, 5-40°E 53-75°N) for the map layer to cut
+    the snow field to: [[ring, ...], ...] with rings flat [lon, lat, ...] snapped to `step`
+    degrees (about 1 km; ~0.3 MB of JSON, ~80 kB gzipped). Lakes stay in: snow lies on their
+    ice."""
+    from .vchart import NE_BASE_FILE
+    data = json.loads(NE_BASE_FILE.read_text())
+    out = []
+    for poly in data.get("land", ()):
+        rings = []
+        for flat in poly:
+            pts: list[float] = []
+            last = None
+            for i in range(0, len(flat) - 1, 2):
+                pt = (round(round(flat[i] / step) * step, 3), round(round(flat[i + 1] / step) * step, 3))
+                if pt != last:
+                    pts.extend(pt)
+                    last = pt
+            if len(pts) >= 6:
+                rings.append(pts)
+        if rings and not _abroad(rings[0]):
+            out.append(rings)
+    del data
+    return json.dumps(out, separators=(",", ":"))
 
 
 def in_season(ts: float) -> bool:

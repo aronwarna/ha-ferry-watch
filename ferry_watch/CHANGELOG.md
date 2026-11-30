@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.78.2
+
+- **Snow map is one smooth fill over the land.** The snow between stations is now a
+  smooth blend of the nearby stations (no more round blobs with gaps), worked out in
+  kilometres on a grid fixed to the map, so it no longer changes when you pan. It covers
+  only the land of Finland, Sweden and Norway: no snow over the sea, Estonia, Denmark or
+  Russia. Thin snow shows too (a lavender tint from 1 cm), so a few cm in the south no
+  longer looks like nothing.
+- **More Swedish stations.** SMHI's stations are now picked one per ~22 km patch instead
+  of ~50 km, so several times as many Swedish stations are followed. Their history
+  downloads in the background, the same as before. Norway gets the same denser pick once
+  the client ID is in.
+- **Every winter since…**: this winter and the winters you compare get a thin outline
+  round their whole row (white for this winter, the compare colour for the others), so
+  they're easy to find, not just a small tick at the row's start.
+
 ## 0.78.1
 
 - **Sea ice playback no longer flickers to nothing.** Early and late in the winter the
