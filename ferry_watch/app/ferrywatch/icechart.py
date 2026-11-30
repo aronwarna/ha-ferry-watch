@@ -23,6 +23,7 @@ before the ice comes.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import calendar
 import io
 import json
@@ -647,6 +648,27 @@ async def list_days(session: aiohttp.ClientSession | None, now: float, get: Get 
     return fallback_days(now)
 
 
+READ_AHEAD = 4  # chart days fetched ahead of the one shown
+CHART_NEAR = 4 * 86400  # a raster day this close to a chart day is left out
+
+
+def merge_days(raster: list[int], chart: list[int]) -> list[int]:
+    """The layer's days: every chart day, and raster days only where the chart has none
+    near (before its first, or a long gap). Early and late in the winter the analysts draw
+    the chart only twice a week; filling those weeks with the raster made playback jump
+    between the sharp chart and the blurry picture every frame."""
+    if not chart:
+        return sorted(raster)
+    cs = sorted(chart)
+    out = set(cs)
+    for d in raster:
+        i = bisect.bisect_left(cs, d)
+        near = min((abs(cs[j] - d) for j in (i - 1, i) if 0 <= j < len(cs)), default=None)
+        if near is None or near > CHART_NEAR:
+            out.add(d)
+    return sorted(out)
+
+
 class IceChart:
     def __init__(self, directory: Path, session: aiohttp.ClientSession | None, water: Water | None = None,
                  get: Get | None = None, maps: icemap.IceMaps | None = None):
@@ -659,6 +681,7 @@ class IceChart:
         self.chart_days: set[int] = set()
         self.overlay: Overlay | None = None
         self._reading: asyncio.Task | None = None
+        self._ahead: asyncio.Task | None = None
 
     async def times(self, session: Any, now: float) -> list[float]:
         raster = await list_days(self.session, now, self.get)
@@ -669,7 +692,7 @@ class IceChart:
             except Exception as err:  # noqa: BLE001 - the raster's days still work
                 _LOGGER.warning("SMHI ice chart days could not be listed: %s", err)
         self.chart_days = set(chart)
-        self.days = sorted(set(raster) | self.chart_days) if chart else raster
+        self.days = merge_days(raster, chart)
         # The newest day is read straight away, so the panel can say whether it has ice
         # (and show last winter's instead if not).
         if self.days and self._summary(self.days[-1]) is None and not self._reading:
@@ -704,10 +727,30 @@ class IceChart:
         if self.maps is None or ts not in self.chart_days:
             return None
         try:
-            return await self.maps.ready(ts)
+            day = await self.maps.ready(ts)
         except Exception as err:  # noqa: BLE001 - the raster instead
             _LOGGER.debug("SMHI ice chart for %s not read: %s", iso(ts)[:10], err)
             return None
+        self._read_ahead(ts)
+        return day
+
+    def _read_ahead(self, ts: int) -> None:
+        """The next few chart days are fetched in the background, so playing through the
+        winter finds them read (one download at a time)."""
+        if self._ahead is not None and not self._ahead.done():
+            return
+        later = sorted(d for d in self.chart_days if d > ts)[:READ_AHEAD]
+        todo = [d for d in later if self.maps is not None and not self.maps.kept(d)]
+        if todo:
+            self._ahead = asyncio.create_task(self._fetch_ahead(todo))
+
+    async def _fetch_ahead(self, days: list[int]) -> None:
+        for d in days:
+            try:
+                await self.maps.ready(d)
+            except Exception as err:  # noqa: BLE001 - asked again when shown
+                _LOGGER.debug("SMHI ice chart for %s not read ahead: %s", iso(d)[:10], err)
+                return
 
     async def _water(self, z: int, x: int, y: int) -> tuple[Any | None, bool]:
         """The tile's water mask and whether it's final (the chart may still be downloading)."""

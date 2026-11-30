@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.78.1
+
+- **Sea ice playback no longer flickers to nothing.** Early and late in the winter the
+  ice services draw their chart only twice a week (Monday and Thursday). The days in
+  between came from the old Copernicus picture, which is often empty at this time of year
+  ("came back empty"), so playback flashed between ice and nothing. Now the bar steps
+  through the chart's own days, and uses the old picture only where there is no chart
+  within four days. Days that still can't be read are skipped when playing.
+- Playing waits up to 15 s for a day drawn on the NAS. The NAS fetches the next few
+  charts ahead and keeps a whole winter of them, dropping the least used first. While the
+  coast is still loading, the ice shows uncut instead of blank.
+
 ## 0.78.0
 
 **Climate history** for Finland and Sweden: temperature, rain, frost, heat, the growing
