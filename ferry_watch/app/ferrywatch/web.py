@@ -310,6 +310,7 @@ class Web:
         r.add_get("/api/snow", self.snow_stations)
         r.add_post("/api/snow/frost", self.snow_frost_key)
         r.add_get("/api/snow/map", self.snow_map_day)
+        r.add_get("/api/snow/land", self.snow_land)
         r.add_get("/api/snow/{key}", self.snow_station)
         r.add_get("/api/climate", self.climate_stations)
         r.add_get("/api/climate/map", self.climate_map)
@@ -1522,6 +1523,13 @@ class Web:
         if d.year < 1950 or d > self.fw.snow.today():
             raise web.HTTPBadRequest(text="No snow records for that day")
         return web.json_response(await asyncio.to_thread(self.fw.snow.map_day, d))
+
+    async def snow_land(self, request: web.Request) -> web.Response:
+        """The land the snow layer is cut to (not kept here: the browser keeps it a day)."""
+        from .snow import land_outline
+        text = await asyncio.to_thread(land_outline)
+        return web.Response(text=text, content_type="application/json",
+                            headers={"Cache-Control": "max-age=86400"})
 
     async def snow_frost_key(self, request: web.Request) -> web.Response:
         """MET Norway's client ID for Norway's snow (kept with the options, never sent back)."""

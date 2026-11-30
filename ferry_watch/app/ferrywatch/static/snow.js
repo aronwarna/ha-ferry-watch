@@ -37,8 +37,9 @@
   const depthColour = (cm) => `rgb(${depthRgb(cm).join(",")})`;
   // On the map (light or dark under it) deeper snow is stronger instead: pale ice blue for
   // a dusting to deep blue and violet for a metre, as on Windy.
-  const MAP_DEPTH = [[0, 207, 236, 254], [5, 165, 214, 250], [15, 110, 176, 240], [30, 64, 132, 230],
-    [60, 59, 89, 214], [100, 109, 58, 200], [150, 150, 40, 170]];
+  // Lavender to indigo rather than sky blue, so even a dusting doesn't read as water.
+  const MAP_DEPTH = [[0, 205, 212, 255], [5, 156, 172, 252], [15, 112, 132, 242], [30, 76, 96, 228],
+    [60, 78, 62, 208], [100, 116, 46, 190], [150, 150, 36, 165]];
   function mapRgb(cm) {
     const v = Math.max(0, Math.min(150, cm));
     let i = 1;
@@ -90,8 +91,72 @@
 
   // --- the map layer ---------------------------------------------------------------------
 
-  const FIELD_KM = 75; // how far a station's snow spreads on the map
+  // The field between stations: a smooth weighted mean (Gaussian, SIGMA_KM wide) of the
+  // stations within REACH_KM, fully coloured up to FULL_KM from the nearest station and
+  // fading out by REACH_KM; then cut to land (Finland, Sweden and Norway's side of the sea).
+  const SIGMA_KM = 55, FULL_KM = 100, REACH_KM = 180;
   const CELL = 6; // CSS px per field cell
+
+  // Russia, east of the Finnish and Norwegian border (good to ~5 km, plenty for snow).
+  const RUSSIA = [[58.5, 27.6], [59.45, 28.0], [60.55, 27.75], [61.0, 28.55], [61.25, 29.0],
+    [61.7, 29.75], [62.15, 30.7], [62.6, 31.35], [62.9, 31.6], [63.2, 31.3], [63.75, 30.5],
+    [64.3, 30.0], [64.65, 30.15], [65.0, 29.75], [65.5, 29.75], [65.7, 30.1], [66.1, 29.95],
+    [66.6, 29.5], [66.95, 29.1], [67.4, 29.6], [67.7, 30.0], [68.1, 28.65], [68.55, 28.45],
+    [68.9, 28.8], [69.05, 28.95], [69.3, 29.3], [69.5, 30.1], [69.8, 30.85], [72, 30.85],
+    [72, 50], [58.5, 50]];
+
+  // Natural Earth's land from the NAS, once: [{bbox: [w, s, e, n], rings: [Float32Array]}].
+  let landP = null;
+  function landPolys(api) {
+    if (!landP) {
+      landP = api("api/snow/land").then((polys) => polys.map((rings) => {
+        const r = rings.map((flat) => Float32Array.from(flat));
+        let w = 180, so = 90, e = -180, n = -90;
+        const o = r[0];
+        for (let i = 0; i < o.length; i += 2) {
+          if (o[i] < w) w = o[i]; if (o[i] > e) e = o[i];
+          if (o[i + 1] < so) so = o[i + 1]; if (o[i + 1] > n) n = o[i + 1];
+        }
+        return { bbox: [w, so, e, n], rings: r };
+      })).catch((err) => { console.error(err); landP = null; return null; });
+    }
+    return landP;
+  }
+  function landCanvas(polys, mp, w, h) {
+    const b = mp.getBounds().pad(0.05);
+    const cv = document.createElement("canvas");
+    cv.width = w; cv.height = h;
+    const c = cv.getContext("2d");
+    const path = new Path2D();
+    for (const p of polys) {
+      const [pw, ps, pe, pn] = p.bbox;
+      if (pe < b.getWest() || pw > b.getEast() || pn < b.getSouth() || ps > b.getNorth()) continue;
+      for (const ring of p.rings) {
+        for (let i = 0; i < ring.length; i += 2) {
+          const q = mp.latLngToContainerPoint([ring[i + 1], ring[i]]);
+          if (i) path.lineTo(q.x, q.y); else path.moveTo(q.x, q.y);
+        }
+        path.closePath();
+      }
+    }
+    c.fillStyle = "#000";
+    c.fill(path);
+    // The land comes cut on a grid: a hairline round each piece closes the seams.
+    c.strokeStyle = "#000";
+    c.lineWidth = 1;
+    c.stroke(path);
+    // No stations of ours in Russia: everything east of the border is cut away.
+    const east = new Path2D();
+    RUSSIA.forEach(([lat, lon], i) => {
+      const q = mp.latLngToContainerPoint([lat, lon]);
+      if (i) east.lineTo(q.x, q.y); else east.moveTo(q.x, q.y);
+    });
+    east.closePath();
+    c.globalCompositeOperation = "destination-out";
+    c.fill(east);
+    c.globalCompositeOperation = "source-over";
+    return cv;
+  }
 
   // Against the usual: more snow blue, less snow orange, about the usual see-through grey.
   const DIFF_MAX = 40;
@@ -112,7 +177,7 @@
     const at = (name) => 2 + data.fields.indexOf(name);
     const todayIso = () => new Date().toISOString().slice(0, 10);
 
-    function draw(ctx, w, h, mp, mask) {
+    function draw(ctx, w, h, mp, masks) {
       if (!data) return;
       const ic = at("cm"), keys = data.info?.keys || [], names = data.info?.names || [];
       const diff = mode === "diff";
@@ -121,55 +186,98 @@
         if (p[ic] == null) return;
         if (diff && p[ic + 1] == null) return;
         const s = mp.latLngToContainerPoint([p[0], p[1]]);
-        pts.push({ x: s.x, y: s.y, cm: p[ic], normal: p[ic + 1], key: keys[i], name: names[i],
+        pts.push({ x: s.x, y: s.y, kmPx: Math.cos(p[0] * Math.PI / 180) / (256 * 2 ** mp.getZoom() / 40075.016),
+          cm: p[ic], normal: p[ic + 1], key: keys[i], name: names[i],
           v: diff ? p[ic] - p[ic + 1] : p[ic] });
       });
       if (!pts.length) return;
-      // Pixels per km here (the field is a few cells per station spacing).
-      const c = mp.getCenter();
-      const a = mp.latLngToContainerPoint(c), b = mp.latLngToContainerPoint([c.lat + 1, c.lng]);
-      const pxKm = Math.abs(a.y - b.y) / 111.2;
-      const R = FIELD_KM * pxKm, R2 = R * R;
-      if (R > CELL * 1.5) {
-        const gw = Math.ceil(w / CELL) + 1, gh = Math.ceil(h / CELL) + 1;
+      // Worked out in km, on a grid fixed to the map (not the screen), so panning doesn't
+      // change it: the cells' distances use each row's own scale (Mercator stretches north).
+      const zoom = mp.getZoom();
+      const pxKmEq = 256 * 2 ** zoom / 40075.016;
+      const origin = mp.project(mp.containerPointToLatLng([0, 0]), zoom);
+      const offX = ((origin.x % CELL) + CELL) % CELL, offY = ((origin.y % CELL) + CELL) % CELL;
+      const north = mp.containerPointToLatLng([0, 0]).lat;
+      const pxKmMax = pxKmEq / Math.cos(Math.min(85, Math.abs(north)) * Math.PI / 180);
+      const Rpx = REACH_KM * pxKmMax;
+      const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
+      if (REACH_KM * pxKmEq * 2 > CELL * 1.5) {
+        const gw = Math.ceil(w / CELL) + 2, gh = Math.ceil(h / CELL) + 2;
         const img = new ImageData(gw, gh);
-        const near = pts.filter((p) => p.x > -R && p.y > -R && p.x < w + R && p.y < h + R);
+        // Stations in buckets Rpx wide, so each cell looks only at the 3 x 3 round it.
+        const buckets = new Map();
+        for (const p of pts) {
+          if (p.x < -Rpx || p.y < -Rpx || p.x > w + Rpx || p.y > h + Rpx) continue;
+          const k = `${Math.floor(p.x / Rpx)},${Math.floor(p.y / Rpx)}`;
+          if (!buckets.has(k)) buckets.set(k, []);
+          buckets.get(k).push(p);
+        }
+        let near = [], nearKey = "";
         for (let gy = 0; gy < gh; gy++) {
+          const y = gy * CELL - offY;
+          const lat = mp.containerPointToLatLng([0, y]).lat;
+          const kmPx = Math.cos(lat * Math.PI / 180) / pxKmEq; // km per px on this row
           for (let gx = 0; gx < gw; gx++) {
-            const x = gx * CELL, y = gy * CELL;
+            const x = gx * CELL - offX;
+            const bx = Math.floor(x / Rpx), by = Math.floor(y / Rpx), key = `${bx},${by}`;
+            if (key !== nearKey) {
+              nearKey = key;
+              near = [];
+              for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+                const got = buckets.get(`${bx + dx},${by + dy}`);
+                if (got) near = near.concat(got);
+              }
+            }
             let sw = 0, sv = 0, best = Infinity;
             for (const p of near) {
-              const d2 = (p.x - x) ** 2 + (p.y - y) ** 2;
+              // km between the cell and the station, at the latitude between them
+              const kx = (p.x - x) * (kmPx + p.kmPx) / 2, ky = (p.y - y) * (kmPx + p.kmPx) / 2;
+              const d2 = kx * kx + ky * ky;
               if (d2 >= R2) continue;
               if (d2 < best) best = d2;
-              const wgt = 1 / (d2 + 25);
+              const wgt = Math.exp(-d2 * inv2s2) + 1e-9;
               sw += wgt;
               sv += wgt * p.v;
             }
             if (!sw) continue;
             const v = sv / sw;
-            if (diff ? Math.abs(v) < 1 : v < 0.5) continue;
-            const fade = Math.max(0, Math.min(1, (1 - Math.sqrt(best) / R) / 0.45));
+            const dist = Math.sqrt(best);
+            const cover = dist <= FULL_KM ? 1 : Math.max(0, 1 - (dist - FULL_KM) / (REACH_KM - FULL_KM));
+            let alpha;
+            if (diff) {
+              if (Math.abs(v) < 1) continue;
+              alpha = Math.min(0.85, 0.3 + Math.abs(v) / 25);
+            } else {
+              if (v < 0.5) continue;
+              alpha = Math.min(1, v * 2 - 1) * (0.58 + 0.3 * Math.min(1, v / 40));
+            }
             const [r, g, bl] = diff ? diffRgb(v) : mapRgb(v);
             const j = 4 * (gy * gw + gx);
             img.data[j] = r; img.data[j + 1] = g; img.data[j + 2] = bl;
-            const strength = diff ? Math.min(1, 0.25 + Math.abs(v) / 20) : Math.min(1, 0.4 + v / 25);
-            img.data[j + 3] = Math.round(255 * 0.7 * fade * strength);
+            img.data[j + 3] = Math.round(255 * alpha * cover);
           }
         }
         const small = document.createElement("canvas");
         small.width = gw; small.height = gh;
         small.getContext("2d").putImageData(img, 0, 0);
-        ctx.imageSmoothingEnabled = true;
-        ctx.drawImage(small, -CELL / 2, -CELL / 2, gw * CELL, gh * CELL);
-        if (mask) { // snow lies on land: the drawn chart's water is cut out
-          ctx.globalCompositeOperation = "destination-out";
-          ctx.drawImage(mask.canvas, 0, 0, w, h);
-          ctx.globalCompositeOperation = "source-over";
+        // On a canvas of its own, so cutting it to land leaves the station marks alone.
+        const field = document.createElement("canvas");
+        field.width = ctx.canvas.width; field.height = ctx.canvas.height;
+        const fc = field.getContext("2d");
+        fc.setTransform(ctx.getTransform());
+        fc.imageSmoothingEnabled = true;
+        fc.imageSmoothingQuality = "high";
+        fc.drawImage(small, -offX - CELL / 2, -offY - CELL / 2, gw * CELL, gh * CELL);
+        if (masks?.land) { // snow lies on land: Natural Earth's land is kept
+          fc.globalCompositeOperation = "destination-in";
+          fc.drawImage(masks.land, 0, 0, w, h);
         }
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(field, 0, 0);
+        ctx.restore();
       }
       // The stations: a dot, and the depth on a tag where there's room (deepest first).
-      const zoom = mp.getZoom();
       const placed = [];
       pts.sort((p, q) => q.cm - p.cm);
       ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
@@ -209,9 +317,12 @@
       }
     }
 
-    const prepare = (mp, w, h) => {
-      const F = globalThis.FerryFields;
-      return F?.waterMask && data ? F.waterMask(mp, w, h, [54.5, 10, 66.5, 32]).catch(() => null) : null;
+    const prepare = async (mp, w, h) => {
+      if (!data) return null;
+      // Natural Earth's land (about 1 km sharp) at every zoom. The drawn chart's water isn't
+      // used: zoomed out it has holes where its blocks aren't fetched yet.
+      const polys = await landPolys(api);
+      return { land: polys ? landCanvas(polys, mp, w, h) : null };
     };
 
     function nearest(latlng, mp) {

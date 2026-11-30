@@ -182,8 +182,8 @@ def test_parse_frost_and_pick():
     got = snow.parse_frost(listing)
     assert got == {18700: {snow.day_index(date(2020, 1, 2)): 0, snow.day_index(date(2020, 1, 3)): 14}}
     sources = {"data": [
-        {"id": "SN1", "name": "OLD", "geometry": {"coordinates": [10.7, 59.9]}, "validFrom": "1950-01-01T00:00:00.000Z"},
-        {"id": "SN2", "name": "NEW", "geometry": {"coordinates": [10.75, 59.91]}, "validFrom": "2000-01-01T00:00:00.000Z"},
+        {"id": "SN1", "name": "OLD", "geometry": {"coordinates": [10.7, 59.95]}, "validFrom": "1950-01-01T00:00:00.000Z"},
+        {"id": "SN2", "name": "NEW", "geometry": {"coordinates": [10.705, 59.952]}, "validFrom": "2000-01-01T00:00:00.000Z"},
         {"id": "SN3", "name": "GONE", "geometry": {"coordinates": [20.0, 69.0]}, "validFrom": "1950-01-01T00:00:00.000Z",
          "validTo": "1990-01-01T00:00:00.000Z"},
         {"id": "SN4", "name": "SVALBARD", "geometry": {"coordinates": [15.5, 78.2]}, "validFrom": "1950-01-01T00:00:00.000Z"}]}
@@ -208,3 +208,11 @@ def test_fmi_fed_by_another_collector(tmp_path):
     assert n and s.series("fi100971")[i] == 12 and s.cat["fi100971"]["n"] == "Helsinki Kaisaniemi"
     assert s.state["fi_backs"]["south"] == "2025-07-01"
     assert not [u for u in asked if u == snow.FMI_WFS]
+
+
+def test_land_outline_leaves_out_the_far_shores():
+    import json
+    polys = json.loads(snow.land_outline())
+    centres = [((min(r[0][0::2]) + max(r[0][0::2])) / 2, (min(r[0][1::2]) + max(r[0][1::2])) / 2) for r in polys]
+    assert any(23 < lon < 26 and 60 < lat < 61 for lon, lat in centres)  # Uusimaa
+    assert not any(23 < lon < 26 and 58.5 < lat < 59.5 for lon, lat in centres)  # Estonia
