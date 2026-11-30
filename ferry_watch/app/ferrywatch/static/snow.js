@@ -479,15 +479,8 @@
         } else {
           const col = fillOf(p);
           ctx.beginPath();
-          let small = false;
-          if (style === "c") { // always round: long numbers (100+ cm, ±12) get a smaller font and a slightly bigger dot
-            const raw = ctx.measureText(text).width;
-            small = raw > 14;
-            if (small) ctx.font = "700 10px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
-            const r = Math.max(12, (small ? ctx.measureText(text).width : raw) / 2 + 4);
-            tw = 2 * r;
-            ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
-          } else ctx.roundRect(p.x - tw / 2, p.y - 8.5, tw, 17, 8.5);
+          if (style === "c") { tw = Math.max(26, tw); ctx.roundRect(p.x - tw / 2, p.y - 9, tw, 18, 9); } // always an oval (ben's pick)
+          else ctx.roundRect(p.x - tw / 2, p.y - 8.5, tw, 17, 8.5);
           ctx.fillStyle = style === "a" ? "rgba(8, 13, 26, 0.86)" : `rgb(${col.join(",")})`;
           ctx.fill();
           ctx.lineWidth = style === "c" ? 2 : 1.6;
@@ -497,7 +490,6 @@
             ? (diff ? (dv >= 1 ? "#93c5fd" : dv <= -1 ? "#fdba74" : "#cbd5e1") : p.cm > 0 ? "#ffffff" : "#94a3b8")
             : inkOn(col);
           ctx.fillText(text, p.x, p.y + 0.5);
-          if (small) ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
         }
         // A small mark: above or below the usual for the day.
         if (!diff && p.normal != null && Math.abs(p.cm - p.normal) >= Math.max(3, 0.25 * p.normal)) {
