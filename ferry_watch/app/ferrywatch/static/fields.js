@@ -644,9 +644,20 @@
     let layer = null, g = null, map = null, mask = null, style = { mode: "colour", cut: null };
     const def = LAYERS[id];
     const late = () => layer?.redraw(); // water that was still on its way came in
-    // The sea's layers, and one cut to the land or the sea, wait for the water over the view
-    // (see waterMask) before drawing.
-    const prepare = (mp, w, h) => (g && (def.sea || style.cut) ? waterMask(mp, w, h, gridBox(g)) : null);
+    // The sea's layers wait for the water over the view (see waterMask) before drawing. One
+    // sharing the map (cut to the land or the sea) waits for the land the snow and the
+    // climate keep to (snow.js landMask: Natural Earth, the drawn chart's coast zoomed in),
+    // so the coast is the same for all of them and has no holes zoomed out.
+    const getJson = (u) => fetch(u).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))));
+    const prepare = async (mp, w, h) => {
+      if (!g) return null;
+      const S = globalThis.FerrySnow;
+      if (style.cut && !def.sea && S?.landMask) {
+        const land = await S.landMask(getJson, mp, w, h, { everywhere: true }).catch(() => null);
+        return land ? { land } : null;
+      }
+      return def.sea || style.cut ? waterMask(mp, w, h, gridBox(g)) : null;
+    };
     return {
       draw(group, data, { opacity, map: m, style: st }) {
         map = m;
@@ -662,7 +673,12 @@
             const colours = style.mode !== "lines";
             if (colours) {
               paint(ctx, w, h, mp, g, def);
-              if (mask) {
+              if (mask?.land) {
+                // Keeping to the land: the land kept; keeping to the sea: the land cut out.
+                ctx.globalCompositeOperation = style.cut === "land" ? "destination-in" : "destination-out";
+                ctx.drawImage(mask.land, 0, 0, w, h);
+                ctx.globalCompositeOperation = "source-over";
+              } else if (mask) {
                 // The sea's own layers and one keeping to the sea: the water kept; one
                 // keeping to the land: the water cut out.
                 ctx.globalCompositeOperation = style.cut === "land" && !def.sea ? "destination-out" : "destination-in";
@@ -678,7 +694,7 @@
             } else if (!style.cut) {
               labels(ctx, w, h, mp, g, def, mask);
             }
-            if (def.sea) onMask?.(mask);
+            if (def.sea) onMask?.(mask?.land ? null : mask);
           }, prepare);
           if (def.sea || def.lines) waterLate.add(late);
           layer.setOpacity(opacity);

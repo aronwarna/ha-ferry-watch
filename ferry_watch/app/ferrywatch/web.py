@@ -1554,7 +1554,7 @@ class Web:
     async def snow_land(self, request: web.Request) -> web.Response:
         """The land the snow layer is cut to (not kept here: the browser keeps it a day)."""
         from .snow import land_outline
-        text = await asyncio.to_thread(land_outline)
+        text = await asyncio.to_thread(land_outline, everywhere=request.query.get("all") == "1")
         return web.Response(text=text, content_type="application/json",
                             headers={"Cache-Control": "max-age=86400"})
 

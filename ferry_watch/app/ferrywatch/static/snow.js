@@ -153,10 +153,11 @@
     [72, 50], [58.5, 50]];
 
   // Natural Earth's land from the NAS, once: [{bbox: [w, s, e, n], rings: [Float32Array]}].
-  let landP = null;
-  function landPolys(api) {
-    if (!landP) {
-      landP = api("api/snow/land").then((polys) => polys.map((rings) => {
+  const landP = {};
+  function landPolys(api, everywhere = false) {
+    const k = everywhere ? "all" : "near";
+    if (!landP[k]) {
+      landP[k] = api(everywhere ? "api/snow/land?all=1" : "api/snow/land").then((polys) => polys.map((rings) => {
         const r = rings.map((flat) => Float32Array.from(flat));
         let w = 180, so = 90, e = -180, n = -90;
         const o = r[0];
@@ -165,9 +166,9 @@
           if (o[i + 1] < so) so = o[i + 1]; if (o[i + 1] > n) n = o[i + 1];
         }
         return { bbox: [w, so, e, n], rings: r };
-      })).catch((err) => { console.error(err); landP = null; return null; });
+      })).catch((err) => { console.error(err); landP[k] = null; return null; });
     }
-    return landP;
+    return landP[k];
   }
   // No stations of ours in Russia: everything east of the border is cut away.
   function cutRussia(c, mp) {
@@ -184,7 +185,7 @@
 
   const SHARP_Z = 9;
   // Inside the chart tiles that have data, land = not water (exactly); outside, as it was.
-  function sharpen(land, water, mp, w, h) {
+  function sharpen(land, water, mp, w, h, russia = false) {
     const c = land.getContext("2d");
     const exact = document.createElement("canvas");
     exact.width = w; exact.height = h;
@@ -197,26 +198,27 @@
     e.drawImage(water.canvas, 0, 0, w, h); // the tiles less their water: the land
     c.globalCompositeOperation = "source-over";
     c.drawImage(exact, 0, 0);
-    cutRussia(c, mp);
+    if (!russia) cutRussia(c, mp);
   }
 
   // The land as a canvas the size of the map (black where land): Natural Earth's (about
   // 1 km sharp) at every zoom. The drawn chart's water isn't used for it: zoomed out it has
   // holes where its blocks aren't fetched yet. Zoomed in on Finnish waters, the coast comes
   // from the drawn chart's own water (the skerries and all) where its data is already on
-  // the NAS. The climate layer cuts its colours with it too.
-  async function landMask(api, mp, w, h) {
-    const polys = await landPolys(api);
-    const land = polys ? landCanvas(polys, mp, w, h) : null;
+  // the NAS. The climate layer cuts its colours with it too, and a weather layer sharing
+  // the map with the snow or the ice (everywhere: Estonia's and Russia's land kept too).
+  async function landMask(api, mp, w, h, { everywhere = false } = {}) {
+    const polys = await landPolys(api, everywhere);
+    const land = polys ? landCanvas(polys, mp, w, h, everywhere) : null;
     const F = globalThis.FerryFields;
     if (land && mp.getZoom() >= SHARP_Z && F?.waterMask) {
       const water = await F.waterMask(mp, w, h, [59.3, 19, 66, 30]).catch(() => null);
-      if (water?.cover?.length) sharpen(land, water, mp, w, h);
+      if (water?.cover?.length) sharpen(land, water, mp, w, h, everywhere);
     }
     return land;
   }
 
-  function landCanvas(polys, mp, w, h) {
+  function landCanvas(polys, mp, w, h, russia = false) {
     const b = mp.getBounds().pad(0.05);
     const cv = document.createElement("canvas");
     cv.width = w; cv.height = h;
@@ -244,7 +246,7 @@
     c.lineWidth = 1;
     c.stroke(path);
     c.filter = "none";
-    cutRussia(c, mp);
+    if (!russia) cutRussia(c, mp);
     return cv;
   }
 

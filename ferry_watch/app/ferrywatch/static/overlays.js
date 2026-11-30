@@ -1174,6 +1174,15 @@
         shown = marks.filter((m, k) => (marks.length - 1 - k) % every === 0)
           .map(([i, text]) => [i, years || months ? text : new Date(times[i] * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })]);
       }
+      // None closer than a label's width: a short first month (the ice chart's twice-weekly
+      // November) gives way to the next.
+      const kept = [];
+      for (const m of shown) {
+        const prev = kept[kept.length - 1];
+        if (prev && (m[0] - prev[0]) / n < 0.075) { if (kept.length === 1) kept[0] = m; continue; }
+        kept.push(m);
+      }
+      shown = kept;
       daysEl.replaceChildren(...(shown.length > 1 || times.length > 12 ? shown : []).map(([i, text]) => {
         const span = document.createElement("span");
         span.textContent = text;
@@ -1547,7 +1556,7 @@
       box.className = "ov-draw";
       const style = styles[e.ov.id];
       const auto = style && style.mode !== "colour" && e.want == null && style.by
-        ? ` · now ${style.mode === "both" ? `colours the ${style.cut} and lines elsewhere` : "lines"}, as ${entries.get(style.by)?.ov.title || "another layer"} colours the ${style.mode === "both" ? (style.cut === "land" ? "sea" : "land") : e.ov.surface === "all" ? "map" : e.ov.surface}`
+        ? `: now ${style.mode === "both" ? `colours the ${style.cut} and draws lines elsewhere` : "drawn as lines"}, as ${entries.get(style.by)?.ov.title || "another layer"} colours the ${style.mode === "both" ? (style.cut === "land" ? "sea" : "land") : e.ov.surface === "all" ? "map" : e.ov.surface}`
         : "";
       box.innerHTML = `<div class="ov-draw-row"><span class="small muted">Draw as</span>
         <div class="segmented" role="group" aria-label="${esc(e.ov.title)} drawn as">
