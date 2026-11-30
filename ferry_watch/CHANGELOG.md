@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.78.2
+
+- **Every winter since…**: this winter and the winters you compare get a thin outline
+  round their whole row (white for this winter, the compare colour for the others), so
+  they're easy to find, not just a small tick at the row's start.
+
 ## 0.78.1
 
 - **Sea ice playback no longer flickers to nothing.** Early and late in the winter the
@@ -45,12 +51,6 @@ season, wind and sunshine, as far back as each station's open records go.
 - Everything is small numbers in /data/climate (about 50–80 MB when complete) and is kept
   in Home Assistant backups. It fills in slowly in the background over about a day, and
   only the station on screen is read into memory.
-
-## 0.77.1
-
-- **Every winter since…**: this winter and the winters you compare get a thin outline
-  round their whole row (white for this winter, the compare colour for the others), so
-  they're easy to find, not just a small tick at the row's start.
 
 ## 0.77.0
 
