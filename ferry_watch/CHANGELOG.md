@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.81.5
+
+- **A calmer Bay of Bothnia zoomed out.** Out there the sea is a flat 10-30 m, and the
+  20 m line wanders round every rise of the seabed, so zooms 8-10 were a maze of small
+  blue rings and scraps. Zoomed out, only depth lines a few km across or more are drawn
+  now (closer in, every one as before), so the open sea reads like the paper chart.
+
 ## 0.81.3
 
 - **Tidier snow map on a phone.** Zoomed out over the Nordics, the snow layer drew a badge

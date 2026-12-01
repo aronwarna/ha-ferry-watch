@@ -142,7 +142,7 @@ OVERVIEW_RECUT = 60
 # s a zoomed-far-out tile (made from its children, see merge_tiles) is shown as made before
 # it's made again, in the background.
 PYRAMID_RECUT = 600
-TILE_REV = 36  # bump when tiles change, so browsers don't keep drawing cached old ones
+TILE_REV = 37  # bump when tiles change, so browsers don't keep drawing cached old ones
 # Complete tiles from zoom BLOCK_MIN_Z are kept on disk (gzipped JSON, a few kB each) while
 # the blocks they're cut from don't change: a view seen before then needs neither those
 # blocks in RAM nor a cut. The oldest go once the cache passes this size.
@@ -400,7 +400,10 @@ CONTOUR_MIN = 16
 # Zoomed further out, bigger (8: when made from zoom 9's tiles). Zooms 10-12 leave out the
 # smallest rings too, unsmoothed (ben, Nov 2026: "make the zooms less messy"; the light blue
 # still shows each shoal under 10 m), and from zoom 13 every contour is drawn.
-CONTOUR_MIN_AT = {12: 10, 11: 14, 10: 24, 9: 20, 8: 32}
+# In the open Bay of Bothnia (10-30 m deep, flat) the 20 m line wanders round every rise of
+# the seabed, and with the old sizes zooms 8-10 were a maze of blue scraps (ben, Dec 2026:
+# "the north still looks like this"): there only the lines a few km across stay.
+CONTOUR_MIN_AT = {12: 10, 11: 14, 10: 48, 9: 64, 8: 96}
 HOLE_MIN = 1.5  # tile units: zoomed out, a hole in a depth area smaller than this (an islet) is filled
 LINE_MARGIN = UNITS * TILE_BUFFER // EXTENT  # block units lines are kept past a block's edge (see build_into)
 

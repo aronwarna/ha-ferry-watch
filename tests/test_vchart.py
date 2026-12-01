@@ -1962,3 +1962,18 @@ def test_land_abroad_turns_the_same_way_as_the_base_map():
             assert all(_signed(ring) <= 0 for ring in land)
     assert vchart.land_ring([0, 0, 0, 10, 10, 10, 10, 0]) == [0, 0, 0, 10, 10, 10, 10, 0]
     assert _signed(vchart.land_ring([0, 0, 10, 0, 10, 10, 0, 10])) < 0
+
+
+def test_zoomed_out_bothnian_bay_maze_of_20m_lines_thinned():
+    # The open Bay of Bothnia (ben, Dec 2026): 20 m rings a few km across all over a flat
+    # 10-30 m seabed made zooms 8-9 a maze; zoomed out only the bigger shapes stay.
+    loop = [(10000, 10000), (40000, 10000), (40000, 30000), (10000, 30000), (10000, 10000)]
+    big = [(5000, 5000), (60000, 5000), (60000, 60000), (5000, 60000), (5000, 5000)]
+    key = blocks_for(11, *tile_at(65.0, 24.4, 11)[1:])[0]
+    layers = vchart.layers_from_rows({"contour": [[[20], None, loop], [[20], None, big]]})
+
+    def count(z):
+        s = 11 - z
+        return len(vchart.make_tile(z, key[0] >> s, key[1] >> s, {key: layers}).get("contour", ()))
+
+    assert count(9) == 1 and count(10) == 2 and count(11) == 2
