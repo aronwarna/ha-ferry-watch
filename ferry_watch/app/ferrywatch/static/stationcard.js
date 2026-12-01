@@ -7,20 +7,14 @@
 (function () {
   "use strict";
 
-  const W = 132, H = 34; // the little charts, in CSS px
+  const W = 268, H = 78; // the week's graph, in CSS px
+  const PAD_L = 2, PAD_R = 24, BASE = H - 13; // right: the last day's high and low; bottom: day letters
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const SRC = { fmi: "FMI", smhi: "SMHI", met: "MET Norway" };
   const DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
   const num = (v, d = 0) => (v == null ? "–" : (Math.round(v * 10 ** d) / 10 ** d).toFixed(d).replace("-", "−"));
-  const signed = (v, d = 0) => `${v > 0 ? "+" : ""}${num(v, d)}`;
-
-  function dayName(iso, last) {
-    if (iso === last) return "today";
-    const d = new Date(`${iso}T12:00:00Z`);
-    const prev = new Date(`${last}T12:00:00Z`);
-    if ((prev - d) / 86400000 === 1) return "yesterday";
-    return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-  }
+  const f1 = (v) => v.toFixed(1);
+  const utc = (iso) => new Date(`${iso}T12:00:00Z`);
 
   // The latest day with a value: [index, value], or null.
   function latest(vals) {
@@ -28,104 +22,109 @@
     return null;
   }
 
-  // Snow: a bar a day, the usual as a dashed step line.
-  function snowChart(cm, usual) {
-    const n = cm.length, bw = W / n;
-    const top = Math.max(5, ...cm.filter((v) => v != null), ...usual.filter((v) => v != null));
-    const y = (v) => H - 2 - (v / top) * (H - 6);
-    let bars = "", line = "";
-    cm.forEach((v, i) => {
-      if (v == null) return;
-      const h = Math.max(v > 0 ? 2 : 0.8, H - 2 - y(v));
-      bars += `<rect x="${(i * bw + 1.5).toFixed(1)}" y="${(H - 2 - h).toFixed(1)}" width="${(bw - 3).toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" class="sc-snow"/>`;
-    });
-    usual.forEach((v, i) => {
-      if (v == null) return;
-      line += `${line && usual[i - 1] != null ? "L" : "M"}${(i * bw).toFixed(1)},${y(v).toFixed(1)}H${((i + 1) * bw).toFixed(1)}`;
-    });
-    return svg(bars + (line ? `<path d="${line}" class="sc-usual"/>` : ""));
-  }
-
-  // Temperature: the day's low to high as a bar (blue below 0, red above), the day's mean
-  // as a dot, the usual mean dashed and 0 °C as a faint line.
-  function tempChart(t) {
-    const n = (t.tx || t.tn || t.t).length, bw = W / n;
-    const all = [...(t.tn || []), ...(t.tx || []), ...(t.t || []), ...(t.tu || [])].filter((v) => v != null);
-    if (!all.length) return "";
-    let lo = Math.min(...all, 0), hi = Math.max(...all, 0);
-    if (hi - lo < 6) { const mid = (hi + lo) / 2; lo = mid - 3; hi = mid + 3; }
-    const y = (v) => 2 + ((hi - v) / (hi - lo)) * (H - 4);
-    let out = `<line x1="0" x2="${W}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" class="sc-zero"/>`;
+  /* One graph for the week: snow depth as wide soft bars, rain (and snowfall as water) as
+     narrow blue bars beside them, each on its own scale from the bottom; the day's high and
+     low temperature as two lines over the whole height, with 0 °C dotted and the last
+     values written at the right. */
+  function graph(days, snow, t, today) {
+    const n = days.length, cw = (W - PAD_L - PAD_R) / n, x0 = (i) => PAD_L + i * cw;
+    const top = 5, room = BASE - top;
+    let out = "";
+    const cm = snow?.cm || [], rain = t?.r || [];
+    const hasSnow = cm.some((v) => v != null), hasRain = rain.some((v) => v != null);
+    const snowTop = Math.max(10, ...cm.filter((v) => v != null)), rainTop = Math.max(8, ...rain.filter((v) => v != null));
+    const barRoom = room * (t?.tx || t?.tn ? 0.6 : 0.9); // leave the top to the temperature lines
     for (let i = 0; i < n; i++) {
-      const a = t.tn?.[i], b = t.tx?.[i], m = t.t?.[i];
-      const x = i * bw + bw / 2;
-      if (a != null && b != null) {
-        const cls = (m ?? (a + b) / 2) < 0 ? "sc-cold" : "sc-warm";
-        out += `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${y(b).toFixed(1)}" y2="${Math.max(y(a), y(b) + 2).toFixed(1)}" class="sc-range ${cls}"/>`;
+      const v = cm[i], r = rain[i];
+      const sw = hasRain ? cw * 0.5 : cw * 0.62, rw = Math.max(3, cw * 0.18);
+      const sx = hasRain ? x0(i) + cw * 0.14 : x0(i) + (cw - sw) / 2, rx = sx + sw + 1.5;
+      if (v != null && v > 0) {
+        const h = Math.max(1.5, (v / snowTop) * barRoom);
+        out += `<rect x="${f1(sx)}" y="${f1(BASE - h)}" width="${f1(sw)}" height="${f1(h)}" rx="2" class="g-snow"/>`;
       }
-      if (m != null) out += `<circle cx="${x.toFixed(1)}" cy="${y(m).toFixed(1)}" r="1.9" class="sc-mean"/>`;
+      if (r != null && r > 0) {
+        const h = Math.max(1.5, (r / rainTop) * barRoom * 0.75);
+        out += `<rect x="${f1(hasSnow ? rx : x0(i) + (cw - rw) / 2)}" y="${f1(BASE - h)}" width="${f1(rw)}" height="${f1(h)}" rx="1.2" class="g-rain"/>`;
+      }
     }
-    let line = "";
-    (t.tu || []).forEach((v, i) => {
-      if (v == null) return;
-      line += `${line && t.tu[i - 1] != null ? "L" : "M"}${(i * bw).toFixed(1)},${y(v).toFixed(1)}H${((i + 1) * bw).toFixed(1)}`;
+    out = `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${BASE + 0.5}" y2="${BASE + 0.5}" class="g-base"/>` + out;
+    const hi = t?.tx, lo = t?.tn;
+    if (hi || lo) {
+      const all = [...(hi || []), ...(lo || [])].filter((v) => v != null);
+      if (all.length) {
+        let a = Math.min(...all), b = Math.max(...all);
+        if (b - a < 6) { const m = (a + b) / 2; a = m - 3; b = m + 3; }
+        const y = (v) => top + ((b - v) / (b - a)) * (room - 4);
+        if (a < 0 && b > 0) {
+          out += `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${f1(y(0))}" y2="${f1(y(0))}" class="g-zero"/>`;
+        }
+        const line = (vals, cls) => {
+          let d = "", dots = "";
+          vals.forEach((v, i) => {
+            if (v == null) return;
+            const px = x0(i) + cw / 2, py = y(v);
+            d += `${d && vals[i - 1] != null ? "L" : "M"}${f1(px)},${f1(py)}`;
+            dots += `<circle cx="${f1(px)}" cy="${f1(py)}" r="1.9" class="${cls}"/>`;
+          });
+          return d ? `<path d="${d}" class="${cls}"/>${dots}` : "";
+        };
+        out += line(lo || [], "g-lo") + line(hi || [], "g-hi");
+        // the last measured high and low at the right edge
+        const lh = latest(hi || []), ll = latest(lo || []);
+        let yh = lh ? y(lh[1]) : null, yl = ll ? y(ll[1]) : null;
+        if (yh != null && yl != null && yl - yh < 11) { const m = (yh + yl) / 2; yh = m - 5.5; yl = m + 5.5; }
+        if (lh) out += `<text x="${W - PAD_R + 4}" y="${f1(yh + 3.5)}" class="g-lbl g-hi-t">${num(lh[1])}°</text>`;
+        if (ll) out += `<text x="${W - PAD_R + 4}" y="${f1(yl + 3.5)}" class="g-lbl g-lo-t">${num(ll[1])}°</text>`;
+      }
+    }
+    // day letters under the bars; the last day (today) in bold
+    days.forEach((iso, i) => {
+      const last = i === n - 1;
+      const label = last && today ? "Today" : utc(iso).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" }).slice(0, 2);
+      out += `<text x="${f1(x0(i) + cw / 2)}" y="${H - 2}" class="g-day${last ? " g-last" : ""}">${label}</text>`;
     });
-    return svg(out + (line ? `<path d="${line}" class="sc-usual"/>` : ""));
+    return `<svg class="sc-graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${out}</svg>`;
   }
-
-  function rainChart(r) {
-    const n = r.length, bw = W / n, top = Math.max(5, ...r.filter((v) => v != null));
-    let out = `<line x1="0" x2="${W}" y1="${H - 1.5}" y2="${H - 1.5}" class="sc-zero"/>`;
-    r.forEach((v, i) => {
-      if (v == null) return;
-      const h = v > 0 ? Math.max(2, (v / top) * (H - 6)) : 0;
-      if (h) out += `<rect x="${(i * bw + 2).toFixed(1)}" y="${(H - 2 - h).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" class="sc-rain"/>`;
-    });
-    return svg(out);
-  }
-
-  const svg = (body) => `<svg class="sc-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${body}</svg>`;
 
   function html(d) {
-    const days = d.snow?.days || [];
+    const days = d.snow?.days || d.temp?.days || [];
     const last = days[days.length - 1];
     const today = Boolean(d.live); // the week up to today (else a past week from the time bar)
-    const rows = [];
+    const stats = [];
     if (d.snow) {
       const got = latest(d.snow.cm);
-      let big = "No reading", sub = "this week";
+      let big = "–", sub = "no reading";
       if (got) {
         const [i, v] = got, u = d.snow.usual[i];
         big = v > 0 ? `${v} cm` : "No snow";
-        sub = u == null ? dayName(days[i], last) : v === u ? `as usual · ${dayName(days[i], last)}`
-          : `${signed(v - u)} cm vs usual · ${dayName(days[i], last)}`;
+        sub = u == null ? "" : v === u ? "as usual" : `${v > u ? "+" : "−"}${Math.abs(v - u)} vs usual`;
+        if (i < days.length - 1) sub = `${utc(days[i]).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })}${sub ? ` · ${sub}` : ""}`;
       }
-      rows.push(row("snow", "Snow depth", big, sub, snowChart(d.snow.cm, d.snow.usual), "Open the snow history"));
+      stats.push(stat("snow", "k-snow", "Snow", big, sub, "Snow history"));
     }
     const t = d.temp;
+    let from = "";
     if (t && (t.tx || t.tn || t.t)) {
-      const lo = latest(t.tn || []), hi = latest(t.tx || []), mean = latest(t.t || []);
-      const i = Math.max(lo?.[0] ?? -1, hi?.[0] ?? -1, mean?.[0] ?? -1);
+      const i = Math.max(latest(t.tn || [])?.[0] ?? -1, latest(t.tx || [])?.[0] ?? -1, latest(t.t || [])?.[0] ?? -1);
       let big = "–", sub = "";
       if (i >= 0) {
         const a = t.tn?.[i], b = t.tx?.[i];
-        big = a != null && b != null ? `${num(a)} … ${num(b)} °C` : `${num(t.t?.[i], 1)} °C`;
+        big = a != null && b != null ? `${num(a)}…${num(b)}°` : `${num(t.t?.[i], 1)}°`;
         // the week's mean against the usual, over the days measured
         const pairs = (t.t || []).map((v, k) => [v, t.tu?.[k]]).filter(([v, u]) => v != null && u != null);
         const diff = pairs.length >= 3 ? pairs.reduce((s, [v, u]) => s + v - u, 0) / pairs.length : null;
-        sub = dayName(days[i] || last, last);
-        if (diff != null && Math.abs(diff) >= 0.5) sub += ` · week ${num(Math.abs(diff), 1)}° ${diff > 0 ? "warmer" : "colder"} than usual`;
-        else if (diff != null) sub += " · week as usual";
+        // (the week's mean, so "2° warmer" says how the whole week compared)
+        if (diff != null) sub = Math.abs(diff) >= 0.5 ? `${num(Math.abs(diff))}° ${diff > 0 ? "warmer" : "colder"}` : "as usual";
       }
-      if (t.km > 0) sub += ` · at ${esc(t.n)}, ${num(t.km)} km away`;
-      rows.push(row("temp", "Temperature", big, sub, tempChart(t), "Open the climate history"));
+      if (t.km > 0) from = `Temperature and rain from ${esc(t.n)}, ${num(t.km)} km away.`;
+      stats.push(stat("temp", "k-temp", "Low…high", big, sub, "Climate history", "The latest day's low and high; below, how the week's mean compared with the usual"));
       if (t.r) {
         const week = t.r.slice(1), got = week.filter((v) => v != null);
         const total = got.reduce((s, v) => s + v, 0);
         const big2 = got.length ? `${num(total, total < 10 ? 1 : 0)} mm` : "–";
-        let sub2 = got.length < week.length ? `${got.length} of 7 days measured` : "last 7 days";
-        if (got.length === week.length && t.ru != null) sub2 += ` · usual ${num(t.ru, t.ru < 10 ? 1 : 0)} mm`;
-        rows.push(row("rain", "Rain and snowfall", big2, sub2, rainChart(t.r), "Open the climate history"));
+        const sub2 = got.length < week.length ? `${got.length} of 7 days`
+          : t.ru != null ? `usual ${num(t.ru, t.ru < 10 ? 1 : 0)}` : "7 days";
+        stats.push(stat("rain", "k-rain", "Rain, 7 d", big2, sub2, "Climate history"));
       }
     }
     let now = "";
@@ -138,20 +137,23 @@
       if (bits.length) now = `<div class="sc-now"><span>Now</span> ${bits.join(" · ")} <small>${at}</small></div>`;
     }
     const first = days[0], span = first && last
-      ? `${new Date(`${first}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} – ${new Date(`${last}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: today ? undefined : "numeric", timeZone: "UTC" })}`
+      ? `${utc(first).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} – ${utc(last).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: today ? undefined : "numeric", timeZone: "UTC" })}`
       : "";
     const src = SRC[d.src] || d.src || "";
+    const go = d.snow ? "snow" : "temp";
+    const note = from || (!d.temp && d.snow ? "This station measures snow only." : "");
     return `<div class="sc">
       <div class="sc-head"><strong>${esc(d.n)}</strong><small>${esc(src)}${span ? ` · ${span}` : ""}</small></div>
-      ${rows.join("")}${now}
-      ${!d.temp && d.snow ? `<p class="sc-note">This station measures snow only.</p>` : ""}
+      <div class="sc-stats" style="--n:${stats.length}">${stats.join("")}</div>
+      ${days.length ? `<button type="button" class="sc-row sc-graphbtn" data-go="${go}" title="Open the ${go === "snow" ? "snow" : "climate"} history">${graph(days, d.snow, t, today)}</button>` : ""}
+      ${now}${note ? `<p class="sc-note">${note}</p>` : ""}
     </div>`;
   }
 
-  function row(go, label, big, sub, chart, title) {
-    return `<button type="button" class="sc-row" data-go="${go}" title="${title}">
-      <span class="sc-text"><span class="sc-label">${label}</span><span class="sc-big">${big}</span><span class="sc-sub">${sub}</span></span>
-      ${chart}<span class="sc-more" aria-hidden="true">›</span></button>`;
+  // A key figure over the graph; its swatch is the graph's colour for it.
+  function stat(go, key, label, big, sub, opens, hint = "") {
+    return `<button type="button" class="sc-row sc-stat" data-go="${go}" title="${hint ? `${hint}. ` : ""}Open the ${opens}">
+      <span class="sc-label"><i class="sc-key ${key}"></i>${label}</span><span class="sc-big">${big}</span>${sub ? `<span class="sc-sub">${sub}</span>` : ""}</button>`;
   }
 
   /* api(path): fetch JSON; map: the Leaflet map; day(): the time bar's day as an ISO date,
@@ -198,5 +200,5 @@
     return { show, close: () => popup && map.closePopup(popup) };
   }
 
-  globalThis.FerryStationCard = { create, html };
+  globalThis.FerryStationCard = { create, html, graph };
 })();

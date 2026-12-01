@@ -4,17 +4,17 @@
 
 - **A station's week on the map.** Tapping a snow station (or a climate station) now opens
   a small card right on the map instead of jumping to the Snow view:
-  - **Snow depth** for the last week, with the usual depth as a dashed line and how far
-    today is above or below it.
-  - **Temperature:** each day's low to high (blue below zero, red above), the usual as a
-    dashed line, and whether the week ran warmer or colder than usual. Where the snow
-    post has no thermometer (common in Sweden), the nearest one within 15 km is used and
-    named.
-  - **Rain and snowfall** (as water) for the last 7 days against the usual.
+  - **Three key figures:** today's snow depth against the usual, the latest day's low and
+    high temperature (and how much warmer or colder the week ran than usual), and the
+    week's rain and snowfall (as water) against the usual.
+  - **One graph for the week:** snow depth as soft bars, rain as narrow blue bars, and the
+    day's high and low temperature as a red and a blue line, with 0 °C dotted.
   - **Now:** temperature and wind from an FMI weather station on the same spot.
-  Tap a row to open the full view: snow opens Snow history, temperature and rain open
-  Climate history. The card shows the week up to the day on the time bar, so a past
-  winter's week can be looked at too.
+  - Where the snow post has no thermometer (common in Sweden), the nearest one within
+    15 km is used and named.
+  Tap the snow figure (or the graph) to open Snow history, the temperature or rain figure
+  to open Climate history. The card shows the week up to the day on the time bar, so a
+  past winter's week can be looked at too.
 
 ## 0.82.0
 

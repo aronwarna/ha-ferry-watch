@@ -1306,7 +1306,8 @@ class ClimateHistory:
             return None
         days = [end - timedelta(days=k) for k in range(count - 1, -1, -1)]
         i0 = day_index(days[0])
-        out: dict[str, Any] = {"k": meta["k"], "n": meta["n"], "src": meta["src"], "km": round(km, 1)}
+        out: dict[str, Any] = {"k": meta["k"], "n": meta["n"], "src": meta["src"], "km": round(km, 1),
+                               "days": [d.isoformat() for d in days]}
         have = set(meta.get("v", []))
         for var in DAILY:
             if var in have:
