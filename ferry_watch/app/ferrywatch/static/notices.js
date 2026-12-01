@@ -6,14 +6,21 @@
    - opening bridges, locks and lock canals (Väylävirasto), with clearance and size;
    - the speed limits a planned route runs through, listed in the route panel and marked
      on the route, with the time they add at the planned speed.
-   app.js makes one of these with FerryNotices.create and shows rows() in Layers. */
+   app.js makes one of these with FerryNotices.create and shows rows() in Layers. They are
+   drawn only where shown() says (the chart, unless sea details are on for every map), and
+   kept calm zoomed out: smaller signs, and signs that would overlap merge into one with
+   the number of warnings, which zooms in to them when tapped. */
 (() => {
   "use strict";
 
   const AMBER = "#b45309";
   const WARN_COLORS = { yellow: "#eab308", orange: "#f97316", red: "#dc2626" };
   const REFRESH = 10 * 60000;
-  const STRUCT_MIN_Z = 9;
+  const STRUCT_MIN_Z = 10;
+  // A nautical warning sign's size by zoom, and how close (in its own widths) two can come
+  // before they merge.
+  const signSize = (z) => (z >= 11 ? 20 : z >= 9 ? 16 : 13);
+  const MERGE_GAP = 1.15;
   const KIND_NAMES = { bridge: "Opening bridge", lock: "Lock", canal: "Lock canal" };
   // Väylävirasto's field names in plain words, for the ones seen; others show as they are.
   const FIELD_NAMES = {
@@ -22,7 +29,7 @@
     alikulkukorkeus_suljettuna: "Clearance when closed (m)", puhelin: "Phone", vhf: "VHF channel", lisatieto: "More",
   };
 
-  function create({ map, api, esc, store, fmtWhen, onChange }) {
+  function create({ map, api, esc, store, fmtWhen, onChange, shown = () => true }) {
     const on = {
       nautical: store.get("fw-nautical") !== "0",
       seawarn: store.get("fw-seawarn") === "1",
@@ -30,6 +37,9 @@
       limitAreas: store.get("fw-limitAreas") === "1",
     };
     const layers = { nautical: L.layerGroup(), seawarn: L.layerGroup(), structures: L.layerGroup(), limits: L.layerGroup(), limitAreas: L.layerGroup() };
+    const nauticalShapes = L.layerGroup().addTo(layers.nautical);
+    const nauticalSigns = L.layerGroup().addTo(layers.nautical);
+    let signs = []; // { marker, popup, title }
     const data = { nautical: null, weather: null, structures: null };
     const errors = {};
     const loadedAt = {};
@@ -37,10 +47,12 @@
 
     const icon = (cls, html, size = 22) => L.divIcon({ className: `notice-icon ${cls}`, html, iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
     const ICONS = {
-      nautical: () => icon("notice-nautical", '<svg viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0 -10 L10 0 L0 10 L-10 0 Z"/><text y="4.5" text-anchor="middle">!</text></svg>', 24),
-      bridge: () => icon("notice-structure", '<svg viewBox="-12 -12 24 24" aria-hidden="true"><circle r="10.5"/><path d="M-7 3 H7 M-7 3 V-1 M7 3 V-1 M-7 -1 Q0 -8 7 -1" /></svg>'),
-      lock: () => icon("notice-structure", '<svg viewBox="-12 -12 24 24" aria-hidden="true"><circle r="10.5"/><path d="M-6 -5 V5 M6 -5 V5 M-6 0 L0 -3.5 L6 0" /></svg>'),
-      canal: () => icon("notice-structure", '<svg viewBox="-12 -12 24 24" aria-hidden="true"><circle r="10.5"/><path d="M-4 -6 V6 M4 -6 V6" /></svg>'),
+      // A diamond with "!", or with the number of warnings it stands for when several merge.
+      nautical: (size = 20, count = 1) => icon(`notice-nautical${count > 1 ? " merged" : ""}`,
+        `<svg viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0 -10 L10 0 L0 10 L-10 0 Z"/><text y="4.5" text-anchor="middle">${count > 1 ? Math.min(count, 99) : "!"}</text></svg>`, size),
+      bridge: () => icon("notice-structure", '<svg viewBox="-12 -12 24 24" aria-hidden="true"><circle r="10.5"/><path d="M-7 3 H7 M-7 3 V-1 M7 3 V-1 M-7 -1 Q0 -8 7 -1" /></svg>', 18),
+      lock: () => icon("notice-structure", '<svg viewBox="-12 -12 24 24" aria-hidden="true"><circle r="10.5"/><path d="M-6 -5 V5 M6 -5 V5 M-6 0 L0 -3.5 L6 0" /></svg>', 18),
+      canal: () => icon("notice-structure", '<svg viewBox="-12 -12 24 24" aria-hidden="true"><circle r="10.5"/><path d="M-4 -6 V6 M4 -6 V6" /></svg>', 18),
     };
 
     // --- nautical warnings ---
@@ -61,24 +73,64 @@
         + `<div class="small muted">Navigational warning, Traficom</div></div>`;
     }
     function drawNautical() {
-      layers.nautical.clearLayers();
+      nauticalShapes.clearLayers();
+      nauticalSigns.clearLayers();
+      signs = [];
       for (const w of data.nautical?.warnings || []) {
-        const popup = nauticalPopup(w);
         // Only the sign takes the tap: an area that did would swallow taps meant for the map
         // (route points, ships, the chart's own marks).
         for (const s of w.shapes || []) {
           if (s.kind === "area") {
-            L.polygon(s.points, { color: AMBER, weight: 2, dashArray: "6 5", fillColor: AMBER, fillOpacity: 0.1, interactive: false }).addTo(layers.nautical);
+            L.polygon(s.points, { color: AMBER, weight: 1.5, opacity: 0.8, dashArray: "6 5", fillColor: AMBER, fillOpacity: 0.06, interactive: false }).addTo(nauticalShapes);
           } else if (s.kind === "line") {
-            L.polyline(s.points, { color: AMBER, weight: 3, dashArray: "6 5", interactive: false }).addTo(layers.nautical);
+            L.polyline(s.points, { color: AMBER, weight: 2, opacity: 0.8, dashArray: "6 5", interactive: false }).addTo(nauticalShapes);
           }
         }
         if (w.at) {
-          L.marker(w.at, { icon: ICONS.nautical(), keyboard: false, zIndexOffset: 450, title: `${w.type}: ${w.place || w.area || ""}` })
-            .bindPopup(popup, { className: "aid-popup", maxWidth: 300, offset: [0, -8] }).addTo(layers.nautical);
+          const title = `${w.type}: ${w.place || w.area || ""}`;
+          const marker = L.marker(w.at, { icon: ICONS.nautical(signSize(map.getZoom())), keyboard: false, zIndexOffset: 450, title });
+          const sign = { marker, popup: nauticalPopup(w), title, group: [] };
+          // A merged sign zooms in to the warnings it stands for; a single one opens its card.
+          marker.on("click", () => {
+            if (sign.group.length < 2) return;
+            const b = L.latLngBounds(sign.group.map((g) => g.marker.getLatLng()));
+            map.fitBounds(b.pad(0.4), { maxZoom: Math.min(map.getZoom() + 3, 14) });
+          });
+          signs.push(sign);
         }
       }
+      declutterNautical();
     }
+    // Zoomed out the signs get smaller, and those that would overlap merge into one.
+    function declutterNautical() {
+      const z = map.getZoom(), size = signSize(z), gap = size * MERGE_GAP;
+      const kept = [];
+      for (const sign of signs) {
+        sign.group = [];
+        sign.pt = map.project(sign.marker.getLatLng(), z);
+        const host = kept.find((k) => Math.abs(k.pt.x - sign.pt.x) < gap && Math.abs(k.pt.y - sign.pt.y) < gap);
+        if (host && !sign.marker.isPopupOpen()) {
+          host.group.push(sign);
+          nauticalSigns.removeLayer(sign.marker);
+          continue;
+        }
+        sign.group.push(sign);
+        kept.push(sign);
+      }
+      for (const sign of kept) {
+        const n = sign.group.length;
+        const key = `${size}|${n}`;
+        if (sign.key !== key) {
+          sign.key = key;
+          sign.marker.options.title = n > 1 ? `${n} nautical warnings here: tap to zoom in` : sign.title;
+          sign.marker.setIcon(ICONS.nautical(size, n));
+        }
+        if (n > 1) sign.marker.unbindPopup();
+        else if (!sign.marker.getPopup()) sign.marker.bindPopup(sign.popup, { className: "aid-popup", maxWidth: 300, offset: [0, -8] });
+        if (!nauticalSigns.hasLayer(sign.marker)) nauticalSigns.addLayer(sign.marker);
+      }
+    }
+    map.on("zoomend", () => { if (signs.length) declutterNautical(); });
 
     // --- sea weather warnings ---
     const hm = (ts) => fmtWhen(ts);
@@ -93,7 +145,7 @@
         + `<div class="small muted">${esc(span(w))}</div>`
         + `<div class="small muted">Warning, Finnish Meteorological Institute</div></div>`;
     }
-    const warnIcon = (color) => icon("notice-warn", `<svg viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0 -9.5 L10.5 8.5 H-10.5 Z" fill="${color}"/><path class="mark" d="M0 -3 V3 M0 6 V6.4"/></svg>`, 26);
+    const warnIcon = (color) => icon("notice-warn", `<svg viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0 -9.5 L10.5 8.5 H-10.5 Z" fill="${color}"/><path class="mark" d="M0 -3 V3 M0 6 V6.4"/></svg>`, 20);
     function drawWeather() {
       layers.seawarn.clearLayers();
       const view = map.getBounds();
@@ -103,7 +155,7 @@
       for (const w of [...(data.weather?.warnings || [])].reverse()) {
         const color = WARN_COLORS[w.color] || WARN_COLORS.yellow;
         for (const area of w.areas || []) {
-          const poly = L.polygon(area.rings, { color, weight: 1.5, fillColor: color, fillOpacity: 0.16, interactive: false }).addTo(layers.seawarn);
+          const poly = L.polygon(area.rings, { color, weight: 1.5, opacity: 0.8, fillColor: color, fillOpacity: 0.12, interactive: false }).addTo(layers.seawarn);
           const b = poly.getBounds();
           if (!b.isValid() || !b.intersects(view)) continue;
           const at = L.latLngBounds(
@@ -193,8 +245,9 @@
       onChange?.();
     }
     function apply() {
-      for (const name of ["nautical", "seawarn", "structures"]) { // (limitAreas: see loadAreas)
-        if (on[name]) {
+      const here = shown();
+      for (const name of ["nautical", "seawarn", "structures"]) {
+        if (on[name] && here) {
           if (!map.hasLayer(layers[name])) layers[name].addTo(map);
           load(name);
         } else {
@@ -202,6 +255,7 @@
         }
       }
       load("seawarn"); // the pill shows a warning for your waters whether or not the areas are drawn
+      loadAreas();
     }
     function set(name, value) {
       on[name] = value;
@@ -210,6 +264,7 @@
     }
     map.on("moveend", () => {
       loadAreas();
+      if (!shown()) return;
       if (on.structures) drawStructures();
       if (on.seawarn && !map._popup) drawWeather(); // the signs follow the view, but not from under an open popup
     });
@@ -224,7 +279,7 @@
       const fail = (name) => (errors[name] ? `Couldn't be read just now (${errors[name]}). ` : "");
       return [
         { title: "Nautical warnings", color: AMBER, checked: on.nautical, count: on.nautical && n != null ? `${n} in force` : "",
-          note: `${fail("nautical")}The navigational warnings for Finnish waters, from Traficom: firing exercises, works in a fairway, marks missing or moved, things adrift. A diamond with "!" at each, its line or area dashed; tap for the text and how long it holds. A single faulty light or buoy is in "Faulty lights and buoys".`,
+          note: `${fail("nautical")}The navigational warnings for Finnish waters, from Traficom: firing exercises, works in a fairway, marks missing or moved, things adrift. A diamond with "!" at each, its line or area dashed; tap for the text and how long it holds. Zoomed out, signs close together merge into one with their number: tap it to zoom in. A single faulty light or buoy is in "Faulty lights and buoys".`,
           onChange: async (v) => set("nautical", v) },
         { title: "Sea weather warnings", color: WARN_COLORS.orange, checked: on.seawarn, count: w != null ? `${w} in force` : "",
           note: `${fail("seawarn")}The Finnish Meteorological Institute's warnings for the sea areas (wind, waves, icing): the warned areas tinted yellow, orange or red; tap one for the text. A warning for your own waters always shows as a sign in the conditions pill, with or without this switch.`,
@@ -268,7 +323,7 @@
       return inside;
     }
     async function loadAreas() {
-      const want = (on.limitAreas || la.routeOpen) && map.getZoom() >= AREAS_MIN_Z;
+      const want = ((on.limitAreas && shown()) || la.routeOpen) && map.getZoom() >= AREAS_MIN_Z;
       if (!want) { layers.limitAreas.remove(); return; }
       if (!map.hasLayer(layers.limitAreas)) layers.limitAreas.addTo(map);
       const view = map.getBounds();

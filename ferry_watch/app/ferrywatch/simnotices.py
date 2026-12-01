@@ -3,11 +3,13 @@ Porkkala for the simulator (FW_SIMULATE=1), in the shapes notices.py reads."""
 
 from __future__ import annotations
 
+import os
 import time
 from datetime import datetime, timezone
 from typing import Any
 
 from .notices import RESTRICT_TYPE, STRUCTURES, _merc
+from .simulate import coast_points
 
 
 def _iso(ts: float) -> str:
@@ -31,6 +33,10 @@ def nautical() -> dict[str, Any]:
         feature(3, {"type": "LineString", "coordinates": [[24.50, 60.02], [24.56, 60.035], [24.62, 60.03]]},
                 "BOATING WARNING", "GULF OF FINLAND", "KIRKKONUMMI ARCHIPELAGO",
                 "UNDERWATER CABLE WORKS. A WORK VESSEL WITH DIVERS ALONG THE LINE. PASS AT LOW SPEED.", days=10),
+        # FW_FAKE_NOTICES_N=<n> more point warnings along the coast (Traficom often has 40-60).
+        *[feature(10 + j, {"type": "Point", "coordinates": [lon, lat]}, "LOCAL WARNING", "GULF OF FINLAND",
+                  f"TEST PLACE {j}", f"TEST WARNING {j}: LIGHT UNLIT.")
+          for j, (lat, lon) in enumerate(coast_points(int(os.environ.get("FW_FAKE_NOTICES_N") or 0), 23))],
     ]}
 
 

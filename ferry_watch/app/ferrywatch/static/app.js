@@ -44,10 +44,23 @@
     if (el.textContent !== text) el.textContent = text;
   }
 
+  // Trails: the last hour behind every ship, only with Layers › Traffic › "Trails behind
+  // ships" on, or while editing areas. Otherwise a ship's track shows when it is tapped.
+  let trailsOn = store.get("fw-trails") === "1";
+  const trailsShown = () => trailsOn || editing;
+  // The chart is the sea view and the other maps are a calm overview: nautical warnings,
+  // faulty lights, harbours, bridges and locks and speed limit areas show on the chart only,
+  // unless Layers › "Sea details on every map" is on. applySeaDetails (set once the layers
+  // below exist) shows or hides them when the map type or that switch changes.
+  let seaEverywhere = store.get("fw-sea-everywhere") === "1";
+  const seaHere = () => seaEverywhere || activeLayer === layers.chart;
+  let applySeaDetails = () => {};
+
   // Faulty lights and buoys (see below); declared here because the chart view asks for them at once.
   let faultsOn = store.get("fw-faults") !== "0";
   let faultsData = null, faultsAt = 0, faultsLayer = null, faultsLoading = false;
   const FAULTS_REFRESH = 30 * 60 * 1000;
+  const FAULT_MIN_ZOOM = 11;
   // Harbours (see below) are drawn differently on the chart, so switching maps redraws them.
   let harboursOn = store.get("fw-harbours") !== "0";
   let harbourLayer = null;
@@ -427,6 +440,7 @@
     fitEsriZoom();
     renderChartStyle();
     restyleHarbours();
+    applySeaDetails();
   }
 
   document.querySelectorAll("[data-layer]").forEach((b) => {
@@ -530,6 +544,12 @@
 
   // --- markers ----------------------------------------------------------------
 
+  // Every ship is drawn the same size and shape, the tracked ferries too (their name tag
+  // tells them apart): its length on screen, shorter zoomed out where there are many.
+  const shipLength = (z) => (z >= 9 ? 16 : z >= 7 ? 13 : 10);
+  const HULL_UNITS = 23.5; // the hull below, bow to stern, in its 28-unit box
+  const shipBox = (z) => Math.round((shipLength(z) * 28) / HULL_UNITS);
+
   function shipSvg(color, rotation, size = 28) {
     return `<svg width="${size}" height="${size}" viewBox="-14 -14 28 28" style="transform: rotate(${rotation}deg)">
       <path d="M0 -12 L6 -2 L6 10 Q0 13 -6 10 L-6 -2 Z" fill="${color}" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
@@ -543,7 +563,7 @@
     if (dimmed) classes.push("dimmed");
     if (isStale(info)) classes.push("stale");
     if (info.fleet) classes.push("fleet");
-    const size = info.fleet ? 20 : 28;
+    const size = shipBox(map.getZoom());
     return L.divIcon({
       className: classes.join(" "),
       html: shipSvg(info.color, rotationOf(info), size),
@@ -552,9 +572,11 @@
     });
   }
 
+  const iconKeyOf = (info, dimmed) => `${info.color}|${dimmed}|${isStale(info)}|${Boolean(info.fleet)}|${shipBox(map.getZoom())}`;
+
   function refreshIcon(entry, dimmed) {
     const info = entry.info;
-    const key = `${info.color}|${dimmed}|${isStale(info)}|${Boolean(info.fleet)}`;
+    const key = iconKeyOf(info, dimmed);
     if (entry.iconKey !== key) {
       entry.iconKey = key;
       entry.rotation = rotationOf(info);
@@ -834,8 +856,8 @@
     }
     const dimmed = focused && focused.mmsi !== info.mmsi;
     if (!entry.marker) {
-      // Fleet ships are smaller, sit below the main ships and are named on hover only.
-      entry.iconKey = `${info.color}|${dimmed}|${isStale(info)}|${Boolean(info.fleet)}`;
+      // Fleet ships sit below the main ships and are named on hover only.
+      entry.iconKey = iconKeyOf(info, dimmed);
       entry.rotation = rotationOf(info);
       entry.label = info.fleet ? info.name : shortName(info.name);
       entry.marker = L.marker([p.lat, p.lon], {
@@ -848,7 +870,8 @@
         .addTo(map);
       entry.tail = L.polyline([], {
         color: info.color, weight: info.fleet ? 1.5 : 2.5, opacity: tailOpacity(info), interactive: false,
-      }).addTo(map);
+      });
+      if (trailsShown()) entry.tail.addTo(map);
     } else {
       const ll = entry.marker.getLatLng();
       if (ll.lat !== p.lat || ll.lng !== p.lon) entry.marker.setLatLng([p.lat, p.lon]);
@@ -863,6 +886,29 @@
   }
 
   const tailOpacity = (info) => (info.fleet ? 0.4 : 0.55);
+
+  // Trails on or off for every ship (see trailsShown).
+  function showTrails() {
+    const on = trailsShown();
+    for (const entry of ships.values()) {
+      if (!entry.tail) continue;
+      if (on && entry.marker && !map.hasLayer(entry.tail)) entry.tail.addTo(map);
+      else if (!on && map.hasLayer(entry.tail)) entry.tail.remove();
+    }
+  }
+  function setTrails(on) {
+    trailsOn = on;
+    store.set("fw-trails", on ? "1" : "0");
+    showTrails();
+    if (on) loadTails().catch(console.error);
+  }
+
+  // The ships take their size for the zoom (shipLength).
+  map.on("zoomend", () => {
+    for (const entry of ships.values()) {
+      if (entry.marker) refreshIcon(entry, Boolean(focused && focused.mmsi !== entry.info.mmsi));
+    }
+  });
 
   // Ship names never sit on top of each other: a name that would cover another goes to
   // the ship's left instead, and when neither side is free (ships side by side, say in
@@ -962,7 +1008,7 @@
     const p = info.position;
     if (!p || !entry.tail) return;
     appendPoint(entry.tailPoints, [p.lat, p.lon, p.ts]);
-    const cutoff = now() - TAIL_MINUTES * 60;
+    const cutoff = now() - (editing ? 24 * 60 : TAIL_MINUTES) * 60;
     while (entry.tailPoints.length && entry.tailPoints[0][2] < cutoff) entry.tailPoints.shift();
     entry.tail.setLatLngs(entry.tailPoints.map((q) => [q[0], q[1]]));
     if (focused?.mmsi === info.mmsi) {
@@ -1159,7 +1205,7 @@
     let boat = traffic.get(mmsi);
     if (!boat) {
       const course = sog != null && sog >= 0.5 ? (heading ?? cog) : null;
-      boat = new Boat([lat, lon], { renderer: trafficCanvas, radius: trafficSize(Math.max(map.getZoom(), 12)), color: "#fff", weight: 1,
+      boat = new Boat([lat, lon], { renderer: trafficCanvas, radius: trafficSize(Math.max(map.getZoom(), 12)), color: "#fff", weight: 1.25,
         opacity: 0.9, fillColor: aisColor(type), fillOpacity: 0.85, course });
       boat.bindPopup(() => trafficPopup(boat), { className: "aid-popup", offset: [0, -4] });
       boat.addTo(trafficLayer);
@@ -1280,7 +1326,7 @@
     resetCardSheet();
     if (focused?.line) focused.line.remove();
     const entry = focused && ships.get(focused.mmsi);
-    entry?.marker?.setZIndexOffset(0);
+    entry?.marker?.setZIndexOffset(entry.info.fleet ? -500 : 0);
     focused = null;
     applyDimming();
     $("card").hidden = true;
@@ -1951,7 +1997,8 @@
   }
 
   async function loadTails() {
-    const tails = await (await fetch(`api/tails?minutes=${TAIL_MINUTES}`)).json();
+    if (!trailsShown()) return;
+    const tails = await (await fetch(`api/tails?minutes=${editing ? 24 * 60 : TAIL_MINUTES}`)).json();
     for (const [mmsi, points] of Object.entries(tails)) {
       const entry = ships.get(Number(mmsi));
       if (entry) setTail(entry, points);
@@ -2539,14 +2586,11 @@
     zonesKey = "";
     renderZones(lastState?.zones || []);
     renderZonesShown();
-    // Longer tracks while editing, so lines can be placed on real routes.
-    const minutes = on ? 24 * 60 : TAIL_MINUTES;
+    // Trails while editing (whether or not they're on), and longer ones, so lines can be
+    // placed on real routes.
+    showTrails();
     try {
-      const tails = await (await fetch(`api/tails?minutes=${minutes}`)).json();
-      for (const [mmsi, points] of Object.entries(tails)) {
-        const entry = ships.get(Number(mmsi));
-        if (entry) setTail(entry, points);
-      }
+      await loadTails();
     } catch (err) { console.error(err); }
   }
 
@@ -3823,16 +3867,17 @@
         compact: true,
         title: "Harbours", color: HARBOUR_RED, checked: harboursOn,
         count: harboursOn && harbourCount ? `${harbourCount} in view` : "",
-        note: harbourNote || "Marinas and harbours from OpenStreetMap with their services, from zoom 11. Tap one for its card. Downloaded once a month.",
+        note: harbourNote || "Marinas and harbours from OpenStreetMap with their services, from zoom 11. Tap one for its card. Downloaded once a month. Long-press the map on any view for the harbours near a place.",
         onChange: async (on) => { setHarbours(on); renderLayers(); },
       }),
       switchRow({
         compact: true,
         title: "Faulty lights and buoys", color: "#dc2626", checked: faultsOn,
         count: faultsOn && faultCount != null ? `${faultCount} nearby` : "",
-        note: "Unlit, damaged or missing buoys, beacons and lights, from Digitraffic. Shown on the chart view.",
+        note: `Unlit, damaged or missing buoys, beacons and lights, from Digitraffic, from zoom ${FAULT_MIN_ZOOM} (where the chart draws its buoys and lights).`,
         onChange: async (on) => { faultsOn = on; store.set("fw-faults", on ? "1" : "0"); renderFaults(); renderLayers(); },
       }),
+      ...(notices?.rows() || []).map((r) => switchRow({ compact: true, ...r, onChange: async (on) => { await r.onChange(on); renderLayers(); } })),
       switchRow({
         compact: true,
         title: "Wrecks and coastal heritage", color: "#92400e", checked: heritageOn,
@@ -3847,13 +3892,20 @@
       }),
       switchRow({
         compact: true,
+        title: "Sea details on every map", color: "#0e7490", checked: seaEverywhere,
+        note: "Off, the chart is the sea view: harbours, faulty lights, warnings, bridges and locks and speed limit areas show only there, and the other maps stay a calm overview of the ships. On, they show on every map. A sea weather warning for your own waters always shows in the weather pill.",
+        onChange: async (on) => { setSeaEverywhere(on); renderLayers(); },
+      }),
+      groupHead("On every map"),
+      switchRow({
+        compact: true,
         title: "Highlight nature reserves", color: "#3f9a4f", checked: Boolean(reserves?.all),
         count: [reserves?.all && reserves.count ? `${reserves.count} in view` : "", reserves?.closed ? `${reserves.closed} closed now` : ""].filter(Boolean).join(" · "),
         note: reserves?.note || "Tints and names every nature reserve and national park in view, from zoom 10, on any map. On the drawn chart you can also tap inside one (zoom 11 and in) for its card and links. Bird and seal sanctuaries closed today (no landing or no access) are shown in red dashes with the date they open (on the drawn chart from zoom 11 even with this off). From OpenStreetMap and SYKE's register of movement restriction areas.",
         onChange: async (on) => { reserves?.setAll(on); renderLayers(); },
       }),
-      groupHead("Warnings and waterways"),
-      ...(notices?.rows() || []).map((r) => switchRow({ compact: true, ...r, onChange: async (on) => { await r.onChange(on); renderLayers(); } })),
+      ...here.rows().map((r) => switchRow({ compact: true, ...r })),
+      ...hist.rows().map((r) => switchRow({ compact: true, ...r, onChange: async (on) => { await r.onChange(on); renderLayers(); } })),
       groupHead("On the satellite view"),
       switchRow({
         compact: true,
@@ -3861,11 +3913,14 @@
         note: "From zoom 11 in, the Land Survey's and Maa-amet's own aerial photos (0.5 m, summer) over Esri's satellite images. Sharper close up, but a different look; off shows Esri's as before.",
         onChange: async (on) => { setAerial(on); },
       }),
-      groupHead("On every map"),
-      ...here.rows().map((r) => switchRow({ compact: true, ...r })),
-      ...hist.rows().map((r) => switchRow({ compact: true, ...r, onChange: async (on) => { await r.onChange(on); renderLayers(); } })),
       groupHead("Traffic"),
       trafficRow(),
+      switchRow({
+        compact: true,
+        title: "Trails behind ships", color: "#64748b", checked: trailsOn,
+        note: "The last hour's track behind every ship, as a thin line. Off, a ship's track shows when you tap it.",
+        onChange: async (on) => { setTrails(on); },
+      }),
       renderAircraftSection(),
     );
     renderRoutesList();
@@ -3878,6 +3933,8 @@
     const line = (color) => icon(`<path d="M2 9h24" stroke="${color}" stroke-width="3" stroke-dasharray="5 4" fill="none"/>`);
     const boat = '<path d="M14 3v9M14 3l5 8h-5M9 12h11l-2 3h-7z" fill="currentColor" stroke="currentColor" stroke-width="0.8" stroke-linejoin="round"/>';
     const rows = [
+      [icon('<path d="M21.2 9 L15.2 5.4 L8 5.4 Q6.2 9 8 12.6 L15.2 12.6 Z" fill="#2563eb" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>'),
+        "A ship, pointing where it's going (other ships lying still are dots). All the same size; your ferries carry their name. Tap one of yours for its trip so far"],
       [line(ZONE_STYLE.inner.color), "Inner route line: a ship crossing it counts as an inner passage"],
       [line(ZONE_STYLE.outer.color), "Outer route line"],
       [icon(`<path d="M5 4h18v10H5z" stroke="${ZONE_STYLE.phone.color}" stroke-width="2.5" stroke-dasharray="5 4" fill="${ZONE_STYLE.phone.color}" fill-opacity="0.12"/>`), "My area: alerts only while your phone is in it"],
@@ -3888,10 +3945,11 @@
       [icon('<rect x="2" y="3" width="24" height="12" rx="4" fill="#0f766e"/><text x="14" y="12.5" text-anchor="middle" font-size="9" font-weight="700" fill="#fff">1.4 m</text>'), "Wave buoy (wave height) or sea temperature"],
       [icon('<rect x="5" y="3" width="18" height="12" rx="4" fill="#64748b"/><text x="14" y="12.5" text-anchor="middle" font-size="9" font-weight="700" fill="#fff">4°</text>'), "Station without wind: air temperature"],
       [icon(`<g style="color:${HARBOUR_RED}">${boat}</g>`), "Harbour on the chart"],
-      [icon(`<rect x="7" y="0.5" width="14" height="17" rx="4" fill="#1d4ed8"/><g style="color:#fff" transform="translate(0.3 0.2) scale(1)">${boat}</g>`), "Harbour on the map and satellite views"],
+      [icon(`<rect x="7" y="0.5" width="14" height="17" rx="4" fill="#1d4ed8"/><g style="color:#fff" transform="translate(0.3 0.2) scale(1)">${boat}</g>`), "Harbour on the other maps (with Sea details on every map)"],
       [icon('<path d="M3 4h22v10H3z" stroke="#2f7d3d" stroke-width="2" fill="#3f9a4f" fill-opacity="0.25"/>'), "Nature reserve, highlighted (tap one on the drawn chart for its card)"],
       [icon('<path d="M3 4h22v10H3z" stroke="#c62828" stroke-width="2" stroke-dasharray="5 3" fill="#e53935" fill-opacity="0.15"/>'), "Closed now: a bird or seal sanctuary's no-landing or no-access season"],
-      [icon('<circle cx="14" cy="9" r="7" fill="#fff" stroke="#dc2626" stroke-width="2.5"/><text x="14" y="12.5" text-anchor="middle" font-size="10" font-weight="800" fill="#dc2626">!</text>'), "Faulty light or buoy"],
+      [icon('<circle cx="14" cy="9" r="7" fill="#fff" stroke="#dc2626" stroke-width="2.5"/><text x="14" y="12.5" text-anchor="middle" font-size="10" font-weight="800" fill="#dc2626">!</text>'), "Faulty light or buoy (on the chart, from zoom 11)"],
+      [icon('<path d="M14 1 L22 9 L14 17 L6 9 Z" fill="#fbbf24" stroke="#92400e" stroke-width="1.3" stroke-linejoin="round"/><text x="14" y="12.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#431407">3</text>'), "Nautical warning; with a number, that many close together (tap to zoom in)"],
     ];
     const list = document.createElement("ul");
     list.className = "key-list small";
@@ -3910,7 +3968,7 @@
     const air = document.createElement("div");
     air.className = "key-block small";
     air.innerHTML = `<span class="muted">Rescue aircraft</span><ul class="legend">${Object.entries(AIRCRAFT_COLORS)
-      .map(([k, c]) => `<li><i style="background:${c}; clip-path:none; border-radius:50%"></i>${esc(k)}</li>`).join("")}</ul>`;
+      .map(([k, c]) => `<li><i class="round" style="background:${c}"></i>${esc(k)}</li>`).join("")}</ul>`;
     const traffic = document.createElement("div");
     traffic.className = "key-block small";
     traffic.innerHTML = '<span class="muted">Other ships</span>';
@@ -4263,7 +4321,7 @@
   // one shared snapshot on the server, smaller marks the further out.
   const TRAFFIC_MIN_ZOOM = 5;
   const TRAFFIC_CIRCLE_KM = 60;
-  const trafficSize = (z) => (z >= 9 ? 7 : z >= 7 ? 5.5 : 4.5);
+  const trafficSize = (z) => shipLength(z) / 2; // a Boat's radius: half its length
   const TRAFFIC_POLL = 30000;
   const AIS_CLASSES = [
     ["Passenger", "#2563eb", (t) => t >= 60 && t <= 69],
@@ -4344,21 +4402,25 @@
     a.hidden = false;
   }
 
-  // A small triangle along the course (a dot when still), drawn on one canvas for all of them.
+  // The same hull as the tracked ships, the same size, pointing along the course (a dot
+  // when still), drawn on one canvas for all of them.
   const Boat = L.CircleMarker.extend({
     _updatePath() {
       const r = this._renderer;
       if (!r._drawing || this._empty()) return;
-      const p = this._point, ctx = r._ctx, size = this._radius;
+      const p = this._point, ctx = r._ctx;
       ctx.beginPath();
       if (this.options.course == null) {
-        ctx.arc(p.x, p.y, size * 0.55, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, this._radius * 0.5, 0, Math.PI * 2);
       } else {
-        const a = (this.options.course * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+        const k = (2 * this._radius) / HULL_UNITS; // shipSvg's hull, in pixels
+        const a = (this.options.course * Math.PI) / 180, cos = Math.cos(a) * k, sin = Math.sin(a) * k;
         const pt = (dx, dy) => [p.x + dx * cos - dy * sin, p.y + dx * sin + dy * cos];
-        ctx.moveTo(...pt(0, -size * 1.15));
-        ctx.lineTo(...pt(size * 0.65, size * 0.8));
-        ctx.lineTo(...pt(-size * 0.65, size * 0.8));
+        ctx.moveTo(...pt(0, -12));
+        ctx.lineTo(...pt(6, -2));
+        ctx.lineTo(...pt(6, 10));
+        ctx.quadraticCurveTo(...pt(0, 13), ...pt(-6, 10));
+        ctx.lineTo(...pt(-6, -2));
         ctx.closePath();
       }
       r._fillStroke(ctx, this);
@@ -4431,7 +4493,7 @@
       const color = aisColor(type);
       let boat = traffic.get(mmsi);
       if (!boat) {
-        boat = new Boat([lat, lon], { renderer: trafficCanvas, radius: size, color: "#fff", weight: 1, opacity: 0.9,
+        boat = new Boat([lat, lon], { renderer: trafficCanvas, radius: size, color: "#fff", weight: 1.25, opacity: 0.9,
           fillColor: color, fillOpacity: 0.85, course });
         boat.bindPopup(() => trafficPopup(boat), { className: "aid-popup", offset: [0, -4] });
         boat.addTo(trafficLayer);
@@ -4543,17 +4605,21 @@
   });
 
   // --- faulty lights and buoys (Digitraffic), on the chart view ----------------------------
+  // Only from zoom 11 (FAULT_MIN_ZOOM), where the drawn chart has its buoys and lights:
+  // zoomed further out there are dozens along the coast, each meaning little at that scale.
 
-  const faultIcon = () => L.divIcon({ className: "fault-icon", html: "<span>!</span>", iconSize: [22, 22], iconAnchor: [11, 11] });
+  const faultIcon = () => L.divIcon({ className: "fault-icon", html: "<span>!</span>", iconSize: [18, 18], iconAnchor: [9, 9] });
 
   function renderFaults() {
-    if (!faultsOn || activeLayer !== layers.chart) {
+    if (!faultsOn || !seaHere()) {
       faultsLayer?.remove();
       return;
     }
     if (!faultsData || Date.now() - faultsAt > FAULTS_REFRESH) loadFaults();
-    if (faultsLayer && !map.hasLayer(faultsLayer)) faultsLayer.addTo(map);
+    if (map.getZoom() < FAULT_MIN_ZOOM) faultsLayer?.remove();
+    else if (faultsLayer && !map.hasLayer(faultsLayer)) faultsLayer.addTo(map);
   }
+  map.on("zoomend", () => renderFaults());
 
   async function loadFaults() {
     if (faultsLoading) return;
@@ -4583,7 +4649,7 @@
     faultsLayer = L.layerGroup((faultsData?.faults || []).map((f) => L.marker([f.lat, f.lon], {
       icon: faultIcon(), keyboard: false, zIndexOffset: 400, title: `${f.type}: ${f.name || ""}`,
     }).bindPopup(faultPopup(f), { className: "aid-popup", offset: [0, -8] })));
-    if (faultsOn && activeLayer === layers.chart) faultsLayer.addTo(map);
+    renderFaults();
   }
 
   // --- measure and plan a route: nautical miles, true bearings, ETA ------------------------
@@ -6571,12 +6637,23 @@
     },
   });
   // Nautical and sea weather warnings, bridges and locks, speed limits on a route (notices.js).
+  // Drawn on the chart only, unless sea details are on for every map (seaHere).
   notices = FerryNotices.create({
-    map, api, esc, store, fmtWhen,
+    map, api, esc, store, fmtWhen, shown: seaHere,
     onChange: () => {
       if (!$("ships-dialog").querySelector('[data-pane="layers"]').hidden) renderLayers();
     },
   });
+  applySeaDetails = () => {
+    renderFaults();
+    notices.apply();
+    loadHarbours();
+  };
+  function setSeaEverywhere(on) {
+    seaEverywhere = on;
+    store.set("fw-sea-everywhere", on ? "1" : "0");
+    applySeaDetails();
+  }
   // Trips from ben's own Garmin plotter (Logbook tab). On a phone the sheet covers the
   // map, so it closes when a trip is shown.
   logbook = FerryLogbook.create({
@@ -6723,7 +6800,7 @@
 
   async function loadHarbours() {
     clearTimeout(harbourTimer);
-    const visible = harboursOn && map.getZoom() >= HARBOUR_MIN_ZOOM;
+    const visible = harboursOn && seaHere() && map.getZoom() >= HARBOUR_MIN_ZOOM;
     if (!visible) {
       if (harbourLayer && map.hasLayer(harbourLayer)) {
         harbourLayer.remove();
@@ -6747,7 +6824,7 @@
         : data.error && !data.harbours.length ? `Couldn't get them from OpenStreetMap just now: ${data.error}. Trying again by itself.` : "";
       if (data.pending) harbourTimer = setTimeout(loadHarbours, 5000);
       else harbourBox = box;
-      if (harboursOn) drawHarbours(data.harbours);
+      if (harboursOn && seaHere()) drawHarbours(data.harbours);
     } catch (err) {
       console.error(err);
     } finally {

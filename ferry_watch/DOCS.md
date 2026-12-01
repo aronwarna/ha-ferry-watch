@@ -10,7 +10,15 @@ sidebar.
   Positions arrive as the ships send them, with no polling.
 - **Tracks since last port.** A stop of more than 20 minutes counts as a port
   call. Each ship's track starts when it leaves port. Tap a ship to see its
-  whole current voyage.
+  whole current voyage. Untapped ships have no trail behind them, so the map
+  stays calm (Layers › **Trails behind ships** draws the last hour behind every
+  ship).
+- **A calm map, the sea detail on the chart.** Every ship is drawn the same
+  size and shape, your own ferries too (their name tag tells them apart). The
+  Map, Satellite, Terrain, Recent and Historic views are an overview: ships,
+  places and the weather you switch on. Harbours, faulty lights, nautical and
+  sea weather warnings, bridges and locks and speed limit areas show on the
+  Chart only, unless Layers › **Sea details on every map** is on.
 - **Map, satellite or nautical chart.** Switch with the buttons at the top.
   The chart has three styles, switched under the buttons:
   - **Drawn** (the default) is drawn by the add-on from Finland's open chart
@@ -235,8 +243,8 @@ when ("4.2 km from you · closest 1.1 km at 18:42"). Locations older than
 ## Other ships
 
 **On the map → Other ships** (off by default) shows all AIS traffic around the
-part of the map you're looking at as small triangles pointing along the course,
-coloured by type: passenger blue, cargo green, tanker red, high speed yellow,
+part of the map you're looking at, the same shape and size as your own ships,
+pointing along the course (a dot when lying still), coloured by type: passenger blue, cargo green, tanker red, high speed yellow,
 tugs, pilots and service boats teal, fishing orange, sailing and pleasure
 magenta, anything else grey. Tap one for its name, type, length, speed and
 destination, and **Follow** to keep it on the map like a followed ship.
@@ -257,22 +265,26 @@ map. It covers Finland only.
 
 ## Faulty lights and buoys
 
-On the chart view, navigation aids reported faulty (unlit, damaged, missing or
-off position) show as a red ring with "!". Tap one for "Unlit since 3 Oct", the
+On the chart view, from zoom 11 (where the chart draws its buoys and lights),
+navigation aids reported faulty (unlit, damaged, missing or off position) show
+as a small see-through red ring with "!". Tap one for "Unlit since 3 Oct", the
 light or buoy and its fairway. The list comes from Digitraffic and is read at
 most every 30 minutes, only while the chart view is shown. Switch it off under
 **On the map → Faulty lights and buoys**.
 
 ## Warnings and waterways
 
-**On the map → Warnings and waterways** has three switches. They work on every
-map type.
+These switches are in Layers under **On the chart**. They show on the chart
+view only, so the other maps stay a calm overview; **Sea details on every map**
+shows them (and harbours and faulty lights) on every map type, as before 0.82.
 
 - **Nautical warnings**: the navigational warnings for Finnish waters (from Traficom),
   such as firing exercises, works in a fairway, marks missing or moved and
-  things adrift. Each shows as an amber diamond with "!", with its line or area
-  dashed in the same colour. Tap the diamond for the text, the place and how
-  long it holds. Read every 10 minutes. A single faulty light or buoy is not a
+  things adrift. Each shows as a see-through amber diamond with "!", with its
+  line or area dashed in the same colour; zoomed out the diamonds are smaller,
+  and those that would overlap merge into one diamond with their number (tap it
+  to zoom in to them). Tap a diamond for the text, the place and how long it
+  holds. Read every 10 minutes. A single faulty light or buoy is not a
   nautical warning; those are under **Faulty lights and buoys**.
 - **Sea weather warnings**: the Finnish Meteorological Institute's warnings for
   the sea areas (wind, waves, icing). The warned areas are tinted yellow,
@@ -282,7 +294,7 @@ map type.
   place, otherwise Porkkala) always shows as a small warning sign with the wind
   speed in the conditions pill at the top, and in full when you tap the pill.
 - **Bridges, locks and canals**: Väylävirasto's opening bridges, locks and lock
-  canals, from zoom 9. Tap one for its clearance, width, length and depth where
+  canals, from zoom 10. Tap one for its clearance, width, length and depth where
   the data has them, and **All details** for the rest. Opening bridges show
   their clearance next to them from zoom 12. Fetched once every two weeks. The
   open data has no list of fixed bridges; those are on the chart itself.
@@ -678,8 +690,9 @@ plenty for finding things by eye.
 ## Harbours
 
 **On the map → Harbours** (on by default) shows marinas and harbours from
-OpenStreetMap from zoom 11: a red sailboat on the chart view, a blue tag on the
-map and satellite views. Tap one for its services (guest berths, fuel, toilets,
+OpenStreetMap from zoom 11 on the chart view: a red sailboat (a small dot below
+zoom 13). With **Sea details on every map** on they show on the other maps too,
+as a blue tag. A long press on any map lists the harbours near that place. Tap one for its services (guest berths, fuel, toilets,
 shower, sauna, electricity, water, waste, slipway, restaurant), depth, website
 and phone, as mapped in OpenStreetMap. The list is downloaded the first time
 it's needed and refreshed once a month; missing services may just not be mapped
@@ -689,8 +702,8 @@ yet.
 
 **On the map** in the menu shows the Tallink Silja, Viking Line, Eckerö Line,
 Finnlines and Finferries fleets (Finferries includes Utö, Kökar and Tuuli on the
-Utö route). Each fleet has a switch: when it's on, its ships appear on the map as
-smaller markers with a short tail, and tapping one shows its whole current
+Utö route). Each fleet has a switch: when it's on, its ships appear on the map, named on
+hover, below your own ships, and tapping one shows its whole current
 voyage and a photo when Wikipedia has one. **Add to my ships** on a fleet ship's
 card makes it one of your ships, with alerts and stats.
 
