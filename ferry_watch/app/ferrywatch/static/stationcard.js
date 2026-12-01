@@ -22,66 +22,73 @@
     return null;
   }
 
-  /* One graph for the week: snow depth as wide soft bars, rain (and snowfall as water) as
-     narrow blue bars beside them, each on its own scale from the bottom; the day's high and
-     low temperature as two lines over the whole height, with 0 °C dotted and the last
-     values written at the right. */
+  /* One graph for the week: the day's low to high temperature as a shaded band (warm
+     above 0 °C, cold below, 0 °C dotted, the last low and high written at the right), rain
+     (and snowfall as water) as bars, and snow depth as a line, the bars and the line each
+     on their own scale from the bottom. */
+  let clipN = 0;
   function graph(days, snow, t, today) {
-    const n = days.length, cw = (W - PAD_L - PAD_R) / n, x0 = (i) => PAD_L + i * cw;
+    const n = days.length, cw = (W - PAD_L - PAD_R) / n, xc = (i) => PAD_L + i * cw + cw / 2;
     const top = 5, room = BASE - top;
-    let out = "";
+    let out = `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${BASE + 0.5}" y2="${BASE + 0.5}" class="g-base"/>`;
     const cm = snow?.cm || [], rain = t?.r || [];
-    const hasSnow = cm.some((v) => v != null), hasRain = rain.some((v) => v != null);
-    const snowTop = Math.max(10, ...cm.filter((v) => v != null)), rainTop = Math.max(8, ...rain.filter((v) => v != null));
-    const barRoom = room * (t?.tx || t?.tn ? 0.6 : 0.9); // leave the top to the temperature lines
-    for (let i = 0; i < n; i++) {
-      const v = cm[i], r = rain[i];
-      const sw = hasRain ? cw * 0.5 : cw * 0.62, rw = Math.max(3, cw * 0.18);
-      const sx = hasRain ? x0(i) + cw * 0.14 : x0(i) + (cw - sw) / 2, rx = sx + sw + 1.5;
-      if (v != null && v > 0) {
-        const h = Math.max(1.5, (v / snowTop) * barRoom);
-        out += `<rect x="${f1(sx)}" y="${f1(BASE - h)}" width="${f1(sw)}" height="${f1(h)}" rx="2" class="g-snow"/>`;
+    const rainTop = Math.max(8, ...rain.filter((v) => v != null));
+    rain.forEach((r, i) => {
+      if (r == null || r <= 0) return;
+      const h = Math.max(1.5, (r / rainTop) * room * 0.42), w = Math.max(4, cw * 0.34);
+      out += `<rect x="${f1(xc(i) - w / 2)}" y="${f1(BASE - h)}" width="${f1(w)}" height="${f1(h)}" rx="1.5" class="g-rain"/>`;
+    });
+    const hi = t?.tx || [], lo = t?.tn || [];
+    const all = [...hi, ...lo].filter((v) => v != null);
+    if (all.length) {
+      let a = Math.min(...all), b = Math.max(...all);
+      if (b - a < 6) { const m = (a + b) / 2; a = m - 3; b = m + 3; }
+      const y = (v) => top + ((b - v) / (b - a)) * (room - 4);
+      // the band, in pieces where a day has both its low and its high
+      let band = "", edgeHi = "", edgeLo = "", run = [];
+      const flush = () => {
+        if (!run.length) return;
+        const pts = run.length === 1 ? [[run[0][0] - cw * 0.3, ...run[0].slice(1)], [run[0][0] + cw * 0.3, ...run[0].slice(1)]] : run;
+        band += `M${pts.map(([x, h]) => `${f1(x)},${f1(y(h))}`).join("L")}L${pts.slice().reverse().map(([x, , l]) => `${f1(x)},${f1(y(l))}`).join("L")}Z`;
+        edgeHi += `M${pts.map(([x, h]) => `${f1(x)},${f1(y(h))}`).join("L")}`;
+        edgeLo += `M${pts.map(([x, , l]) => `${f1(x)},${f1(y(l))}`).join("L")}`;
+        run = [];
+      };
+      for (let i = 0; i < n; i++) {
+        if (hi[i] != null && lo[i] != null) run.push([xc(i), hi[i], lo[i]]);
+        else flush();
       }
-      if (r != null && r > 0) {
-        const h = Math.max(1.5, (r / rainTop) * barRoom * 0.75);
-        out += `<rect x="${f1(hasSnow ? rx : x0(i) + (cw - rw) / 2)}" y="${f1(BASE - h)}" width="${f1(rw)}" height="${f1(h)}" rx="1.2" class="g-rain"/>`;
-      }
+      flush();
+      const z = Math.min(BASE, Math.max(top, y(0))), id = `scg${++clipN}`;
+      out += `<defs><clipPath id="${id}w"><rect x="0" y="0" width="${W}" height="${f1(z)}"/></clipPath>` +
+        `<clipPath id="${id}c"><rect x="0" y="${f1(z)}" width="${W}" height="${f1(H - z)}"/></clipPath></defs>`;
+      out += `<g clip-path="url(#${id}w)"><path d="${band}" class="g-band g-warm"/><path d="${edgeHi}" class="g-edge g-warm-e"/><path d="${edgeLo}" class="g-edge g-warm-e"/></g>`;
+      out += `<g clip-path="url(#${id}c)"><path d="${band}" class="g-band g-cold"/><path d="${edgeHi}" class="g-edge g-cold-e"/><path d="${edgeLo}" class="g-edge g-cold-e"/></g>`;
+      if (a < 0 && b > 0) out += `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${f1(y(0))}" y2="${f1(y(0))}" class="g-zero"/>`;
+      // the last measured high and low at the right edge
+      const lh = latest(hi), ll = latest(lo);
+      let yh = lh ? y(lh[1]) : null, yl = ll ? y(ll[1]) : null;
+      if (yh != null && yl != null && yl - yh < 11) { const m = (yh + yl) / 2; yh = m - 5.5; yl = m + 5.5; }
+      const cls = (v) => (v < 0 ? "g-cold-t" : "g-warm-t");
+      if (lh) out += `<text x="${W - PAD_R + 4}" y="${f1(yh + 3.5)}" class="g-lbl ${cls(lh[1])}">${num(lh[1])}°</text>`;
+      if (ll) out += `<text x="${W - PAD_R + 4}" y="${f1(yl + 3.5)}" class="g-lbl ${cls(ll[1])}">${num(ll[1])}°</text>`;
     }
-    out = `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${BASE + 0.5}" y2="${BASE + 0.5}" class="g-base"/>` + out;
-    const hi = t?.tx, lo = t?.tn;
-    if (hi || lo) {
-      const all = [...(hi || []), ...(lo || [])].filter((v) => v != null);
-      if (all.length) {
-        let a = Math.min(...all), b = Math.max(...all);
-        if (b - a < 6) { const m = (a + b) / 2; a = m - 3; b = m + 3; }
-        const y = (v) => top + ((b - v) / (b - a)) * (room - 4);
-        if (a < 0 && b > 0) {
-          out += `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${f1(y(0))}" y2="${f1(y(0))}" class="g-zero"/>`;
-        }
-        const line = (vals, cls) => {
-          let d = "", dots = "";
-          vals.forEach((v, i) => {
-            if (v == null) return;
-            const px = x0(i) + cw / 2, py = y(v);
-            d += `${d && vals[i - 1] != null ? "L" : "M"}${f1(px)},${f1(py)}`;
-            dots += `<circle cx="${f1(px)}" cy="${f1(py)}" r="1.9" class="${cls}"/>`;
-          });
-          return d ? `<path d="${d}" class="${cls}"/>${dots}` : "";
-        };
-        out += line(lo || [], "g-lo") + line(hi || [], "g-hi");
-        // the last measured high and low at the right edge
-        const lh = latest(hi || []), ll = latest(lo || []);
-        let yh = lh ? y(lh[1]) : null, yl = ll ? y(ll[1]) : null;
-        if (yh != null && yl != null && yl - yh < 11) { const m = (yh + yl) / 2; yh = m - 5.5; yl = m + 5.5; }
-        if (lh) out += `<text x="${W - PAD_R + 4}" y="${f1(yh + 3.5)}" class="g-lbl g-hi-t">${num(lh[1])}°</text>`;
-        if (ll) out += `<text x="${W - PAD_R + 4}" y="${f1(yl + 3.5)}" class="g-lbl g-lo-t">${num(ll[1])}°</text>`;
-      }
+    if (cm.some((v) => v != null)) {
+      const snowTop = Math.max(10, ...cm.filter((v) => v != null));
+      const ys = (v) => BASE - 1 - (v / snowTop) * room * (all.length ? 0.72 : 0.85);
+      let d = "", dots = "";
+      cm.forEach((v, i) => {
+        if (v == null) return;
+        d += `${d && cm[i - 1] != null ? "L" : "M"}${f1(xc(i))},${f1(ys(v))}`;
+        dots += `<circle cx="${f1(xc(i))}" cy="${f1(ys(v))}" r="2.1" class="g-snow-d"/>`;
+      });
+      out += `<path d="${d}" class="g-snow"/>${dots}`;
     }
-    // day letters under the bars; the last day (today) in bold
+    // day letters under the graph; the last day (today) in bold
     days.forEach((iso, i) => {
       const last = i === n - 1;
       const label = last && today ? "Today" : utc(iso).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" }).slice(0, 2);
-      out += `<text x="${f1(x0(i) + cw / 2)}" y="${H - 2}" class="g-day${last ? " g-last" : ""}">${label}</text>`;
+      out += `<text x="${f1(xc(i))}" y="${H - 2}" class="g-day${last ? " g-last" : ""}">${label}</text>`;
     });
     return `<svg class="sc-graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${out}</svg>`;
   }

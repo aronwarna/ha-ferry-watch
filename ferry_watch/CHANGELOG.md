@@ -7,8 +7,8 @@
   - **Three key figures:** today's snow depth against the usual, the latest day's low and
     high temperature (and how much warmer or colder the week ran than usual), and the
     week's rain and snowfall (as water) against the usual.
-  - **One graph for the week:** snow depth as soft bars, rain as narrow blue bars, and the
-    day's high and low temperature as a red and a blue line, with 0 °C dotted.
+  - **One graph for the week:** the day's low to high temperature as a shaded band (red
+    above 0 °C, blue below, 0 °C dotted), rain as blue bars and snow depth as a line.
   - **Now:** temperature and wind from an FMI weather station on the same spot.
   - Where the snow post has no thermometer (common in Sweden), the nearest one within
     15 km is used and named.
