@@ -13,8 +13,9 @@ sidebar.
   whole current voyage. Untapped ships have no trail behind them, so the map
   stays calm (Layers › **Trails behind ships** draws the last hour behind every
   ship).
-- **A calm map, the sea detail on the chart.** Every ship is drawn the same
-  size and shape, your own ferries too (their name tag tells them apart). The
+- **A calm map, the sea detail on the chart.** Every ship is the same small
+  triangle pointing where it's going (a dot when lying still), your own ferries
+  too, in their colour with their name tag. The
   Map, Satellite, Terrain, Recent and Historic views are an overview: ships,
   places and the weather you switch on. Harbours, faulty lights, nautical and
   sea weather warnings, bridges and locks and speed limit areas show on the
@@ -243,8 +244,8 @@ when ("4.2 km from you · closest 1.1 km at 18:42"). Locations older than
 ## Other ships
 
 **On the map → Other ships** (off by default) shows all AIS traffic around the
-part of the map you're looking at, the same shape and size as your own ships,
-pointing along the course (a dot when lying still), coloured by type: passenger blue, cargo green, tanker red, high speed yellow,
+part of the map you're looking at as small triangles pointing along the course
+(a dot when lying still), the same as your own ships, coloured by type: passenger blue, cargo green, tanker red, high speed yellow,
 tugs, pilots and service boats teal, fishing orange, sailing and pleasure
 magenta, anything else grey. Tap one for its name, type, length, speed and
 destination, and **Follow** to keep it on the map like a followed ship.

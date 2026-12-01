@@ -544,46 +544,60 @@
 
   // --- markers ----------------------------------------------------------------
 
-  // Every ship is drawn the same size and shape, the tracked ferries too (their name tag
-  // tells them apart): its length on screen, shorter zoomed out where there are many.
-  const shipLength = (z) => (z >= 9 ? 16 : z >= 7 ? 13 : 10);
-  const HULL_UNITS = 23.5; // the hull below, bow to stern, in its 28-unit box
-  const shipBox = (z) => Math.round((shipLength(z) * 28) / HULL_UNITS);
+  // Every ship on the map is the same small mark (ben: minimalism), the one other ships
+  // always had: a triangle pointing along the course, a dot when lying still. The tracked
+  // ferries get the same, in their own colour; their name tag tells them apart. shipMark is
+  // its size (half its width across the course, as a Boat's radius), smaller zoomed out.
+  const shipMark = (z) => (z >= 9 ? 7 : z >= 7 ? 5.5 : 4.5);
+  const SHIP_TAP_BOX = 26; // the tap area round a ferry's mark, in px
+  const r2 = (v) => Math.round(v * 100) / 100;
+  // The course to point along, or null when the ship lies still (a dot).
+  const courseOf = (info) => {
+    const p = info.position;
+    if (!p || info.in_port || (p.sog != null && p.sog < 0.5)) return null;
+    return p.heading ?? p.cog ?? 0;
+  };
+  function shipMarkSvg(color, course, r) {
+    const h = SHIP_TAP_BOX / 2;
+    const shape = course == null
+      ? `<circle r="${r2(r * 0.55)}"/>`
+      : `<path d="M0 ${r2(-1.15 * r)} L${r2(0.65 * r)} ${r2(0.8 * r)} L${r2(-0.65 * r)} ${r2(0.8 * r)} Z"/>`;
+    return `<svg width="${SHIP_TAP_BOX}" height="${SHIP_TAP_BOX}" viewBox="${-h} ${-h} ${SHIP_TAP_BOX} ${SHIP_TAP_BOX}" style="transform: rotate(${course ?? 0}deg)">
+      <g fill="${color}" stroke="#fff" stroke-width="1" stroke-linejoin="round">${shape}</g></svg>`;
+  }
 
+  // The ship drawn larger, as on the card and in playback.
   function shipSvg(color, rotation, size = 28) {
     return `<svg width="${size}" height="${size}" viewBox="-14 -14 28 28" style="transform: rotate(${rotation}deg)">
       <path d="M0 -12 L6 -2 L6 10 Q0 13 -6 10 L-6 -2 Z" fill="${color}" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
     </svg>`;
   }
 
-  const rotationOf = (info) => (info.position ? (info.position.heading ?? info.position.cog ?? 0) : 0);
-
   function markerIcon(info, dimmed) {
     const classes = ["ship-icon"];
     if (dimmed) classes.push("dimmed");
     if (isStale(info)) classes.push("stale");
     if (info.fleet) classes.push("fleet");
-    const size = shipBox(map.getZoom());
     return L.divIcon({
       className: classes.join(" "),
-      html: shipSvg(info.color, rotationOf(info), size),
-      iconSize: [size, size],
-      iconAnchor: [size / 2, size / 2],
+      html: shipMarkSvg(info.color, courseOf(info), shipMark(map.getZoom())),
+      iconSize: [SHIP_TAP_BOX, SHIP_TAP_BOX],
+      iconAnchor: [SHIP_TAP_BOX / 2, SHIP_TAP_BOX / 2],
     });
   }
 
-  const iconKeyOf = (info, dimmed) => `${info.color}|${dimmed}|${isStale(info)}|${Boolean(info.fleet)}|${shipBox(map.getZoom())}`;
+  const iconKeyOf = (info, dimmed) => `${info.color}|${dimmed}|${isStale(info)}|${Boolean(info.fleet)}|${shipMark(map.getZoom())}|${courseOf(info) == null}`;
 
   function refreshIcon(entry, dimmed) {
     const info = entry.info;
     const key = iconKeyOf(info, dimmed);
     if (entry.iconKey !== key) {
       entry.iconKey = key;
-      entry.rotation = rotationOf(info);
+      entry.rotation = courseOf(info) ?? 0;
       entry.marker.setIcon(markerIcon(info, dimmed));
       return;
     }
-    const rotation = rotationOf(info);
+    const rotation = courseOf(info) ?? 0;
     if (rotation !== entry.rotation) {
       entry.rotation = rotation;
       const svg = entry.marker.getElement()?.querySelector("svg");
@@ -858,7 +872,7 @@
     if (!entry.marker) {
       // Fleet ships sit below the main ships and are named on hover only.
       entry.iconKey = iconKeyOf(info, dimmed);
-      entry.rotation = rotationOf(info);
+      entry.rotation = courseOf(info) ?? 0;
       entry.label = info.fleet ? info.name : shortName(info.name);
       entry.marker = L.marker([p.lat, p.lon], {
         icon: markerIcon(info, dimmed), keyboard: true, title: info.name, zIndexOffset: info.fleet ? -500 : 0,
@@ -903,7 +917,7 @@
     if (on) loadTails().catch(console.error);
   }
 
-  // The ships take their size for the zoom (shipLength).
+  // The ships take their size for the zoom (shipMark).
   map.on("zoomend", () => {
     for (const entry of ships.values()) {
       if (entry.marker) refreshIcon(entry, Boolean(focused && focused.mmsi !== entry.info.mmsi));
@@ -1205,7 +1219,7 @@
     let boat = traffic.get(mmsi);
     if (!boat) {
       const course = sog != null && sog >= 0.5 ? (heading ?? cog) : null;
-      boat = new Boat([lat, lon], { renderer: trafficCanvas, radius: trafficSize(Math.max(map.getZoom(), 12)), color: "#fff", weight: 1.25,
+      boat = new Boat([lat, lon], { renderer: trafficCanvas, radius: trafficSize(Math.max(map.getZoom(), 12)), color: "#fff", weight: 1,
         opacity: 0.9, fillColor: aisColor(type), fillOpacity: 0.85, course });
       boat.bindPopup(() => trafficPopup(boat), { className: "aid-popup", offset: [0, -4] });
       boat.addTo(trafficLayer);
@@ -3933,8 +3947,8 @@
     const line = (color) => icon(`<path d="M2 9h24" stroke="${color}" stroke-width="3" stroke-dasharray="5 4" fill="none"/>`);
     const boat = '<path d="M14 3v9M14 3l5 8h-5M9 12h11l-2 3h-7z" fill="currentColor" stroke="currentColor" stroke-width="0.8" stroke-linejoin="round"/>';
     const rows = [
-      [icon('<path d="M21.2 9 L15.2 5.4 L8 5.4 Q6.2 9 8 12.6 L15.2 12.6 Z" fill="#2563eb" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>'),
-        "A ship, pointing where it's going (other ships lying still are dots). All the same size; your ferries carry their name. Tap one of yours for its trip so far"],
+      [icon('<path d="M22 9 L9 4.5 L9 13.5 Z" fill="#2563eb" stroke="#fff" stroke-width="1" stroke-linejoin="round"/><circle cx="4" cy="9" r="3" fill="#2563eb" stroke="#fff" stroke-width="1"/>'),
+        "A ship: a small triangle pointing where it's going, a dot when lying still. Every ship the same size; your ferries carry their name. Tap one of yours for its trip so far"],
       [line(ZONE_STYLE.inner.color), "Inner route line: a ship crossing it counts as an inner passage"],
       [line(ZONE_STYLE.outer.color), "Outer route line"],
       [icon(`<path d="M5 4h18v10H5z" stroke="${ZONE_STYLE.phone.color}" stroke-width="2.5" stroke-dasharray="5 4" fill="${ZONE_STYLE.phone.color}" fill-opacity="0.12"/>`), "My area: alerts only while your phone is in it"],
@@ -4321,7 +4335,7 @@
   // one shared snapshot on the server, smaller marks the further out.
   const TRAFFIC_MIN_ZOOM = 5;
   const TRAFFIC_CIRCLE_KM = 60;
-  const trafficSize = (z) => shipLength(z) / 2; // a Boat's radius: half its length
+  const trafficSize = shipMark; // a Boat's radius
   const TRAFFIC_POLL = 30000;
   const AIS_CLASSES = [
     ["Passenger", "#2563eb", (t) => t >= 60 && t <= 69],
@@ -4402,25 +4416,22 @@
     a.hidden = false;
   }
 
-  // The same hull as the tracked ships, the same size, pointing along the course (a dot
-  // when still), drawn on one canvas for all of them.
+  // A small triangle along the course (a dot when still), drawn on one canvas for all of
+  // them; the tracked ferries' mark is the same (shipMarkSvg).
   const Boat = L.CircleMarker.extend({
     _updatePath() {
       const r = this._renderer;
       if (!r._drawing || this._empty()) return;
-      const p = this._point, ctx = r._ctx;
+      const p = this._point, ctx = r._ctx, size = this._radius;
       ctx.beginPath();
       if (this.options.course == null) {
-        ctx.arc(p.x, p.y, this._radius * 0.5, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, size * 0.55, 0, Math.PI * 2);
       } else {
-        const k = (2 * this._radius) / HULL_UNITS; // shipSvg's hull, in pixels
-        const a = (this.options.course * Math.PI) / 180, cos = Math.cos(a) * k, sin = Math.sin(a) * k;
+        const a = (this.options.course * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
         const pt = (dx, dy) => [p.x + dx * cos - dy * sin, p.y + dx * sin + dy * cos];
-        ctx.moveTo(...pt(0, -12));
-        ctx.lineTo(...pt(6, -2));
-        ctx.lineTo(...pt(6, 10));
-        ctx.quadraticCurveTo(...pt(0, 13), ...pt(-6, 10));
-        ctx.lineTo(...pt(-6, -2));
+        ctx.moveTo(...pt(0, -size * 1.15));
+        ctx.lineTo(...pt(size * 0.65, size * 0.8));
+        ctx.lineTo(...pt(-size * 0.65, size * 0.8));
         ctx.closePath();
       }
       r._fillStroke(ctx, this);
@@ -4493,7 +4504,7 @@
       const color = aisColor(type);
       let boat = traffic.get(mmsi);
       if (!boat) {
-        boat = new Boat([lat, lon], { renderer: trafficCanvas, radius: size, color: "#fff", weight: 1.25, opacity: 0.9,
+        boat = new Boat([lat, lon], { renderer: trafficCanvas, radius: size, color: "#fff", weight: 1, opacity: 0.9,
           fillColor: color, fillOpacity: 0.85, course });
         boat.bindPopup(() => trafficPopup(boat), { className: "aid-popup", offset: [0, -4] });
         boat.addTo(trafficLayer);

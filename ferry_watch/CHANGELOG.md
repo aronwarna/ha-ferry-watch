@@ -7,9 +7,9 @@
   - **No trails behind ships.** Tap a ship and its whole trip since port shows, as
     before. Layers › Traffic › **Trails behind ships** brings back the last hour behind
     every ship.
-  - **Every ship the same size.** Your ferries, fleet ships and other ships are all the
-    same hull shape and size, a little smaller zoomed out. Your ferries keep their name
-    tag. Other ships lying still are small dots.
+  - **Every ship the same small mark.** Your ferries and fleet ships now get the small
+    triangle other ships always had (a dot when lying still), the same size, a little
+    smaller zoomed out. Your ferries keep their colour and name tag.
   - **Sea detail on the chart only.** Harbours, faulty lights and buoys, nautical
     warnings, sea weather warning areas, bridges and locks and speed limit areas now
     show only on the Chart. Map, Satellite, Terrain, Recent and Historic show ships,

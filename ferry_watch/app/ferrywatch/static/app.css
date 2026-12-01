@@ -553,7 +553,7 @@ dialog h3 { font-size: 14px; margin: 16px 0 6px; }
 /* Other ships legend */
 .legend { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .legend li { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
-.legend i { width: 7px; height: 13px; clip-path: polygon(50% 0, 100% 42%, 100% 92%, 50% 100%, 0 92%, 0 42%); }
+.legend i { width: 10px; height: 11px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .popup-action { margin-top: 6px; }
 .credits { padding-left: 18px; margin: 4px 0; }
 .credits li { margin: 2px 0; }
