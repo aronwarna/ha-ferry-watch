@@ -235,7 +235,11 @@ def enc_tile_url(enc: dict[str, str], z: int, x: int, y: int, size: int = 512) -
 # their own buoys and lights, so OpenSeaMap's sea marks are left out where a map tile lies
 # wholly inside this; tiles on or beyond the boundary still get them. (longitude, latitude)
 FINNISH_WATERS = (
-    (24.15, 65.85), (24.0, 65.55), (23.3, 65.0), (22.6, 64.5), (21.6, 63.9), (20.95, 63.5),
+    # The Bay of Bothnia along the real border (Dec 2026: the earlier rough line ran up to
+    # 10 km west of it, and that strip had neither Traficom's depths nor the Swedish ones):
+    # the Torne's mouth, the territorial sea border round Kataja, and the 1972 continental
+    # shelf agreement's points 2 and 3, with a point on the line between them at 64.5°N.
+    (24.13, 65.85), (24.16, 65.68), (24.137, 65.515), (22.69, 64.5), (21.5, 63.667), (20.95, 63.5),
     (20.6, 63.1), (19.9, 62.4), (19.7, 61.5), (19.6, 60.8), (19.25, 60.35), (19.35, 60.0),
     (19.9, 59.7), (21.0, 59.45), (22.3, 59.5), (23.4, 59.6), (24.4, 59.72), (25.3, 59.85),
     (26.2, 59.92), (26.7, 60.05), (27.2, 60.25), (27.8, 60.55),
