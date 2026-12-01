@@ -1,3 +1,3 @@
 """Ferry Watch: live AIS tracking of selected ships for Home Assistant."""
 
-__version__ = "0.79.5"
+__version__ = "0.80.1"

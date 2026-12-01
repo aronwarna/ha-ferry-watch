@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.79.5
+## 0.80.1
 
 - **Tidier snow map on a phone.** Zoomed out over the Nordics, the snow layer drew a badge
   for every station it could fit and a ring for every other one, hundreds in all. Now:
@@ -13,6 +13,21 @@
 - **A value read off the map closes when the time changes.** The bubble from tapping the
   map (for example "No ice · Ice chart 23 Nov") stayed open over the map while the time bar
   moved on, showing a value for another day.
+
+## 0.80.0
+
+- **Sea ice back to the winter of 1980-81.** Before SMHI's charts (November 2017), the layer
+  now uses the same ice analysts' charts digitised by the Finnish Ice Service (Copernicus'
+  reprocessed Baltic ice charts, 1 km): how close the ice is and how thick, for every day
+  that was charted. The calendar goes back to 3 November 1980, and picking a day puts that
+  winter on the play bar. These older days have no ridge marks and look a little softer
+  than the newer charts. Tap the ice for its cover and thickness.
+- Older winters were charted only on some days. The NAS finds which ones by asking for
+  one small picture a day (about 7,700 days, done in roughly 15 minutes), and they appear
+  on the calendar as they are found. It then reads them in the background: the winter
+  you're looking at first, then SMHI's since 2017, then every older winter, newest first.
+  Everything is kept on the NAS for good (roughly 1-2 GB for all winters).
+- The overlay list is sent compressed (it now carries every day since 1980).
 
 ## 0.79.4
 
