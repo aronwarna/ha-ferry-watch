@@ -450,7 +450,7 @@
     sun: { label: "Sunshine", short: "Sunshine", unit: "h", digits: 0, note: "Hours of sunshine in the year (ERA5)", colour: "#facc15", era: true },
   };
 
-  function create({ api, center, locate, onShowMap }) {
+  function create({ api, center, locate, onShowMap, tap = null }) {
     let stations = null, progress = null, report = null, key = store.get("fw-climate-station");
     let tab = "station", loading = 0;
     let metric = store.get("fw-climate-metric") || "t";
@@ -1041,7 +1041,9 @@
       return b;
     }
 
-    const renderer = mapRenderer((k) => open(k), api);
+    // A tap on a station opens its small card on the map (stationcard.js) when the app
+    // gives one, else this view.
+    const renderer = mapRenderer((k) => (tap ? tap(k) : open(k)), api);
     if (globalThis.FerryOverlays) globalThis.FerryOverlays.renderers.climate = renderer;
     return { open, close, isOpen: () => !box.hidden, button, renderer };
   }

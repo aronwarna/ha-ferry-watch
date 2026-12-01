@@ -88,6 +88,7 @@ KEPT = 24  # series kept in memory (a station is up to 9)
 NORMAL = (1991, 2020)  # today's climate normal (WMO)
 OLD_NORMAL = (1961, 1990)  # the one before, for "then and now"
 NORMAL_MIN = 20  # years in a normal period needed to use it
+NEAR_KM = 15  # how far a card looks for a thermometer when the snow post has none
 MAP_MONTHS = 13  # months on the map's time bar
 MONTHS_TTL = 6 * 3600  # s a station's month table is reused while its files keep changing
 HOT = 250  # 0.1 °C: a "hot day" (hellepäivä) reaches 25 °C
@@ -1272,6 +1273,50 @@ class ClimateHistory:
                     out[a - i0: a - i0 + len(arr)] = arr
         except OSError:
             pass
+        return out
+
+    def _with_temp(self, key: str, lat: float, lon: float, max_km: float, end: date | None = None) -> tuple[dict[str, Any] | None, float]:
+        """The station itself when it measures temperature and still reports, else the
+        nearest one that does within max_km (snow posts often have no thermometer)."""
+        recent = day_index(end or self.today()) - 30
+
+        def ok(m: dict[str, Any]) -> bool:
+            return (bool({"t", "tn", "tx"} & set(m.get("v", []))) and m.get("d1", -1) >= recent
+                    and m.get("d0", 10 ** 9) <= recent + 30)
+
+        meta = self.cat.get(key)
+        if meta and ok(meta):
+            return meta, 0.0
+        best, best_km = None, max_km
+        for m in self.cat.values():
+            if not ok(m):
+                continue
+            km = _km((lat, lon), (m["lat"], m["lon"]))
+            if km <= best_km:
+                best, best_km = m, km
+        return best, (best_km if best else 0.0)
+
+    def week(self, key: str, lat: float, lon: float, end: date | None = None, count: int = 8,
+             max_km: float = NEAR_KM) -> dict[str, Any] | None:
+        """`count` days up to `end` (today) of temperature (mean, low, high) and rain at a station, or
+        at the nearest one with a thermometer, with the usual mean temperature on each day."""
+        end = min(end or self.today(), self.today())
+        meta, km = self._with_temp(key, lat, lon, max_km, end)
+        if not meta:
+            return None
+        days = [end - timedelta(days=k) for k in range(count - 1, -1, -1)]
+        i0 = day_index(days[0])
+        out: dict[str, Any] = {"k": meta["k"], "n": meta["n"], "src": meta["src"], "km": round(km, 1),
+                               "days": [d.isoformat() for d in days]}
+        have = set(meta.get("v", []))
+        for var in DAILY:
+            if var in have:
+                vals = self._slice(meta["k"], var, i0, i0 + count)
+                out[var] = [None if v == MISSING else v / 10 for v in vals]
+        norm = self._station_months(meta["k"]).norm
+        out["tu"] = [None if (u := day_normal(norm["t"], d)) is None else round(u, 1) for d in days]
+        out["ru"] = (None if any(day_normal(norm["r"], d, per_day=True) is None for d in days[1:])
+                     else round(sum(day_normal(norm["r"], d, per_day=True) for d in days[1:]), 1))
         return out
 
     def history(self, days: list[int], step: str = "month") -> dict[str, Any]:

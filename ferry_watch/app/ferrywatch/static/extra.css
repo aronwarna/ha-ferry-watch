@@ -1931,3 +1931,46 @@ body.bottom-tucked .wx-legend { bottom: calc(max(16px, env(safe-area-inset-botto
   .timebar, .strip, body.bottom-tucked .timebar, body.bottom-tucked .strip { transition: none; }
   .bottom-peek { animation: none; }
 }
+
+/* --- 0.83.0: a station's small card on the map (stationcard.js) --- */
+.station-card .leaflet-popup-content { margin: 10px 10px 8px; min-width: 0; width: auto !important; }
+/* solid: the map's badges and ship names would show through the glass */
+.station-card .leaflet-popup-content-wrapper, .station-card .leaflet-popup-tip { background: #1f232b; }
+.station-card a.leaflet-popup-close-button { color: var(--wx-muted); width: 30px; height: 30px; font: 20px/28px system-ui, sans-serif; }
+.sc { display: grid; gap: 6px; width: min(280px, calc(100vw - 56px)); font: 12px/1.3 system-ui, -apple-system, sans-serif; color: var(--wx-text); }
+.sc-wait { padding: 6px 4px; color: var(--wx-muted); }
+.sc-head { display: grid; gap: 1px; padding: 0 26px 4px 4px; }
+.sc-head strong { font-size: 14px; }
+.sc-head small, .sc-sub, .sc-note, .sc-now small { color: var(--wx-muted); font-size: 11px; }
+.sc-stats { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 4px; }
+.sc-row { border: 0; border-radius: 8px; cursor: pointer; text-align: left; color: inherit; font: inherit; background: transparent; }
+.sc-row:hover, .sc-row:focus-visible { background: rgba(255, 255, 255, 0.08); outline: none; }
+.sc-stat { display: grid; gap: 1px; align-content: start; min-width: 0; padding: 5px 6px; background: rgba(255, 255, 255, 0.05); }
+.sc-label { display: flex; align-items: center; gap: 5px; color: var(--wx-muted); font-size: 11px; white-space: nowrap; }
+.sc-big { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-sub { color: var(--wx-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-key { flex: 0 0 auto; display: inline-block; width: 9px; height: 9px; border-radius: 2px; }
+.k-snow { height: 3px; border-radius: 2px; background: #c7d2fe; }
+.k-rain { background: #3b82f6; width: 5px; }
+.k-temp { background: linear-gradient(rgba(248, 113, 113, 0.75) 50%, rgba(56, 189, 248, 0.75) 50%); }
+.sc-graphbtn { display: block; width: 100%; padding: 4px 0 0; }
+.sc-graph { display: block; width: 100%; height: auto; overflow: visible; }
+.g-rain { fill: #3b82f6; opacity: 0.85; }
+.g-base { stroke: rgba(255, 255, 255, 0.18); stroke-width: 1; }
+.g-zero { stroke: rgba(255, 255, 255, 0.4); stroke-width: 1; stroke-dasharray: 1.5 3; }
+.g-band { stroke: none; }
+.g-warm { fill: rgba(248, 113, 113, 0.28); }
+.g-cold { fill: rgba(56, 189, 248, 0.28); }
+.g-edge { fill: none; stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+.g-warm-e { stroke: rgba(248, 113, 113, 0.8); }
+.g-cold-e { stroke: rgba(56, 189, 248, 0.85); }
+.g-snow { fill: none; stroke: #c7d2fe; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.g-snow-d { fill: #c7d2fe; }
+.g-lbl { font: 600 10px system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
+.g-warm-t { fill: #fca5a5; }
+.g-cold-t { fill: #7dd3fc; }
+.g-day { font: 9.5px system-ui, -apple-system, sans-serif; fill: var(--wx-muted); text-anchor: middle; }
+.g-last { font-weight: 700; fill: var(--wx-text); }
+.sc-now { padding: 4px 4px 0; font-variant-numeric: tabular-nums; }
+.sc-now > span { color: var(--wx-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 2px; }
+.sc-note { margin: 2px 4px 0; }

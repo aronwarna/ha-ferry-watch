@@ -4053,8 +4053,18 @@
     const c = map.getCenter();
     return { lat: c.lat, lon: c.lng, label: "the map's centre" };
   }
+  // A tap on a snow or climate station: a small card on the map with its week (snow,
+  // temperature, rain, and the weather now), each row opening the big view.
+  const stationCard = FerryStationCard.create({
+    api,
+    map,
+    day: () => (overlays.time ? new Date(overlays.time * 1000).toISOString().slice(0, 10) : null),
+    openSnow: (k) => snowView.open(k),
+    openClimate: (k) => climateView.open(k),
+  });
   const snowView = FerrySnow.create({
     api,
+    tap: (k) => stationCard.show(k),
     // Distances from the device the panel is open on (its browser's location), else the
     // phone Home Assistant tracks when it was seen in the last 3 days, else the map's centre.
     locate: () => here.deviceFix(),
@@ -4066,6 +4076,7 @@
   // the climate layer, or the snow view's neighbour; "See it on the map" turns the layer on.
   const climateView = FerryClimate.create({
     api,
+    tap: (k) => stationCard.show(k),
     locate: () => here.deviceFix(),
     center: () => snowCenter(),
     onShowMap: async () => {
