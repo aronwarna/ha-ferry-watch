@@ -1886,7 +1886,7 @@ class ForeignSource:
         def write() -> None:
             levels = V.make_levels(built)
             overview = {k: L for k, L in V.make_overview(built).items() if k in OVERVIEW_KEYS}
-            V.write_block(path, {"v": 2, "missing": missing, "absent": [], "rev": V.PART_REV.get(PART, 0)},
+            V.write_block(path, {"v": 2, "missing": missing, "absent": [], "rev": V.part_rev(PART, (bx, by))},
                           levels, overview)
 
         await V.in_thread(write)

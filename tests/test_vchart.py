@@ -1962,3 +1962,60 @@ def test_land_abroad_turns_the_same_way_as_the_base_map():
             assert all(_signed(ring) <= 0 for ring in land)
     assert vchart.land_ring([0, 0, 0, 10, 10, 10, 10, 0]) == [0, 0, 0, 10, 10, 10, 10, 0]
     assert _signed(vchart.land_ring([0, 0, 10, 0, 10, 10, 0, 10])) < 0
+
+
+def test_zoomed_out_bothnian_bay_maze_of_20m_lines_thinned():
+    # The open Bay of Bothnia (ben, Dec 2026): 20 m rings a few km across all over a flat
+    # 10-30 m seabed made zooms 8-9 a maze; zoomed out only the bigger shapes stay.
+    loop = [(10000, 10000), (40000, 10000), (40000, 30000), (10000, 30000), (10000, 10000)]
+    big = [(5000, 5000), (60000, 5000), (60000, 60000), (5000, 60000), (5000, 5000)]
+    key = blocks_for(11, *tile_at(65.0, 24.4, 11)[1:])[0]
+    layers = vchart.layers_from_rows({"contour": [[[20], None, loop], [[20], None, big]]})
+
+    def count(z):
+        s = 11 - z
+        return len(vchart.make_tile(z, key[0] >> s, key[1] >> s, {key: layers}).get("contour", ()))
+
+    assert count(9) == 1 and count(10) == 2 and count(11) == 2
+
+
+def test_bay_of_bothnia_border_follows_the_real_one():
+    # ben, Dec 2026: a white strip between Finland's and Sweden's depths that never filled.
+    # FINNISH_WATERS ran up to 10 km west of the real border there, so the Swedish depths
+    # stopped short and Traficom has none past the border.
+    from ferrywatch.charts import _inside
+    assert not _inside(23.95, 65.40) and not _inside(22.5, 64.5) and not _inside(21.6, 63.85)
+    assert _inside(24.10, 65.40) and _inside(22.9, 64.5) and _inside(21.95, 63.85)
+    # Foreign parts built before it moved are made again up there, not elsewhere.
+    hap = tile_at(65.4, 23.9, vchart.BLOCK_Z)[1:]
+    tal = tile_at(59.45, 24.5, vchart.BLOCK_Z)[1:]
+    assert vchart.part_rev("fx", hap) == 2 and vchart.part_rev("fx", tal) == 1
+    assert vchart._fetch_again({"rev": 1}, f"{hap[0]}_{hap[1]}.fx.fwc")
+    assert not vchart._fetch_again({"rev": 1}, f"{tal[0]}_{tal[1]}.fx.fwc")
+    assert vchart.part_rev("", hap) == 0
+
+
+def test_swedish_depths_reach_the_real_border_in_the_bay_of_bothnia():
+    from ferrywatch import foreign
+
+    class Flat:
+        def depth_m(self, mx, my, lon, lat):
+            return 15.0
+
+    _, bx, by = tile_at(65.40, 24.0, vchart.BLOCK_Z)
+    built = foreign.BlockBuilder(bx, by, Flat()).finish(True)
+    tile = vchart.make_tile(11, bx, by, {(bx, by): built})
+    to_b = vchart.to_block(bx, by)
+
+    def wet(lon, lat):
+        x, y = to_b(*vchart.lonlat_to_mercator(lon, lat))
+        k = vchart.EXTENT / vchart.UNITS
+        return vchart._in_water({"depth": [[4, *rings] for _, *rings in tile["xdepth"]]}, x * k, y * k)
+
+    minx, miny, maxx, maxy = vchart.block_bounds(bx, by)
+    (w, s), (e, n) = vchart.mercator_to_lonlat(minx, miny), vchart.mercator_to_lonlat(maxx, maxy)
+    lat = (s + n) / 2
+    border = 24.137 + (lat - 65.515) * (24.137 - 21.5) / (65.515 - 63.667)
+    assert w < border < e
+    assert wet(border - 0.02, lat)  # Sweden's side, right up to the border
+    assert not wet(border + 0.05, lat)  # Finland's, from Traficom
