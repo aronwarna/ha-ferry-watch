@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.81.6
+
+- **The empty strip in the Bay of Bothnia is filled.** Between Finland's and Sweden's
+  depths a strip up to 10 km wide, from Tornio down towards the Kvarken, never got any
+  depths at any zoom and stayed plain white. The add-on's outline of Finnish waters ran
+  west of the real border there, so the Swedish depths stopped at that line while
+  Traficom's stop at the border itself. The outline now follows the real border (the
+  territorial sea round Kataja and the 1972 Finland-Sweden continental shelf line), and
+  the Swedish side up there is built again by itself after the update.
+- **A calmer Bay of Bothnia zoomed out.** Out there the sea is a flat 10-30 m, and the
+  20 m line wanders round every rise of the seabed, so zooms 8-10 were a maze of small
+  blue rings and scraps. Zoomed out, only depth lines a few km across or more are drawn
+  now (closer in, every one as before).
+
 ## 0.81.5
 
 - **No snow colour where there is no snow.** Since 0.79.2 the live snow map had borrowed

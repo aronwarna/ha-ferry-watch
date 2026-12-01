@@ -142,7 +142,7 @@ OVERVIEW_RECUT = 60
 # s a zoomed-far-out tile (made from its children, see merge_tiles) is shown as made before
 # it's made again, in the background.
 PYRAMID_RECUT = 600
-TILE_REV = 36  # bump when tiles change, so browsers don't keep drawing cached old ones
+TILE_REV = 37  # bump when tiles change, so browsers don't keep drawing cached old ones
 # Complete tiles from zoom BLOCK_MIN_Z are kept on disk (gzipped JSON, a few kB each) while
 # the blocks they're cut from don't change: a view seen before then needs neither those
 # blocks in RAM nor a cut. The oldest go once the cache passes this size.
@@ -277,6 +277,10 @@ FOREIGN_PART = "fx"
 # fx 1: smoothed, nested depths; mark 1: every building's outline and true size; fw 1: the
 # routes' navigable depth; cbl 1: OpenStreetMap's cables).
 PART_REV = {"tss": 1, "fx": 1, "mark": 1, "fw": 1, "cbl": 1}
+# A part's newer revision only in some blocks: (part, revision, lon/lat box). fx 2: the Bay
+# of Bothnia's foreign depths, made again where FINNISH_WATERS's border moved east to the
+# real one (Dec 2026); built before that, they stopped at the old line, leaving a white strip.
+PART_REV_AREAS = (("fx", 2, (19.0, 63.0, 25.0, 66.2)),)
 
 MML_PARTS = ("mml", "lake", "land", "mark")  # only with a Land Survey key
 # Parts only needed from some zoom: the dense land detail isn't downloaded for blocks only
@@ -400,7 +404,10 @@ CONTOUR_MIN = 16
 # Zoomed further out, bigger (8: when made from zoom 9's tiles). Zooms 10-12 leave out the
 # smallest rings too, unsmoothed (ben, Nov 2026: "make the zooms less messy"; the light blue
 # still shows each shoal under 10 m), and from zoom 13 every contour is drawn.
-CONTOUR_MIN_AT = {12: 10, 11: 14, 10: 24, 9: 20, 8: 32}
+# In the open Bay of Bothnia (10-30 m deep, flat) the 20 m line wanders round every rise of
+# the seabed, and with the old sizes zooms 8-10 were a maze of blue scraps (ben, Dec 2026:
+# "the north still looks like this"): there only the lines a few km across stay.
+CONTOUR_MIN_AT = {12: 10, 11: 14, 10: 48, 9: 64, 8: 96}
 HOLE_MIN = 1.5  # tile units: zoomed out, a hole in a depth area smaller than this (an islet) is filled
 LINE_MARGIN = UNITS * TILE_BUFFER // EXTENT  # block units lines are kept past a block's edge (see build_into)
 
@@ -4427,7 +4434,7 @@ class VectorChart:
         path = self._path(bx, by, part)
 
         def write() -> None:
-            meta = {"v": 2, "missing": missing, "absent": absent, "rev": PART_REV.get(part, 0), "lit": LIT_LEVEL}
+            meta = {"v": 2, "missing": missing, "absent": absent, "rev": part_rev(part, (bx, by)), "lit": LIT_LEVEL}
             write_block(path, meta, make_levels(built), make_overview(built))
 
         await in_thread(write)
@@ -5044,7 +5051,27 @@ def _fetch_again(meta: dict, name: str) -> bool:
     fetched, the file is older than its part's PART_REV, or it has 0.16.5's drawn contours."""
     bits = name.split(".")
     part = bits[1] if len(bits) == 3 else ""
-    return bool(meta.get("missing")) or meta.get("rev", 0) < PART_REV.get(part, 0) or bool(meta.get("fill"))
+    return bool(meta.get("missing")) or meta.get("rev", 0) < part_rev(part, bits[0]) or bool(meta.get("fill"))
+
+
+def part_rev(part: str, block: str | tuple[int, int] | None = None) -> int:
+    """The revision a block's part file must have (PART_REV, or PART_REV_AREAS's where the
+    block lies in one of its boxes); ``block`` as (bx, by) or its file name's "bx_by"."""
+    rev = PART_REV.get(part, 0)
+    if block is None:
+        return rev
+    try:
+        bx, by = (int(v) for v in block.split("_")) if isinstance(block, str) else block
+    except ValueError:
+        return rev
+    for p, r, (lon0, lat0, lon1, lat1) in PART_REV_AREAS:
+        if p != part or r <= rev:
+            continue
+        minx, miny, maxx, maxy = block_bounds(bx, by)
+        (w, s_), (e, n) = mercator_to_lonlat(minx, miny), mercator_to_lonlat(maxx, maxy)
+        if w < lon1 and e > lon0 and s_ < lat1 and n > lat0:
+            rev = r
+    return rev
 
 
 def _age(path: Path) -> float | None:
