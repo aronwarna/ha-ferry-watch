@@ -347,6 +347,7 @@ class Web:
         r.add_get("/api/overlay-value/{overlay_id}", self.overlay_value)
         r.add_get("/api/sky", self.sky)
         r.add_get("/api/overlay/{overlay_id}/{ts}", self.overlay_points)
+        r.add_get("/api/overlay-history/{overlay_id}", self.overlay_history)
         r.add_get("/api/overlay/{overlay_id}/{ts}/{z}/{x}/{y}", self.overlay_tile)
         r.add_post("/api/vchart/sample", self.vchart_sample)
         r.add_get("/api/vchart/sample/{name}", self.vchart_sample_file)
@@ -835,6 +836,25 @@ class Web:
             raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})
         return web.json_response(data, dumps=lambda d: json.dumps(d, separators=(",", ":")),
                                  headers={"Cache-Control": "max-age=600"})
+
+    async def overlay_history(self, request: web.Request) -> web.Response:
+        """Frames of a layer with a history for the shared playback: days=<UTC day numbers>
+        (at most 62) and step=day|week|month|year."""
+        from .overlays import HISTORY_MAX, HISTORY_STEPS
+        try:
+            days = [int(d) for d in request.query.get("days", "").split(",") if d]
+        except ValueError:
+            raise web.HTTPBadRequest(text="days=<day numbers>") from None
+        step = request.query.get("step", "day")
+        if not days or len(days) > HISTORY_MAX or step not in HISTORY_STEPS or min(days) < -100000 or max(days) > 100000:
+            raise web.HTTPBadRequest(text=f"days: 1 to {HISTORY_MAX} day numbers; step: {'|'.join(HISTORY_STEPS)}")
+        data = await self.fw.overlays.history(request.match_info["overlay_id"], days, step)
+        if data is None:
+            raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})
+        # Days long past don't change; today's readings may still come in.
+        recent = max(days) * 86400 > time.time() - 3 * 86400
+        return web.json_response(data, dumps=lambda d: json.dumps(d, separators=(",", ":")),
+                                 headers={"Cache-Control": "no-store" if recent else "max-age=3600"})
 
     async def overlay_value(self, request: web.Request) -> web.Response:
         try:
@@ -1537,7 +1557,7 @@ class Web:
     async def snow_land(self, request: web.Request) -> web.Response:
         """The land the snow layer is cut to (not kept here: the browser keeps it a day)."""
         from .snow import land_outline
-        text = await asyncio.to_thread(land_outline)
+        text = await asyncio.to_thread(land_outline, everywhere=request.query.get("all") == "1")
         return web.Response(text=text, content_type="application/json",
                             headers={"Cache-Control": "max-age=86400"})
 

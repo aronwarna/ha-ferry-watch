@@ -7,9 +7,11 @@
      every month since the start as a grid; year-by-year charts of each measure with their
      trend; records; nearby stations. A second tab ranks every station by last month.
    - The map layer "Climate history" (overlays.js renderer "climate"): a soft field over the
-     land of how much warmer or wetter than usual a month or a year was, with the stations'
-     numbers on small tags. The time bar plays the last 13 months; any month or year back
-     to the start of the records can be picked under the switch.
+     land of how much warmer or wetter than usual a day, week, month or year was (or how warm
+     and wet it was), with the stations' numbers on small tags. The shared player plays the
+     last 13 months, or any period back to the start of the records with the other layers
+     that are on: day by day with the sea ice, say. When another layer colours the land it
+     is drawn as lines instead (isotherms, the freezing line bold).
 
    Warm is red and cool is blue, as in Ed Hawkins' warming stripes; wet is teal and dry is
    brown. The view uses the snow view's dark look (its classes), so both feel like one. */
@@ -46,6 +48,16 @@
   const gradient = (stops, colour) => `linear-gradient(90deg, ${stops.map((s, i) => `${colour(s[0])} ${(i / (stops.length - 1) * 100).toFixed(0)}%`).join(", ")})`;
   const WARM_GRADIENT = gradient(WARM, warmColour);
   const WET_GRADIENT = gradient(WET, wetColour);
+  // The map's actual temperatures: the forecast temperature layer's colours (fields.js).
+  const TEMP = [[-30, 125, 70, 160], [-20, 80, 80, 190], [-10, 50, 130, 210], [-5, 80, 180, 225], [0, 160, 225, 230],
+    [3, 130, 210, 170], [7, 120, 200, 110], [11, 190, 210, 90], [15, 240, 205, 70], [20, 245, 150, 50], [25, 230, 90, 50], [30, 190, 40, 60]];
+  // Actual rain as mm a day (a month's total over its days): pale to deep blue.
+  const RAIN = [[0, 236, 240, 245], [0.5, 199, 222, 247], [1.5, 147, 197, 253], [3, 96, 165, 250], [6, 37, 99, 235], [12, 30, 64, 175], [25, 76, 29, 149]];
+  const tempRgb = (v) => ramp(TEMP, v);
+  const rainRgb = (perDay) => ramp(RAIN, perDay);
+  const TEMP_GRADIENT = gradient(TEMP.filter((st) => st[0] >= -20 && st[0] <= 25), (v) => rgb(tempRgb(v)));
+  const RAIN_GRADIENT = gradient(RAIN, (v) => rgb(rainRgb(v)));
+  const STEP_DAYS = { day: 1, week: 7, month: 30.4, year: 365.25 };
 
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -78,13 +90,26 @@
   const FIELD_KM = 110;
   const CELL = 6;
 
+  // The climate as lines (when another layer has the land's colours).
+  const signTxt = (v) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v)}`;
+  const WARM_LINES = [-3, -2, -1, 1, 2, 3].map((v) => ({ v, label: `${signTxt(v)}°`, width: Math.abs(v) >= 2 ? 1.7 : 1.2,
+    color: v < 0 ? "#93c5fd" : "#fca5a5", dash: v < 0 ? [5, 4] : null }));
+  const WET_LINES = [50, 75, 125, 150, 200].map((v) => ({ v, label: `${v}%`, width: v === 50 || v === 200 ? 1.7 : 1.2,
+    color: v < 100 ? "#fcd34d" : "#5eead4", dash: v < 100 ? [5, 4] : null }));
+  const RAIN_LINES = [1, 2, 5, 10].map((v) => ({ v, label: `${v} mm/d`, width: 1.2, color: "#bfdbfe" }));
+  const isoDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
+  const tsOf = (iso) => Date.parse(`${iso.length === 7 ? `${iso}-01` : iso.length === 4 ? `${iso}-01-01` : iso}T00:00:00Z`) / 1000;
+
   function mapRenderer(onStation, api) {
-    let layer = null, data = null, live = null, liveTime = null, mapRef = null;
+    let layer = null, data = null, mapRef = null, style = { mode: "colour" }, ctl = null;
     let mode = store.get("fw-climate-map-mode") === "rain" ? "rain" : "temp";
-    let pinned = null; // "YYYY" or "YYYY-MM", else the time bar's month
-    let summaryEl = null;
+    let show = store.get("fw-climate-map-show") === "actual" ? "actual" : "diff";
+    let summaryEl = null, box = null;
     const now = new Date();
     const lastMonth = () => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)); return d.toISOString().slice(0, 7); };
+    // The step of the frame shown: the player's in the past, else the latest months'.
+    const stepNow = () => data?.step || "month";
+    const days = () => STEP_DAYS[stepNow()] || 30.4;
 
     // [lat, lon, t, t usual, rain, rain usual] per station.
     function rows() {
@@ -92,7 +117,20 @@
       return data.points.map((p, i) => ({ lat: p[0], lon: p[1], t: p[2], tn: p[3], r: p[4], rn: p[5],
         key: data.info?.keys?.[i], name: data.info?.names?.[i] }));
     }
-    const valueOf = (p) => (mode === "rain" ? (p.r != null && p.rn ? (100 * p.r) / p.rn : null) : (p.t != null && p.tn != null ? p.t - p.tn : null));
+    function valueOf(p) {
+      if (show === "actual") return mode === "rain" ? (p.r != null ? p.r / days() : null) : p.t;
+      return mode === "rain" ? (p.r != null && p.rn ? (100 * p.r) / p.rn : null) : (p.t != null && p.tn != null ? p.t - p.tn : null);
+    }
+    const colourOf = (v) => (show === "actual" ? (mode === "rain" ? rainRgb(v) : tempRgb(v)) : mode === "rain" ? wetRgb(v) : warmRgb(v));
+    const offOf = (v) => (show === "actual" ? 1 : mode === "rain" ? Math.abs(v - 100) / 40 : Math.abs(v) / 2);
+    function levels(lo, hi) {
+      if (show === "actual") return mode === "rain" ? RAIN_LINES : (globalThis.FerryFields?.tempLevels(lo, hi, stepNow() === "day" ? 2 : 1) || []);
+      return mode === "rain" ? WET_LINES : WARM_LINES;
+    }
+    function tagText(p) {
+      if (show === "actual") return mode === "rain" ? `${Math.round(p.r)}` : `${p.t < 0 ? "−" : ""}${Math.abs(p.t).toFixed(stepNow() === "year" ? 1 : Math.abs(p.t) < 10 ? 1 : 0)}°`;
+      return mode === "rain" ? `${Math.round(p.v)}%` : sign(p.v);
+    }
 
     function draw(ctx, w, h, mp, mask) {
       const pts = [];
@@ -107,10 +145,11 @@
       const a = mp.latLngToContainerPoint(c), b = mp.latLngToContainerPoint([c.lat + 1, c.lng]);
       const pxKm = Math.abs(a.y - b.y) / 111.2;
       const R = FIELD_KM * pxKm, R2 = R * R;
-      const colourOf = mode === "rain" ? wetRgb : warmRgb;
+      const lines = style.mode === "lines";
       if (R > CELL * 1.5) {
         const gw = Math.ceil(w / CELL) + 1, gh = Math.ceil(h / CELL) + 1;
         const img = new ImageData(gw, gh);
+        const vals = lines ? new Float32Array(gw * gh).fill(NaN) : null;
         const near = pts.filter((p) => p.x > -R && p.y > -R && p.x < w + R && p.y < h + R);
         for (let gy = 0; gy < gh; gy++) {
           for (let gx = 0; gx < gw; gx++) {
@@ -127,44 +166,62 @@
             if (!sw) continue;
             const v = sv / sw;
             const fade = Math.max(0, Math.min(1, (1 - Math.sqrt(best) / R) / 0.45));
+            if (lines) { if (fade >= 0.35) vals[gy * gw + gx] = v; continue; }
             const [r, g, bl] = colourOf(v);
             const j = 4 * (gy * gw + gx);
             img.data[j] = r; img.data[j + 1] = g; img.data[j + 2] = bl;
-            const off = mode === "rain" ? Math.abs(v - 100) / 40 : Math.abs(v) / 2;
-            img.data[j + 3] = Math.round(255 * 0.72 * fade * Math.min(1, 0.3 + off));
+            img.data[j + 3] = Math.round(255 * 0.72 * fade * Math.min(1, 0.3 + offOf(v)));
           }
         }
-        const small = document.createElement("canvas");
-        small.width = gw; small.height = gh;
-        small.getContext("2d").putImageData(img, 0, 0);
-        ctx.imageSmoothingEnabled = true;
-        ctx.drawImage(small, -CELL / 2, -CELL / 2, gw * CELL, gh * CELL);
-        if (mask) { // climate on land: the drawn chart's water is cut out
-          ctx.globalCompositeOperation = "destination-out";
-          ctx.drawImage(mask.canvas, 0, 0, w, h);
-          ctx.globalCompositeOperation = "source-over";
+        // Lines and colours on a canvas of their own, so the cut leaves the tags alone.
+        const field = document.createElement("canvas");
+        field.width = ctx.canvas.width; field.height = ctx.canvas.height;
+        const fc = field.getContext("2d");
+        fc.setTransform(ctx.getTransform());
+        if (lines) {
+          let lo = Infinity, hi = -Infinity;
+          for (const v of vals) if (!Number.isNaN(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+          if (Number.isFinite(lo)) globalThis.FerryFields?.isolines(fc, { vals, nx: gw, ny: gh, x0: 0, y0: 0, step: CELL }, levels(lo, hi), { w, h });
+        } else {
+          const small = document.createElement("canvas");
+          small.width = gw; small.height = gh;
+          small.getContext("2d").putImageData(img, 0, 0);
+          fc.imageSmoothingEnabled = true;
+          fc.drawImage(small, -CELL / 2, -CELL / 2, gw * CELL, gh * CELL);
         }
+        if (mask?.land) { // climate on land: only the land is kept
+          fc.globalCompositeOperation = "destination-in";
+          fc.drawImage(mask.land, 0, 0, w, h);
+        }
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(field, 0, 0);
+        ctx.restore();
       }
       const zoom = mp.getZoom();
       const placed = [];
-      pts.sort((p, q) => Math.abs(mode === "rain" ? q.v - 100 : q.v) - Math.abs(mode === "rain" ? p.v - 100 : p.v));
+      pts.sort((p, q) => offOf(q.v) - offOf(p.v));
       ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       for (const p of pts) {
         if (p.x < -20 || p.y < -20 || p.x > w + 20 || p.y > h + 20) continue;
         const free = placed.every((q) => Math.abs(q.x - p.x) > 34 || Math.abs(q.y - p.y) > 18);
-        if (free && zoom >= 4) {
+        // As lines over another layer's colours, the numbers only zoomed in.
+        if (free && zoom >= (lines ? 7 : 4)) {
           placed.push(p);
-          const text = mode === "rain" ? `${Math.round(p.v)}%` : sign(p.v);
+          const text = tagText(p);
           const tw = Math.max(20, ctx.measureText(text).width + 10);
           const y = p.y - 13;
           ctx.fillStyle = "rgba(8, 13, 26, 0.82)";
           ctx.beginPath();
           ctx.roundRect(p.x - tw / 2, y - 8, tw, 16, 8);
           ctx.fill();
-          const hot = mode === "rain" ? p.v >= 110 : p.v >= 0.3, cold = mode === "rain" ? p.v <= 90 : p.v <= -0.3;
-          ctx.fillStyle = mode === "rain" ? (hot ? "#5eead4" : cold ? "#fcd34d" : "#e2e8f0") : (hot ? "#fca5a5" : cold ? "#93c5fd" : "#e2e8f0");
+          if (show === "actual") ctx.fillStyle = rgb(colourOf(p.v));
+          else {
+            const hot = mode === "rain" ? p.v >= 110 : p.v >= 0.3, cold = mode === "rain" ? p.v <= 90 : p.v <= -0.3;
+            ctx.fillStyle = mode === "rain" ? (hot ? "#5eead4" : cold ? "#fcd34d" : "#e2e8f0") : (hot ? "#fca5a5" : cold ? "#93c5fd" : "#e2e8f0");
+          }
           ctx.fillText(text, p.x, y + 0.5);
         }
         ctx.beginPath();
@@ -177,9 +234,12 @@
       }
     }
 
-    const prepare = (mp, w, h) => {
-      const F = globalThis.FerryFields;
-      return F?.waterMask && data ? F.waterMask(mp, w, h, [54.5, 10, 70.5, 32]).catch(() => null) : null;
+    // The land to keep (snow.js's: Natural Earth, the drawn chart's coast zoomed in).
+    const prepare = async (mp, w, h) => {
+      const S = globalThis.FerrySnow;
+      if (!data || !S?.landMask) return null;
+      const land = await S.landMask(api, mp, w, h).catch(() => null);
+      return land ? { land } : null;
     };
 
     function nearest(latlng, mp) {
@@ -197,29 +257,34 @@
     let relegend = null; // set by the app: draws the map's legend again
     function redraw() { layer?.redraw(); if (summaryEl) summaryEl.textContent = summaryText(); relegend?.(); }
 
-    async function pin(period) {
-      if (!period) { pinned = null; data = live; redraw(); return; }
-      pinned = period;
-      try {
-        const got = await api(`api/climate/map?period=${period}`);
-        if (pinned !== period) return;
-        data = got;
-      } catch (err) { console.error(err); }
-      redraw();
-    }
-
+    // The day, week, month or year shown.
     function periodLabel() {
-      const p = pinned || (liveTime ? new Date(liveTime * 1000).toISOString().slice(0, 7) : null);
-      if (!p) return "";
-      if (p.length === 4) return p;
-      return `${MONTHS_LONG[Number(p.slice(5, 7)) - 1]} ${p.slice(0, 4)}`;
+      const ts = data?.time;
+      if (ts == null) return "";
+      const d = new Date(ts * 1000);
+      const step = stepNow();
+      if (step === "year") return String(d.getUTCFullYear());
+      if (step === "month") return `${MONTHS_LONG[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+      const day = (x) => new Date(x * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+      if (step === "week") return `${day(ts)} – ${day(ts + 6 * 86400)} ${new Date((ts + 6 * 86400) * 1000).getUTCFullYear()}`;
+      return `${day(ts)} ${d.getUTCFullYear()}`;
     }
+    const stepWord = () => ({ day: "day", week: "week", month: "month", year: "year" })[stepNow()];
 
     function summaryText() {
       const list = rows().map((p) => ({ ...p, v: valueOf(p) })).filter((p) => p.v != null);
       const when = periodLabel();
-      if (!list.length) return `${when ? `${when}: ` : ""}no complete records for this ${pinned?.length === 4 ? "year" : "month"} yet`;
+      if (!list.length) return `${when ? `${when}: ` : ""}no complete records for this ${stepWord()} yet`;
       const mean = list.reduce((a, p) => a + p.v, 0) / list.length;
+      if (show === "actual") {
+        if (mode === "rain") {
+          const top = list.reduce((a, b) => (b.r > a.r ? b : a));
+          return `${when}: ${Math.round(mean * days())} mm on average, the most ${Math.round(top.r)} mm at ${top.name}`;
+        }
+        const cold = list.reduce((a, b) => (b.t < a.t ? b : a)), warm = list.reduce((a, b) => (b.t > a.t ? b : a));
+        const frost = list.filter((p) => p.t < 0).length;
+        return `${when}: ${deg(mean)} on average; below freezing at ${frost} of ${list.length} stations (coldest ${deg(cold.t)} at ${cold.name}, warmest ${deg(warm.t)})`;
+      }
       if (mode === "rain") {
         const wet = list.filter((p) => p.v >= 100).length;
         return `${when}: ${Math.round(mean)}% of the usual rain on average; wetter than usual at ${wet} of ${list.length} stations`;
@@ -229,78 +294,98 @@
       return `${when}: ${sign(mean)} °C against the usual on average, warmer at ${warm} of ${list.length} stations (most at ${top.name}, ${sign(top.v)} °C)`;
     }
 
-    // Under the layer's switch: temperature or rain, and any month or year.
-    function controls() {
-      const box = document.createElement("div");
+    // Under the layer's switch: temperature or rain, against the usual or as it was, and a
+    // day, month or year to go to, which moves the shared player there (with the other
+    // layers that are on).
+    function controls(c) {
+      ctl = c || ctl;
+      box = document.createElement("div");
       box.className = "snow-map-controls climate-map-controls";
-      const isYear = pinned?.length === 4;
-      const month = pinned && !isYear ? pinned : lastMonth();
-      const year = isYear ? pinned : String(now.getUTCFullYear() - 1);
+      const ts = ctl?.time ?? tsOf(lastMonth());
       box.innerHTML = `<div class="segmented" role="group" aria-label="Colour by">
           <button type="button" data-m="temp" aria-pressed="${mode === "temp"}">Temperature</button>
           <button type="button" data-m="rain" aria-pressed="${mode === "rain"}">Rain</button></div>
-        <div class="segmented" role="group" aria-label="Period">
-          <button type="button" data-p="month" aria-pressed="${!isYear}">A month</button>
-          <button type="button" data-p="year" aria-pressed="${isYear}">A whole year</button></div>
+        <div class="segmented" role="group" aria-label="Show">
+          <button type="button" data-s="diff" aria-pressed="${show === "diff"}">Against the usual</button>
+          <button type="button" data-s="actual" aria-pressed="${show === "actual"}">As it was</button></div>
+        <div class="segmented" role="group" aria-label="Step">
+          <button type="button" data-p="day">Day</button><button type="button" data-p="month">Month</button><button type="button" data-p="year">Year</button></div>
         <div class="snow-map-day"><button type="button" data-step="-1" aria-label="Before">‹</button>
-          <input type="month" min="1756-01" max="${lastMonth()}" value="${month}" aria-label="Month to show" ${isYear ? "hidden" : ""}>
-          <input type="number" min="1756" max="${now.getUTCFullYear() - 1}" value="${year}" aria-label="Year to show" class="climate-year" ${isYear ? "" : "hidden"}>
+          <input type="date" min="1959-01-01" max="${isoDay(Date.now() / 1000 - 86400)}" value="${isoDay(ts)}" aria-label="Day to show" data-in="day">
+          <input type="month" min="1756-01" max="${lastMonth()}" value="${isoDay(ts).slice(0, 7)}" aria-label="Month to show" data-in="month">
+          <input type="number" min="1756" max="${now.getUTCFullYear() - 1}" value="${isoDay(ts).slice(0, 4)}" aria-label="Year to show" class="climate-year" data-in="year">
           <button type="button" data-step="1" aria-label="After">›</button>
-          <button type="button" class="snow-map-now" ${pinned ? "" : "hidden"}>Back to now</button></div>
+          <button type="button" class="snow-map-now" hidden>Back to now</button></div>
         <div class="small muted snow-map-sum"></div>`;
       summaryEl = box.querySelector(".snow-map-sum");
       summaryEl.textContent = summaryText();
-      const monthIn = box.querySelector('input[type="month"]'), yearIn = box.querySelector(".climate-year");
-      const nowBtn = box.querySelector(".snow-map-now");
-      const yearMode = () => !yearIn.hidden;
-      const go = (p) => { nowBtn.hidden = !p; pin(p); };
       box.querySelectorAll("[data-m]").forEach((b) => b.addEventListener("click", () => {
         mode = b.dataset.m;
         store.set("fw-climate-map-mode", mode);
         box.querySelectorAll("[data-m]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
         redraw();
       }));
-      box.querySelectorAll("[data-p]").forEach((b) => b.addEventListener("click", () => {
-        const y = b.dataset.p === "year";
-        box.querySelectorAll("[data-p]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-        yearIn.hidden = !y; monthIn.hidden = y;
-        go(y ? yearIn.value : monthIn.value === lastMonth() && !pinned ? null : monthIn.value);
+      box.querySelectorAll("[data-s]").forEach((b) => b.addEventListener("click", () => {
+        show = b.dataset.s;
+        store.set("fw-climate-map-show", show);
+        box.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+        redraw();
       }));
-      monthIn.addEventListener("change", () => monthIn.value && go(monthIn.value));
-      yearIn.addEventListener("change", () => { const y = Number(yearIn.value); if (y >= 1756 && y < now.getUTCFullYear()) go(String(y)); });
+      box.querySelectorAll("[data-p]").forEach((b) => b.addEventListener("click", () => {
+        if (!ctl) return;
+        const want = b.dataset.p;
+        let at = ctl.time ?? tsOf(lastMonth());
+        // A month or year not over yet has no numbers: the last complete one.
+        if (want === "month" && isoDay(at).slice(0, 7) > lastMonth()) at = tsOf(lastMonth());
+        if (want === "year" && Number(isoDay(at).slice(0, 4)) >= now.getUTCFullYear()) at = tsOf(String(now.getUTCFullYear() - 1));
+        ctl.goTo(at, { step: want });
+      }));
+      box.querySelectorAll("[data-in]").forEach((input) => input.addEventListener("change", () => {
+        if (!ctl || !input.value) return;
+        const want = input.dataset.in;
+        ctl.goTo(tsOf(input.value), { step: want === "day" ? null : want });
+      }));
       box.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
-        const step = Number(b.dataset.step);
-        if (yearMode()) {
-          const y = Number(yearIn.value) + step;
-          if (y < 1756 || y >= now.getUTCFullYear()) return;
-          yearIn.value = String(y);
-          go(String(y));
-        } else {
-          const [y, m] = (monthIn.value || lastMonth()).split("-").map(Number);
-          const d = new Date(Date.UTC(y, m - 1 + step, 1)).toISOString().slice(0, 7);
-          if (d < "1756-01" || d > lastMonth()) return;
-          monthIn.value = d;
-          go(d);
+        if (!ctl) return;
+        const by = Number(b.dataset.step), before = ctl.time;
+        ctl.step(by);
+        if (ctl.time === before && before != null) { // the end of the latest months: on into the past
+          const d = new Date(before * 1000);
+          ctl.goTo(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + by, 1) / 1000, { step: "month" });
         }
       }));
-      nowBtn.addEventListener("click", () => {
-        monthIn.value = lastMonth(); monthIn.hidden = false; yearIn.hidden = true;
-        box.querySelectorAll("[data-p]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.p === "month")));
-        go(null);
-      });
+      box.querySelector(".snow-map-now").addEventListener("click", () => ctl?.live());
+      sync(ctl);
       return box;
+    }
+
+    // The player moved: the step, the fields and "Back to now" follow it.
+    function sync(c) {
+      ctl = c || ctl;
+      if (!box || !box.isConnected || !ctl) return;
+      const step = ctl.period ? ctl.stepOf() : "month";
+      const kind = step === "year" ? "year" : step === "month" ? "month" : "day";
+      box.querySelectorAll("[data-p]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.p === kind)));
+      box.querySelectorAll("[data-in]").forEach((input) => {
+        input.hidden = input.dataset.in !== kind;
+        if (ctl.time != null && document.activeElement !== input) {
+          const iso = isoDay(ctl.time);
+          input.value = kind === "year" ? iso.slice(0, 4) : kind === "month" ? iso.slice(0, 7) : iso;
+        }
+      });
+      box.querySelector(".snow-map-now").hidden = !ctl.period;
+      if (summaryEl) summaryEl.textContent = summaryText();
     }
 
     return {
       extra: controls,
-      pin,
+      sync,
       set relegend(fn) { relegend = fn; },
-      draw(group, d, { opacity, map }) {
-        // One month of the time bar: { time, points: [[lat, lon, t, t usual, rain, rain usual]] }.
-        live = d;
-        liveTime = d?.time ?? null;
-        if (!pinned) data = live;
+      draw(group, d, { opacity, map, style: st }) {
+        // One frame: { time, step?, points: [[lat, lon, t, t usual, rain, rain usual]] }.
+        data = d;
         mapRef = map;
+        style = st || { mode: "colour" };
         if (!layer) {
           const F = globalThis.FerryFields;
           layer = F.canvasLayer(function (ctx, w, h, mp, ready) { draw(ctx, w, h, mp, ready); }, prepare);
@@ -312,14 +397,25 @@
         }
         if (summaryEl) summaryEl.textContent = summaryText();
       },
-      hide() { layer?.remove(); layer = null; data = null; live = null; pinned = null; },
+      hide() { layer?.remove(); layer = null; data = null; },
       valueAt(latlng, map) {
         const p = nearest(latlng, map);
         if (p?.key) setTimeout(() => onStation(p.key), 0);
         return null; // the station's climate opens instead of a popup
       },
+      linesKey() {
+        if (show === "actual") return mode === "rain" ? "rain, mm a day" : "isotherms, 0 °C bold";
+        return mode === "rain" ? "% of the usual rain" : "°C against the usual, dashed where colder";
+      },
       legend() {
-        const note = `${periodLabel() || "last month"} · against 1991–2020 · tap a station`;
+        const usual = stepNow() === "day" || stepNow() === "week" ? "against 1991–2020 (eased from its months)" : "against 1991–2020";
+        const note = `${periodLabel() || "last month"} · ${show === "actual" ? "as it was" : usual}`;
+        if (show === "actual") {
+          if (mode === "rain") {
+            return { unit: "mm a day", gradient: RAIN_GRADIENT, note, ticks: [[0, "0"], [33.3, "1.5"], [50, "3"], [66.7, "6"], [100, "25"]] };
+          }
+          return { unit: "°C", gradient: TEMP_GRADIENT, note, ticks: [[0, "−20"], [22, "−5"], [40, "3"], [62, "11"], [80, "20"], [100, "25"]] };
+        }
         if (mode === "rain") {
           return { unit: "% of the usual rain", gradient: WET_GRADIENT, note,
             ticks: [[0, "50"], [42.9, "100"], [71.4, "160"], [100, "200+"]] };

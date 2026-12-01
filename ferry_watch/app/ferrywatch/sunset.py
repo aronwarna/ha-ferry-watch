@@ -370,7 +370,7 @@ def overlay(registry: Overlays, **changes: Any) -> Overlay:
         id=ID, title="Sunset & sunrise", kind="points", points=points, value=value, max_age=3 * 3600, refresh=1800,
         color="#f97316", icon="sunset", group="field", opacity=0.8, min_zoom=3, frame_ms=1500,
         bounds=registry.registry[FORECAST].bounds if FORECAST in registry.registry else None, valid_for=12 * 3600,
-        attribution=ATTRIBUTION,
+        attribution=ATTRIBUTION, surface="all",
         note="How colourful each sunset and sunrise of the next two days is likely to be: cloud high up to catch "
              "the light, a clear way in for it under the clouds towards the sun, and no low cloud, fog or rain "
              "where you stand. Tap the map for why; zoom in for spots on land with an open view that way.",

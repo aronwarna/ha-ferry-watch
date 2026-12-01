@@ -904,10 +904,12 @@ button.danger:hover { background: rgba(220, 38, 38, 0.08); }
 .wx-legend-ticks span { position: absolute; top: 2px; transform: translateX(-50%); }
 .wx-legend-ticks span:first-child { transform: none; }
 .wx-legend-ticks span:last-child { transform: translateX(-100%); }
-body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px + 68px); }
+body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px + var(--tb-h, 62px) + 6px); }
 @media (min-width: 900px) {
-  /* Beside the time bar on a wide screen, not over it. */
+  /* Beside the time bar on a wide screen, not over it (above it while the side panel
+     narrows the map and pushes the bar to the left). */
   body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px); }
+  body.menu-open:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px + var(--tb-h, 62px) + 6px); }
 }
 body:has(#card:not([hidden])) .wx-legend, body:has(.strip[hidden]) .wx-legend { visibility: hidden; }
 @media (max-width: 560px) { body.weather-open .wx-legend { visibility: hidden; } }
@@ -1821,3 +1823,71 @@ body.snow-open .leaflet-control-container { visibility: hidden; }
 .snow-map-day button { min-width: 34px; min-height: 32px; border: 1px solid var(--border); border-radius: 10px; background: transparent; cursor: pointer; font-size: 16px; }
 .snow-map-day .snow-map-now { font-size: 13px; padding: 0 10px; }
 .snow-dec-metric { justify-self: start; }
+
+/* --- the shared player: periods, speed, lanes per layer, held frames (0.80.0) --------- */
+.timebar .player-time { align-items: center; gap: 6px; }
+.tb-period, .tb-speed {
+  flex: 0 0 auto; height: 24px; padding: 0 9px; border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); color: var(--wx-text);
+  font: 600 11.5px/1 system-ui, -apple-system, sans-serif; cursor: pointer; white-space: nowrap;
+}
+.tb-period { max-width: 58%; overflow: hidden; text-overflow: ellipsis; }
+.tb-speed { min-width: 34px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.timebar .player-info { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 560px) {
+  /* Room for the day and the period on a phone: the speed lives in the period panel there. */
+  .timebar .tb-speed { display: none; }
+  .timebar .player-clock { font-size: 14px; }
+  .tb-period { max-width: 58%; }
+}
+/* The period panel reads on its own: nothing of the colour scale through it. */
+body:has(.tb-periods:not([hidden])) .wx-legend { visibility: hidden; }
+.timebar .player-info:empty { display: none; }
+.timebar .player-info:empty + .tb-period, .timebar .player-info:empty + .tb-period[hidden] + .tb-speed { margin-left: auto; }
+.timebar.is-past .tb-period { border-color: #a78bfa; background: rgba(167, 139, 250, 0.22); color: #fff; }
+.timebar.is-past .player-range { --accent: #a78bfa; }
+.tb-lanes { display: block; width: calc(100% - 18px); margin: 0 9px 2px; }
+.tb-status { display: flex; flex-wrap: wrap; gap: 1px 10px; margin: 2px 2px 0; font-size: 11px; line-height: 1.35; color: var(--wx-muted); }
+.tb-status i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
+.tb-periods {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 2;
+  max-height: min(68vh, 540px); overflow: auto; padding: 8px 12px 12px; border-radius: 14px;
+  background: rgba(15, 23, 42, 0.97); color: var(--wx-text); box-shadow: var(--shadow);
+  border: 1px solid rgba(255, 255, 255, 0.08); font-size: 13px;
+}
+.tbp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.tbp-close { width: 32px; height: 32px; border: 0; background: none; color: var(--wx-text); font-size: 22px; cursor: pointer; }
+.tbp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.tbp-chips button, .tbp-steps button, .tbp-speeds button {
+  min-height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.2);
+  background: transparent; color: var(--wx-text); font: inherit; font-size: 13px; cursor: pointer;
+}
+.tbp-chips button[aria-pressed="true"], .tbp-steps button[aria-pressed="true"], .tbp-speeds button[aria-pressed="true"] {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+}
+.tbp-steps, .tbp-speeds { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; }
+.tbp-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.tbp-row > span { min-width: 54px; color: var(--wx-muted); }
+.tbp-row > span + input { flex: 1; }
+.tbp-row select, .tbp-row input {
+  min-width: 0; min-height: 32px; padding: 4px 8px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06); color: var(--wx-text); font: inherit; color-scheme: dark;
+}
+.tbp-row input { flex: 1; }
+.tbp-label { margin: 10px 0 5px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--wx-muted); }
+.tbp-note { margin: 6px 0 0; color: var(--wx-muted); font-size: 12px; line-height: 1.4; }
+.tbp-cover { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 12px; }
+.tbp-cover i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+/* A frame standing in for a day without its own (the ice chart's Monday on Tuesday): greyed. */
+.leaflet-weather-pane .overlay-frame.ov-held { filter: saturate(0.3) brightness(1.08) contrast(0.9); }
+/* Two colour scales when land and sea each have one; a line each for layers drawn as lines. */
+.wx-legend-block + .wx-legend-block { margin-top: 5px; padding-top: 5px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.wx-legend-head em { font-style: normal; font-weight: 400; color: var(--wx-muted); }
+.wx-legend-lines { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.wx-legend-lines i { flex: 0 0 18px; border-top: 2px solid; }
+.wx-legend-lines span { color: var(--wx-muted); }
+.ov-draw-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.ov-draw-row .segmented { border: 1px solid var(--border); border-radius: 12px; flex: 1; }
+.ov-draw-row .segmented button { flex: 1; font-size: 13px; min-height: 30px; }
+.ov-draw-note { margin: 4px 0 0; }
+.climate-map-controls input[hidden] { display: none; }

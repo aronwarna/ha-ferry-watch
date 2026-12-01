@@ -156,3 +156,18 @@ def test_older_winters_found_and_read(tmp_path, monkeypatch):
         body, _ = await chart.tile(found[0], 6, 36, 16)
         assert body
     asyncio.run(run())
+
+
+def test_small_islands_stay_clear_at_every_zoom():
+    """The ice covers the same water zoomed out as zoomed in: an island a few hundred metres
+    across (a hole in the ice area) isn't lost to the simplified outline zoomed out."""
+    isle = [[21.500, 63.500], [21.512, 63.500], [21.512, 63.505], [21.500, 63.505], [21.500, 63.500]]
+    d = im.Day(im.parse_zip(shapefile_zip([[91, 5, 0, 20, 30, 45, [SQUARE, isle]]], "2026-02-25")))
+    for z in (7, 8, 9, 10):
+        wx, wy = im._world(21.506, 63.5025, z)
+        x, y = int(wx // 256), int(wy // 256)
+        img = Image.open(io.BytesIO(im.draw_tile(d, z, x, y))).convert("RGBA")
+        assert img.getpixel((int((wx - x * 256) * 2), int((wy - y * 256) * 2)))[3] < 200, z  # the island (edge line at most)
+        ox, oy = im._world(21.3, 63.3, z)
+        if int(ox // 256) == x and int(oy // 256) == y:
+            assert img.getpixel((int((ox - x * 256) * 2), int((oy - y * 256) * 2)))[3] > 200, z  # ice round it
