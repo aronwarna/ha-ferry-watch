@@ -289,6 +289,8 @@
     pause: icon('<path class="fill" d="M7 5.5h3.5v13H7zM13.5 5.5H17v13h-3.5z"/>'),
     back: icon('<path d="M15 6l-6 6 6 6"/>'),
     next: icon('<path d="M9 6l6 6-6 6"/>'),
+    down: icon('<path d="M6 9l6 6 6-6"/>'),
+    up: icon('<path d="M6 15l6-6 6 6"/>'),
   };
   // Layer icons for the Windy-style chips (24 x 24, stroked).
   const LAYER_ICONS = {
@@ -360,8 +362,45 @@
         <div class="tb-status" hidden></div>
       </div>
       <button type="button" class="player-btn tb-step" data-step="1" aria-label="Later">${ICONS.next}</button>
-      <div class="tb-periods" role="dialog" aria-label="Play through" hidden></div>`;
+      <div class="tb-periods" role="dialog" aria-label="Play through" hidden></div>
+      <button type="button" class="bottom-tab tb-tuck" aria-label="Hide the player and ship cards" title="Hide">${ICONS.down}</button>`;
     document.body.append(bar);
+    // The player and the ship chips slide down out of the way on a tap and come back from
+    // a small pill at the bottom (which keeps showing the time while something plays).
+    const stripTuck = document.createElement("button");
+    stripTuck.type = "button";
+    stripTuck.className = "bottom-tab strip-tuck";
+    stripTuck.setAttribute("aria-label", "Hide the ship cards");
+    stripTuck.title = "Hide";
+    stripTuck.innerHTML = ICONS.down;
+    const peek = document.createElement("button");
+    peek.type = "button";
+    peek.className = "bottom-peek panel";
+    peek.hidden = true;
+    peek.innerHTML = `${ICONS.up}<span></span>`;
+    document.body.append(stripTuck, peek);
+    const peekText = peek.querySelector("span");
+    let tucked = store.get("fw-tucked") === "1";
+    function renderTuck() {
+      document.body.classList.toggle("bottom-tucked", tucked);
+      const barOn = !bar.hidden, stripOn = Boolean(strip && !strip.hidden);
+      stripTuck.hidden = tucked || barOn || !stripOn;
+      peek.hidden = !tucked || !(barOn || stripOn);
+      const label = barOn ? clockEl.textContent : "Ships";
+      peekText.textContent = label;
+      peek.setAttribute("aria-label", barOn ? `Show the player (${label})` : "Show the ship cards");
+    }
+    function setTucked(on) {
+      tucked = on;
+      store.set("fw-tucked", on ? "1" : "0");
+      if (on) closePeriods();
+      renderTuck();
+      (on ? peek : (bar.hidden ? null : bar.querySelector(".tb-tuck")))?.focus({ preventScroll: true });
+    }
+    bar.querySelector(".tb-tuck").addEventListener("click", () => setTucked(true));
+    stripTuck.addEventListener("click", () => setTucked(true));
+    peek.addEventListener("click", () => setTucked(false));
+    renderTuck();
     const toggle = bar.querySelector(".player-toggle");
     const range = bar.querySelector(".player-range");
     const clockEl = bar.querySelector(".player-clock");
@@ -1043,6 +1082,7 @@
       const cal = active().some(isCal);
       const show = (times.length > 1 || (period && times.length > 0)) && free;
       bar.hidden = !show;
+      renderTuck();
       if (!show) { pause(); closePeriods(); return; }
       const i = indexAt(times, t);
       const n = Math.max(1, times.length - 1);
@@ -1062,6 +1102,7 @@
         relEl.textContent = forecast ? `${label.rel} · forecast` : label.rel;
         bar.classList.toggle("is-forecast", forecast);
       }
+      renderTuck();
       periodBtn.hidden = !cal;
       periodBtn.textContent = `${period ? periodLabel(period) : "Latest"} ▾`;
       speedBtn.textContent = `${speed === 0.5 ? "½" : speed}×`;
