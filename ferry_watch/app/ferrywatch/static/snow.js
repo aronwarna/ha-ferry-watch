@@ -488,23 +488,31 @@
       }
       // The stations: one badge with the depth right on the station where there's room
       // (deepest first), ringed in its colour; a small dot for those crowded out.
+      // Zoomed out, a few badges well apart (wider apart on a phone) and nothing else: the
+      // colour field already shows the spread. The stations crowded out get a small dot
+      // only from zoom 7, and bare ones only from zoom 8.
+      const phone = w < 600;
+      const gapX = zoom <= 5 ? (phone ? 64 : 48) : zoom <= 6 ? (phone ? 52 : 40) : 30;
+      const gapY = zoom <= 5 ? (phone ? 40 : 30) : zoom <= 6 ? (phone ? 32 : 24) : 18;
       const placed = [], dots = [];
       pts.sort((p, q) => q.cm - p.cm);
       for (const p of pts) {
         if (p.x < -20 || p.y < -20 || p.x > w + 20 || p.y > h + 20) continue;
-        const free = placed.every((q) => Math.abs(q.x - p.x) > 30 || Math.abs(q.y - p.y) > 18);
+        // No half badges at the edge, nor under the button column on a phone.
+        const inside = p.x > 18 && p.x < w - (phone ? 72 : 18) && p.y > 12 && p.y < h - 12;
+        const free = inside && placed.every((q) => Math.abs(q.x - p.x) > gapX || Math.abs(q.y - p.y) > gapY);
         // As lines over another layer's colours, the numbers only zoomed in.
-        if (free && (lines ? zoom >= 7 : zoom >= 6 || p.cm > 0 || (diff && Math.abs(p.v) >= 1))) placed.push(p);
-        else dots.push(p);
+        if (free && (lines ? zoom >= 7 : zoom >= 7 || p.cm > 0 || (diff && Math.abs(p.v) >= 1))) placed.push(p);
+        else if (zoom >= 8 || (zoom >= 7 && (p.cm > 0 || diff))) dots.push(p);
       }
-      const ring = (p) => (diff ? diffColour(p.v) : p.cm > 0 ? mapColour(p.cm) : "#94a3b8");
+      const ring = (p) => (diff ? diffColour(p.v) : p.cm > 0 ? mapColour(p.cm) : "#cbd5e1");
       for (const p of dots) {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 3.4, 0, 2 * Math.PI);
+        ctx.arc(p.x, p.y, 2.6, 0, 2 * Math.PI);
         ctx.fillStyle = ring(p);
         ctx.fill();
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = "rgba(8, 13, 26, 0.85)";
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
         ctx.stroke();
       }
       ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";

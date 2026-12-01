@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.81.3
+
+- **Tidier snow map on a phone.** Zoomed out over the Nordics, the snow layer drew a badge
+  for every station it could fit and a ring for every other one, hundreds in all. Now:
+  - **Badges:** zoomed out there are only a few, well apart and further apart on a phone,
+    and none half off the screen edge.
+  - **Crowded-out stations:** they get no mark until zoom 7, and bare ones none until
+    zoom 8. They are small dots, not rings.
+  - **The colours:** the snow colours already show the spread, so that is what you see
+    zoomed out.
+- **A value read off the map closes when the time changes.** The bubble from tapping the
+  map (for example "No ice · Ice chart 23 Nov") stayed open over the map while the time bar
+  moved on, showing a value for another day.
+
 ## 0.81.2
 
 - **Land outside Finland is painted again.** On the drawn chart the Swedish (and

@@ -1192,7 +1192,10 @@
       daysEl.hidden = !daysEl.children.length;
     }
 
+    let picker = null; // the value popup from a tap on the map
     function setTime(ts) {
+      // A value read off the map for another time would be stale (and covers the map).
+      if (ts !== t && picker && map.hasLayer(picker)) map.closePopup(picker);
       t = ts;
       render();
     }
@@ -1667,7 +1670,6 @@
       if (legendEl.innerHTML !== html) legendEl.innerHTML = html;
     }
 
-    let picker = null;
     async function showPicker(latlng) {
       const on = shown().filter((e) => renderers[e.ov.id]?.valueAt || e.ov.has_value)
         .sort((a, b) => (a.ov.group === "field" ? -1 : 0) - (b.ov.group === "field" ? -1 : 0));
