@@ -14,6 +14,23 @@
   blue rings and scraps. Zoomed out, only depth lines a few km across or more are drawn
   now (closer in, every one as before).
 
+## 0.81.5
+
+- **No snow colour where there is no snow.** Since 0.79.2 the live snow map had borrowed
+  the much wider blend meant for the Decades pictures, so a deep-snow station 150 km away
+  tinted places that had 0 cm (Åland, for example). The map uses its own narrow blend
+  again, leans on the nearest station, and leaves anything under 1 cm uncoloured.
+- **The latest day loads faster.** The usual depth for each station was worked out again
+  on every map request while old winters were still downloading. Each station's usual is
+  now kept until that station's own file changes.
+- **Snow stations can be tapped where a weather station sits on top.** At Mariehamn (and
+  other places with an FMI weather station at the same spot) the weather marker took the
+  tap. A tap on a snow badge now always opens that snow station.
+- **The player and the ship cards tuck away.** A small arrow tab on top of the time bar
+  (or above the ship cards when no player is shown) slides them down out of sight. A pill
+  at the bottom brings them back and keeps showing the day or time while hidden. The
+  choice is remembered in this browser.
+
 ## 0.81.4
 
 - **The sea ice chart covers the same water at every zoom.** Zoomed out (zoom 8 and

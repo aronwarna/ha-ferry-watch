@@ -977,8 +977,14 @@ class SnowHistory:
     def _median(self, key: str) -> array | None:
         """A station's usual depth by day of the winter (for the map's "against normal"),
         worked out once a day."""
-        # Made again each day, and whenever more of the history has come in.
-        stamp = f"{self.today()}|{sorted(self._backs().items())}|{len(self.state.get('se_done', []))}|{len(self.state.get('no_done', []))}"
+        # Made again each day, and when this station's own file changed (not whenever any
+        # station's history grew: during the first downloads that remade all of them on
+        # every look at the map, which made the latest day slow).
+        try:
+            st = self._path(key).stat()
+            stamp = f"{self.today()}|{st.st_mtime_ns}|{st.st_size}"
+        except OSError:
+            stamp = f"{self.today()}|-"
         got = self._medians.get(key)
         if got and got[0] == stamp:
             return got[1]
