@@ -438,14 +438,32 @@ def fake_vessel_list() -> str:
                         "timestamp": now_ms, "destination": d or ""} for m, n, t, length, d in rows])
 
 
+# Along the coast and archipelago (lat, lon) boxes, for the FW_FAKE_*_N crowds: about where
+# the real faults and warnings cluster.
+COAST_BOXES = [(59.80, 60.30, 21.20, 27.80), (59.75, 60.45, 19.60, 23.20), (60.40, 62.40, 21.00, 21.70)]
+
+
+def coast_points(n: int, seed: int) -> list[tuple[float, float]]:
+    rnd = random.Random(seed)
+    out = []
+    for i in range(n):
+        s, nth, w, e = COAST_BOXES[i % len(COAST_BOXES)]
+        out.append((rnd.uniform(s, nth), rnd.uniform(w, e)))
+    return out
+
+
 def fake_faults() -> dict[str, Any]:
-    """Stand-in for Digitraffic's aids-to-navigation faults: two near the made-up chart."""
+    """Stand-in for Digitraffic's aids-to-navigation faults: two near the made-up chart, plus
+    FW_FAKE_FAULTS_N=<n> along the coast (about 120 is what Digitraffic has in a normal week)."""
     day = 86400
     now = time.time()
     rows = [
         (24.62, 59.975, "Unlit", now - 16 * day, "Kallbådan", "Kallbådan", "Sector light", "Porkkala–Helsinki"),
         (24.47, 59.958, "Buoy missing", now - 3 * day, "Porkala W", "Porkala V", "Spar buoy", "Porkkala inner route"),
     ]
+    for j, (lat, lon) in enumerate(coast_points(int(os.environ.get("FW_FAKE_FAULTS_N") or 0), 11)):
+        rows.append((lon, lat, ["Unlit", "Buoy missing", "Damaged", "Light faulty"][j % 4], now - (j % 40) * day,
+                     f"Test mark {j}", f"Test mark {j}", "Lateral buoy", "Test fairway"))
     return {"type": "FeatureCollection", "features": [{
         "type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]},
         "properties": {"id": i, "entry_timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since)),
