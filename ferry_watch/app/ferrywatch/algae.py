@@ -181,6 +181,7 @@ def satellite(fetch: Getter | None = None, **changes: Any) -> Overlay:
         id=ID, title="Blue-green algae (satellite)", kind="tiles", url=TILE_URL, times=list_times,
         max_age=30 * DAY, refresh=3 * 3600, frame_ms=700, opacity=0.85, color="#84cc16", icon="algae",
         min_zoom=4, max_zoom=10, bounds=BOUNDS, valid_for=DAY, value=value, sea=True, attribution=ATTRIBUTION,
+        surface="sea",
         note="SYKE's daily satellite map of surface algae (Sentinel-3, 300 m): yellow possible, orange "
              "probable, red certain; faint blue where the sea was seen clear. Nothing under clouds. "
              "Out of season, last summer.",

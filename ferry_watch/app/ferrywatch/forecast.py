@@ -238,6 +238,11 @@ LAYERS = [
 ]
 
 
+# What each colours (see Overlay.surface): rain and fog only colour where it rains or is
+# misty, so they mix with anything; the temperature can step back to isotherms.
+SURFACES = {"temperature": ("all", True), "gusts": ("all", False), "clouds": ("all", False)}
+
+
 def overlays(fetch: Fetch | None = None, get_json: Callable | None = None, **changes: Any) -> list[Overlay]:
     queries = list(QUERIES)
 
@@ -249,8 +254,10 @@ def overlays(fetch: Fetch | None = None, get_json: Callable | None = None, **cha
                    **changes)
     out = [base]
     for oid, title, fields, color, icon, note in LAYERS:
+        surface, lines = SURFACES.get(oid, ("", False))
         out.append(Overlay(id=oid, title=title, kind="points", run_of=RUN_ID, fields=fields, color=color,
                            icon=icon, note=note, group="top" if oid == "pressure" else "field",
+                           surface=surface, lines=lines,
                            max_age=RUN_EVERY, refresh=1800, frame_ms=700, opacity=0.75 if oid != "pressure" else 0.9,
                            min_zoom=3, bounds=BOUNDS, valid_for=3600, attribution=ATTRIBUTION))
     return out

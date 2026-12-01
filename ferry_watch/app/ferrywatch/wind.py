@@ -273,7 +273,7 @@ def overlay(stations: Any = None, fetch: Fetch | None = None, shared: str = "", 
         id=ID, title="Wind", kind="points", points=None if shared else points, check=check,
         run_of=shared, fields=list(FIELDS) if shared else None,
         max_age=RUN_EVERY, refresh=1800, frame_ms=700, opacity=0.9, color="#0f766e", group="field", icon="wind",
-        min_zoom=5, bounds=BOUNDS, valid_for=3600, attribution=ATTRIBUTION,
+        min_zoom=5, bounds=BOUNDS, valid_for=3600, attribution=ATTRIBUTION, surface="all",
         note="FMI's HARMONIE forecast for the next 48 hours: the map coloured by wind speed, arrows where it "
              "blows and moving wind lines. Step through the hours on the time bar.",
     )

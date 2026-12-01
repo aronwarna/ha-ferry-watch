@@ -773,6 +773,7 @@ FILL_RETRY_PAUSE = 300  # s the fill waits when the service doesn't answer at al
 PROBE_BATCH = 28  # old days checked at a time (one small tile each)
 PROBE_PAUSE = 1.0  # s between those batches
 LIST_REFRESH = 3 * 3600  # s the day list is reused (shorter while old days are being found)
+HOLD = 4 * 86400  # s a chart stands in for days without one (Monday's until Thursday's)
 CHART_NEAR = 4 * 86400  # a raster day this close to a chart day is left out
 
 
@@ -1108,7 +1109,10 @@ def overlay(chart: IceChart, **changes: Any) -> Overlay:
         id=ID, title="Sea ice", kind="local", times=chart.times, tile=chart.tile, value=chart.value,
         pickable=True, info=chart.info, max_age=400 * 86400, refresh=LIST_REFRESH, color="#38bdf8", icon="ice", opacity=0.85,
         min_zoom=4, max_zoom=12, bounds=(53.0, 9.0, 66.0, 31.0), valid_for=86400, frame_ms=800, sea=True,
-        tile_rev=TILE_REV, max_times=12000,
+        tile_rev=TILE_REV, max_times=12000, surface="sea",
+        # Early and late in the winter the chart comes twice a week: a day without one shows
+        # the last chart (marked as held) when the playback steps day by day with other layers.
+        hold=HOLD,
         attribution=(icemap.ATTRIBUTION if chart.maps is not None else ATTRIBUTION),
         note="The ice services' daily ice chart: how close the ice is (chart colours), grey for fast ice, "
              "roof marks for ridged ice, thickness in cm. Tap the ice for what it is.",

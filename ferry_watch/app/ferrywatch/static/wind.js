@@ -412,13 +412,14 @@
   const renderer = {
     // A forecast hour: arrows into the group (cleared by overlays.js between hours), and
     // the moving lines told about the new wind.
-    draw(group, data, { opacity, canvas, map }) {
+    draw(group, data, { opacity, canvas, map, style }) {
       const g = grid(data);
       gridNow = g;
-      // Windy's colours by speed under the arrows and lines.
+      // Windy's colours by speed under the arrows and lines (on the land or the sea only
+      // when another layer colours the rest: see FerryOverlays.shareGround).
       if (typeof FerryFields !== "undefined") {
         field = field || FerryFields.fieldRenderer("wind");
-        field.draw(group, data, { opacity: Math.min(opacity, 0.75), map });
+        field.draw(group, data, { opacity: Math.min(opacity, 0.75), map, style });
       }
       lastMap = map;
       lastAlpha = opacity;

@@ -182,9 +182,22 @@
 
   // Per overlay id: the scale, the value to colour by at a place, a label for the map (or
   // none), and the lines for a tap.
+  // Isotherms from lo to hi every `every` degrees; 0 °C bold and icy blue.
+  function tempLevels(lo, hi, every) {
+    const out = [];
+    for (let v = Math.ceil(lo / every) * every; v <= hi && out.length < 40; v += every) {
+      out.push(v === 0 ? { v: 0, label: "0°", width: 2.4, color: "#a5f3fc" }
+        : { v, label: `${v < 0 ? "−" : ""}${Math.abs(v)}°`, width: 1.1, color: v < 0 ? "#dbeafe" : "#fff7ed", dash: v < 0 ? [5, 4] : null });
+    }
+    return out;
+  }
+
   const LAYERS = {
     temperature: {
       scale: "temp", value: (g, la, lo) => sample(g, "t", la, lo), label: (v) => `${Math.round(v)}°`,
+      // As lines: isotherms every 2 °C (4 zoomed far out), the freezing line bold and icy.
+      lines: (lo, hi, zoom) => tempLevels(lo, hi, zoom >= 6 ? 2 : 4),
+      linesKey: "isotherms every 2 °C, 0 °C bold",
       tap: (g, la, lo) => { const v = sample(g, "t", la, lo); return Number.isNaN(v) ? null : [`${r1(v)} °C`, "Air temperature"]; },
     },
     gusts: {
@@ -240,6 +253,8 @@
     },
     "sea-temp": {
       sea: true, scale: "sst", value: (g, la, lo) => sample(g, "sst", la, lo, seaNeed(g)), label: (v) => `${Math.round(v)}°`,
+      lines: (lo, hi) => tempLevels(lo, hi, 1),
+      linesKey: "isotherms every 1 °C",
       tap: (g, la, lo) => { const v = sample(g, "sst", la, lo, seaNeed(g)); return Number.isNaN(v) ? null : [`${r1(v)} °C`, "Sea surface"]; },
     },
     "sea-level": {
@@ -606,32 +621,82 @@
 
   // One colour layer per overlay id: draw() gets each hour's data. onMask(mask): told the
   // water each picture of a sea layer was cut to (null: not cut).
+  // Values of a layer on a screen grid every `step` px, for its lines.
+  function screenGrid(map, w, h, g, def, step = 8) {
+    const { rows, cols, lat, lon } = axes(map, w, h, step);
+    const vals = new Float32Array(rows * cols);
+    let lo = Infinity, hi = -Infinity;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const v = def.value(g, lat[r], lon[c]);
+        vals[r * cols + c] = v;
+        if (!Number.isNaN(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      }
+    }
+    return { vals, nx: cols, ny: rows, x0: 0, y0: 0, step, lo, hi };
+  }
+
+  /* One colour layer per overlay id: draw() gets each hour's data. onMask(mask): told the
+     water each picture of a sea layer was cut to (null: not cut). The player's style says
+     how to draw it (see FerryOverlays.shareGround): colours; colours on the land or the sea
+     only (cut), where another layer has the rest; lines (isotherms) alone; or both. */
   function fieldRenderer(id, { onMask } = {}) {
-    let layer = null, g = null, map = null, mask = null;
+    let layer = null, g = null, map = null, mask = null, style = { mode: "colour", cut: null };
     const def = LAYERS[id];
     const late = () => layer?.redraw(); // water that was still on its way came in
-    // The sea's layers wait for the water over the view (see waterMask) before drawing.
-    const prepare = def.sea ? (mp, w, h) => (g ? waterMask(mp, w, h, gridBox(g)) : null) : undefined;
+    // The sea's layers wait for the water over the view (see waterMask) before drawing. One
+    // sharing the map (cut to the land or the sea) waits for the land the snow and the
+    // climate keep to (snow.js landMask: Natural Earth, the drawn chart's coast zoomed in),
+    // so the coast is the same for all of them and has no holes zoomed out.
+    const getJson = (u) => fetch(u).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))));
+    const prepare = async (mp, w, h) => {
+      if (!g) return null;
+      const S = globalThis.FerrySnow;
+      if (style.cut && !def.sea && S?.landMask) {
+        const land = await S.landMask(getJson, mp, w, h, { everywhere: true }).catch(() => null);
+        return land ? { land } : null;
+      }
+      return def.sea || style.cut ? waterMask(mp, w, h, gridBox(g)) : null;
+    };
     return {
-      draw(group, data, { opacity, map: m }) {
+      draw(group, data, { opacity, map: m, style: st }) {
         map = m;
         g = grid(data);
+        style = st || { mode: "colour", cut: null };
+        if (!def.lines && style.mode !== "colour") style = { mode: style.mode === "both" ? "colour" : style.mode, cut: style.cut };
         if (!layer) {
           layer = canvasLayer(function (ctx, w, h, mp, ready) {
             if (!g) return;
             if (def.fade) this._canvas.style.opacity = String((this._alpha ?? 1) * def.fade(mp.getZoom()));
             mask = ready || null;
             if (def.sea) g.seaNeed = mask ? SEA_NEED : undefined;
-            paint(ctx, w, h, mp, g, def);
-            if (mask) {
-              ctx.globalCompositeOperation = "destination-in";
-              ctx.drawImage(mask.canvas, 0, 0, w, h);
-              ctx.globalCompositeOperation = "source-over";
+            const colours = style.mode !== "lines";
+            if (colours) {
+              paint(ctx, w, h, mp, g, def);
+              if (mask?.land) {
+                // Keeping to the land: the land kept; keeping to the sea: the land cut out.
+                ctx.globalCompositeOperation = style.cut === "land" ? "destination-in" : "destination-out";
+                ctx.drawImage(mask.land, 0, 0, w, h);
+                ctx.globalCompositeOperation = "source-over";
+              } else if (mask) {
+                // The sea's own layers and one keeping to the sea: the water kept; one
+                // keeping to the land: the water cut out.
+                ctx.globalCompositeOperation = style.cut === "land" && !def.sea ? "destination-out" : "destination-in";
+                ctx.drawImage(mask.canvas, 0, 0, w, h);
+                ctx.globalCompositeOperation = "source-over";
+              } else if (style.cut && !def.sea) {
+                ctx.clearRect(0, 0, w, h); // no water to be had zoomed far out: lines only
+              }
             }
-            labels(ctx, w, h, mp, g, def, mask);
-            if (def.sea) onMask?.(mask);
+            if (style.mode === "lines" || style.mode === "both") {
+              const sg = screenGrid(mp, w, h, g, def, 8);
+              if (Number.isFinite(sg.lo)) isolines(ctx, sg, def.lines(sg.lo, sg.hi, mp.getZoom()), { w, h });
+            } else if (!style.cut) {
+              labels(ctx, w, h, mp, g, def, mask);
+            }
+            if (def.sea) onMask?.(mask?.land ? null : mask);
           }, prepare);
-          if (def.sea) waterLate.add(late);
+          if (def.sea || def.lines) waterLate.add(late);
           layer.setOpacity(opacity);
           layer.addTo(map);
         } else {
@@ -646,12 +711,13 @@
       valueAt(latlng) {
         if (!g) return null;
         // Not on the land, where the sea's colours were cut off.
-        if (mask && map && mask.matches(map)) {
+        if (def.sea && mask && map && mask.matches(map)) {
           const p = map.latLngToContainerPoint(latlng);
           if (!mask.isWater(p.x, p.y)) return null;
         }
         return def.tap(g, latlng.lat, latlng.lng);
       },
+      linesKey() { return def.linesKey || "lines"; },
       legend() { return legendFor(id, g); },
       summary() { return id === "aurora" && g?.info?.kp ? kpSummary(g.info.kp, Date.now() / 1000) : null; },
       get grid() { return g; },
@@ -685,7 +751,8 @@
     const scale = SCALES[scaleName];
     const s = scale.stops, lo = s[0][0], hi = s[s.length - 1][0];
     const f = scale.log ? (v) => Math.log(Math.max(v, 0.01)) : (v) => v;
-    const pos = (v) => ((f(v) - f(Math.max(lo, 0.01))) / (f(hi) - f(Math.max(lo, 0.01)))) * 100;
+    const base = scale.log ? Math.max(lo, 0.01) : lo; // only a log scale can't start at or below 0
+    const pos = (v) => ((f(v) - f(base)) / (f(hi) - f(base))) * 100;
     const grad = s.map((st) => `rgba(${st[1]},${st[2]},${st[3]},${Math.max(0.35, st[4] / 255).toFixed(2)}) ${pos(st[0]).toFixed(1)}%`).join(",");
     const note = id === "fog" && g && !g.f.vis ? "estimated" : g?.info?.source === "open-meteo" ? "Open-Meteo" : "";
     return { unit: scale.unit, gradient: `linear-gradient(90deg, ${grad})`,
@@ -715,6 +782,116 @@
       }
     }
     return segs;
+  }
+
+  // The short pieces of contours() joined into long lines (each a list of [x, y]).
+  function joinSegments(segs) {
+    const key = (p) => `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)}`;
+    const ends = new Map();
+    segs.forEach((sg, k) => {
+      for (const e of [0, 1]) {
+        const kk = key(sg[e]);
+        if (!ends.has(kk)) ends.set(kk, []);
+        ends.get(kk).push([k, e]);
+      }
+    });
+    const used = new Uint8Array(segs.length);
+    const lines = [];
+    const follow = (end, into) => {
+      for (;;) {
+        let next = null;
+        for (const [k, e] of ends.get(key(end)) || []) {
+          if (!used[k]) { used[k] = 1; next = segs[k][1 - e]; break; }
+        }
+        if (!next) return;
+        into.push(next);
+        end = next;
+      }
+    };
+    for (let k = 0; k < segs.length; k++) {
+      if (used[k]) continue;
+      used[k] = 1;
+      const fwd = [segs[k][0], segs[k][1]], back = [];
+      follow(segs[k][1], fwd);
+      follow(segs[k][0], back);
+      lines.push(back.reverse().concat(fwd));
+    }
+    return lines;
+  }
+
+  /* Labelled contour lines over the map, for a layer drawn as lines (isotherms, snow depth
+     lines) when another layer has the colours there. grid: { vals (NaN where nothing), nx,
+     ny, x0, y0, step } (value (i, j) at screen x0 + i * step, y0 + j * step). levels: [{ v,
+     label, width, color, dash }]. Each line is smoothed, drawn over a faint dark halo, and
+     gets a label along it where no other label is near (placed: shared with other layers). */
+  function isolines(ctx, grid, levels, { w = Infinity, h = Infinity, placed = [], room = 80, minLabelPx = 100 } = {}) {
+    const { vals, nx, ny, x0, y0, step } = grid;
+    const font = "700 11px system-ui, -apple-system, sans-serif";
+    for (const lv of levels) {
+      const segs = contours(vals, nx, ny, lv.v);
+      if (!segs.length) continue;
+      const lines = joinSegments(segs).map((line) => line.map(([gx, gy]) => [x0 + gx * step, y0 + gy * step]));
+      const trace = () => {
+        ctx.beginPath();
+        for (const pts of lines) {
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let k = 1; k < pts.length - 1; k++) {
+            ctx.quadraticCurveTo(pts[k][0], pts[k][1], (pts[k][0] + pts[k + 1][0]) / 2, (pts[k][1] + pts[k + 1][1]) / 2);
+          }
+          const z = pts[pts.length - 1];
+          ctx.lineTo(z[0], z[1]);
+        }
+      };
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.setLineDash(lv.dash || []);
+      trace();
+      ctx.strokeStyle = lv.halo || "rgba(15, 23, 42, 0.45)";
+      ctx.lineWidth = (lv.width || 1.2) + 2.2;
+      ctx.stroke();
+      ctx.strokeStyle = lv.color || "#fff";
+      ctx.lineWidth = lv.width || 1.2;
+      ctx.stroke();
+      ctx.restore();
+      if (!lv.label) continue;
+      ctx.save();
+      ctx.font = font;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const byLength = lines.map((pts) => {
+        let len = 0;
+        for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+        return [len, pts];
+      }).sort((a, b) => b[0] - a[0]);
+      for (const [len, pts] of byLength) {
+        if (len < minLabelPx) break;
+        const want = len > 700 ? 2 : 1;
+        let done = 0;
+        for (const f of [0.5, 0.25, 0.75, 0.15, 0.85, 0.35, 0.65]) {
+          if (done >= want) break;
+          const k = Math.min(pts.length - 2, Math.floor((pts.length - 1) * f));
+          const [x, y] = pts[k], [qx, qy] = pts[k + 1];
+          if (x < 24 || y < 14 || x > w - 24 || y > h - 14) continue;
+          if (placed.some((o) => Math.hypot(o.x - x, o.y - y) < room)) continue;
+          let ang = Math.atan2(qy - y, qx - x);
+          if (ang > Math.PI / 2) ang -= Math.PI;
+          if (ang < -Math.PI / 2) ang += Math.PI;
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(ang);
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = "rgba(15, 23, 42, 0.8)";
+          ctx.strokeText(lv.label, 0, 0);
+          ctx.fillStyle = lv.color || "#fff";
+          ctx.fillText(lv.label, 0, 0);
+          ctx.restore();
+          placed.push({ x, y });
+          done++;
+        }
+      }
+      ctx.restore();
+    }
   }
 
   // Highs and lows: grid points that are the highest (lowest) within `r` points around.
@@ -1276,6 +1453,6 @@
     "light-pollution": lightPollution };
   for (const id of Object.keys(LAYERS)) if (!renderers[id] && id !== "wind") renderers[id] = fieldRenderer(id);
 
-  return { SCALES, LAYERS, colourAt, lut, grid, cell, sample, nearest, fogVis, contours, extremes, legendFor, fieldRenderer,
+  return { SCALES, LAYERS, colourAt, lut, grid, cell, sample, nearest, fogVis, contours, joinSegments, isolines, tempLevels, extremes, legendFor, fieldRenderer,
     canvasLayer, renderers, cutTileToWater, waterMask, compass, strikeColour, kpSummary, sunsetWhy, sunWord };
 });

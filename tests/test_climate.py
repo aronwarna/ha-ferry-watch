@@ -139,3 +139,38 @@ def test_fmi_daily_feeds_the_snow_history(tmp_path):
     t = c.series("fi100971", "t")
     assert t.get(climate.day_index(date(2026, 2, 10))) != MISSING
     assert not any(k.startswith("snow") for k in c.cat["fi100971"]["v"])
+
+
+def test_day_normal_eases_between_months():
+    norm = [-4.0, -5.0, -1.0, 4.0, 10.0, 15.0, 18.0, 16.0, 11.0, 6.0, 1.0, -2.0]
+    assert abs(climate.day_normal(norm, date(2026, 1, 16)) - -4.0) < 0.05  # mid-month: the month's own
+    assert -5.0 < climate.day_normal(norm, date(2026, 2, 1)) < -4.0  # between January and February
+    assert -4.0 < climate.day_normal(norm, date(2026, 1, 1)) < -2.0  # from December of the year before
+    rain = [31.0] + [None] * 11
+    assert climate.day_normal(rain, date(2026, 1, 16), per_day=True) == 1.0  # a total spread per day
+    assert climate.day_normal(rain, date(2026, 1, 25), per_day=True) == 1.0  # no February: January's own
+    assert climate.day_normal(rain, date(2026, 2, 10), per_day=True) is None  # nothing for February itself
+
+
+def test_history_for_the_shared_playback(tmp_path):
+    c = climate.ClimateHistory(tmp_path, None, simclimate.fake_get, today=lambda: date(2026, 11, 30), pace=0)
+    run(c, [c.smhi_catalogue, c.smhi_backfill_step])
+    key = c.state["se_done"][0]
+    dn = lambda d: (d - date(1970, 1, 1)).days  # noqa: E731
+    day = c.history([dn(date(2026, 1, 15)), dn(date(2026, 11, 30))], "day")
+    assert day["fields"] == ["t", "t_normal", "r", "r_normal"] and key in day["info"]["keys"]
+    i = day["info"]["keys"].index(key)
+    t, tn, r, rn = day["values"][0][4 * i: 4 * i + 4]
+    assert t is not None and tn is not None and r is not None and rn is not None
+    assert day["values"][1][4 * i] is None  # today isn't over yet
+    week = c.history([dn(date(2026, 1, 15))], "week")
+    assert week["values"][0][4 * i + 2] >= r  # a week's rain is a total
+    month = c.history([dn(date(2026, 1, 1))], "month")
+    year = c.history([dn(date(2025, 1, 1))], "year")
+    j = year["info"]["keys"].index(key)
+    m = c.map_period(2025, None)
+    k = m["info"]["keys"].index(key) if "info" in m else None
+    assert month["values"][0][4 * month["info"]["keys"].index(key)] is not None
+    assert year["values"][0][4 * j] is not None and (k is None or abs(year["values"][0][4 * j] - m["points"][k][2]) < 0.15)
+    info = c.history_info(0)
+    assert info["prefer"] == "month" and info["what"] == "mean" and info["to"] == dn(date(2026, 11, 29)) * 86400

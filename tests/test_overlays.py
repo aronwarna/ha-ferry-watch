@@ -355,3 +355,111 @@ def test_a_slow_source_never_holds_up_the_list(tmp_path, monkeypatch):
         done = (await ov.listing({"slow"}, T0))[0]
         assert done["times"] == [T0 - 3600, T0] and not done["loading"] and len(calls) == 1
     asyncio.run(main())
+
+
+PLAYER_SCRIPT = """
+const O = require(process.argv[1]);
+const D = 86400, U = (y, m, d) => Date.UTC(y, m, d) / 1000;
+const now = U(2026, 10, 30) + 15 * 3600;
+const iceDays = [U(2025, 10, 3), U(2025, 10, 6), U(2025, 10, 10), U(2025, 11, 1), U(2025, 11, 2), U(2025, 11, 3)];
+const since = (t) => ({ day: t, week: t, month: t, year: t });
+const snow = { kind: "cal", from: since(U(1959, 6, 1)), to: U(2026, 10, 30), prefer: "day" };
+const clim = { kind: "cal", from: { day: U(1900, 0, 1), week: U(1900, 0, 1), month: U(1756, 0, 1), year: U(1756, 0, 1) },
+  to: U(2026, 10, 29), prefer: "month" };
+const ice = { kind: "list", times: iceDays, cover: D, hold: 4 * D };
+const w = O.winterPeriod(U(2026, 1, 12));
+const r = (p, l) => { const h = O.historyTimes(p, l, now); return [h.times.length, h.step, h.times[0], h.times[h.times.length - 1]]; };
+console.log(JSON.stringify({
+  winter: [w.kind, w.year, w.from, w.to], summer: O.winterPeriod(U(2026, 6, 1)).kind,
+  stepAfter: [O.stepAfter(U(2026, 0, 31), "month", 1), O.stepAfter(U(2024, 1, 29), "year", 1)],
+  states: [O.frameState(iceDays, U(2025, 10, 3) + 3600, { hold: 4 * D }), O.frameState(iceDays, U(2025, 10, 4), { hold: 4 * D }),
+    O.frameState(iceDays, U(2025, 10, 25), { hold: 4 * D }), O.frameState(iceDays, U(2025, 10, 15), { near: 15 * D }),
+    O.frameState([], 5)],
+  snowIce: r(w, [snow, ice]), iceOnly: r(O.winterPeriod(U(2025, 11, 1)), [ice]), climMonth: r(w, [clim]),
+  years: r(O.yearsPeriod(1756, 2026, 1, 12), [clim]),
+  long: r({ kind: "range", from: U(2000, 0, 1), to: U(2026, 0, 1), step: "day" }, [snow]),
+  late: r({ kind: "range", from: U(1600, 0, 1), to: U(1800, 0, 1), step: "year" }, [clim]),
+  share: [
+    O.shareGround([{ id: "ice", surface: "sea", order: 1 }, { id: "temp", surface: "all", lines: true, order: 2 }]),
+    O.shareGround([{ id: "snow", surface: "land", lines: true, order: 1 }, { id: "temp", surface: "all", lines: true, order: 2 }]),
+    O.shareGround([{ id: "climate", surface: "land", lines: true, order: 1 }, { id: "snow", surface: "land", lines: true, order: 2 }]),
+    O.shareGround([{ id: "ice", surface: "sea", order: 1 }, { id: "waves", surface: "sea", order: 2 }]),
+    O.shareGround([{ id: "snow", surface: "land", lines: true, order: 2, want: "lines" }, { id: "climate", surface: "land", lines: true, order: 1 }]),
+    O.shareGround([{ id: "radar", surface: "", order: 1 }, { id: "snow", surface: "land", lines: true, order: 2 }]),
+  ],
+  labels: [O.periodLabel(w), O.periodLabel(O.yearPeriod(2025)), O.periodLabel(O.yearsPeriod(1990, 2026, 1, 12)),
+    O.periodLabel(null), O.stepLabel(U(2026, 1, 12), "day"), O.stepLabel(U(2026, 1, 12), "day", false, true),
+    O.stepLabel(U(2026, 1, 1), "month"), O.stepLabel(U(2026, 1, 1), "month", true), O.stepLabel(U(2026, 1, 12), "year")],
+}));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node")
+def test_shared_player_maths():
+    """The shared playback (overlays.js): periods, the bar's steps for the layers that are
+    on, how each layer's frame stands in, and which layer colours land and sea."""
+    out = json.loads(subprocess.run([NODE, "-e", PLAYER_SCRIPT, str(OVERLAYS_JS)], capture_output=True, text=True,
+                                    check=True).stdout)
+    oct1, may31 = 1759276800, 1780185600  # 1 Oct 2025, 31 May 2026
+    assert out["winter"] == ["winter", 2025, oct1, may31] and out["summer"] == "year"
+    assert out["stepAfter"] == [1772236800, 1740700800]  # 28 Feb 2026; 28 Feb 2025 (no 29th)
+    own, held, gone, near, empty = out["states"]
+    assert own["state"] == "own" and held == {"ft": 1762128000, "state": "held"}  # Monday's chart on Tuesday
+    assert gone["state"] == "none" and near == {"ft": 1762732800, "state": "near"} and empty["state"] == "none"
+    # Snow (any day) with the ice: every day of the winter; the ice alone: its own days.
+    assert out["snowIce"] == [243, "day", oct1, may31]
+    assert out["iceOnly"][0] == 6 and out["iceOnly"][1] == "day"
+    assert out["climMonth"] == [8, "month", oct1, 1777593600]  # the climate's own step: months
+    assert out["years"][:2] == [271, "year"]  # every 12 February since 1756
+    assert out["long"][1] == "month" and out["long"][0] <= 800  # 26 years of days: coarsened
+    assert out["late"][2] == -6753196800  # 1756: nothing before the records
+    ice_temp, snow_temp, clim_snow, ice_waves, asked, radar = out["share"]
+    assert ice_temp == {"ice": {"mode": "colour", "cut": None}, "temp": {"mode": "both", "cut": "land", "by": "ice"}}
+    assert snow_temp["temp"] == {"mode": "both", "cut": "sea", "by": "snow"}
+    assert clim_snow["snow"]["mode"] == "colour" and clim_snow["climate"]["mode"] == "lines"  # the newest colours
+    assert ice_waves["ice"]["mode"] == "hidden"  # neither can be lines: one waits
+    assert asked == {"snow": {"mode": "lines", "cut": None}, "climate": {"mode": "colour", "cut": None}}
+    assert radar["radar"]["mode"] == "colour" and radar["snow"]["mode"] == "colour"  # the radar doesn't share
+    assert out["labels"] == ["Winter 2025–26", "2025", "Every 12 Feb, 1990–2026", "Latest", "Thu 12 Feb 2026",
+                             "12 Feb 2026", "February 2026", "1 Feb 2026", "2026"]
+
+
+def test_history_endpoint(tmp_path):
+    """/api/overlay-history/<id>: any days of a layer with a history, checked and cached."""
+    seen = []
+
+    def history(days, step):
+        seen.append((days, step))
+        return {"fields": ["cm"], "points": [[60.0, 25.0]], "values": [[d % 7] for d in days], "info": {}}
+
+    async def main():
+        overlays = Overlays(tmp_path / "overlays", None, FakeTileSession())
+        async def points(session, now):
+            return {"times": [20500 * 86400], "fields": ["cm"], "points": [[60.0, 25.0]], "values": {str(20500 * 86400): [[3]]}}
+
+        overlays.register(Overlay(id="snowy", title="Snowy", kind="points", attribution="test", max_age=3600,
+                                  points=points, history=history, surface="land", lines=True,
+                                  history_info=lambda now: {"from": {"day": 0}, "to": 0, "prefer": "day"}))
+        client = TestClient(TestServer(webmod.Web(SimpleNamespace(overlays=overlays)).app))
+        await client.start_server()
+        try:
+            r = await client.get("/api/overlay-history/snowy?step=day&days=20500,20498,20500")
+            got = await r.json()
+            assert r.status == 200 and r.headers["Cache-Control"] == "max-age=3600"
+            assert got["times"] == [20498 * 86400, 20500 * 86400] and got["step"] == "day"
+            assert got["values"] == [[20498 % 7], [20500 % 7]] and seen == [([20498, 20500], "day")]
+            today = int(time.time() // 86400)
+            r = await client.get(f"/api/overlay-history/snowy?step=week&days={today}")
+            assert r.status == 200 and r.headers["Cache-Control"] == "no-store"
+            assert (await client.get("/api/overlay-history/snowy?step=hour&days=1")).status == 400
+            assert (await client.get("/api/overlay-history/snowy?days=a")).status == 400
+            many = ",".join(str(20000 + i) for i in range(63))
+            assert (await client.get(f"/api/overlay-history/snowy?days={many}")).status == 400
+            assert (await client.get("/api/overlay-history/none?days=1")).status == 404
+            listing = await (await client.get("/api/overlays?times=snowy")).json()
+            ov = listing["overlays"][0]
+            assert ov["surface"] == "land" and ov["lines"] is True and ov["hold"] == 0
+        finally:
+            await client.close()
+
+    asyncio.run(main())
