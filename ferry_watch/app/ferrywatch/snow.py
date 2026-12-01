@@ -75,6 +75,7 @@ MAX_BYTES = 16 * 1024 * 1024
 KEPT = 10  # station records kept in memory
 NORMAL = (1991, 2020)  # the climate normal period, as WMO uses now
 NORMAL_MIN = 15  # complete winters needed in it; else all winters are used
+WEEK_DAYS = 8  # days on a station's card (a week and today)
 MAP_DAYS = 21  # days on the map's time bar
 CHANGE_THEN = (1961, 1990)  # "then" on the Over the decades map (winters starting these years)
 CHANGE_NOW = 15  # "now": the last this many full winters
@@ -1105,6 +1106,22 @@ class SnowHistory:
         values = {str(t): [[r[j][0], r[j][1]] for r in rows] for j, t in enumerate(times)}
         return {"times": times, "fields": ["cm", "normal"], "points": points, "values": values,
                 "info": {"keys": keys, "names": names}}
+
+    def week(self, key: str, end: date | None = None, count: int = WEEK_DAYS) -> dict[str, Any] | None:
+        """A station's `count` days up to `end` (today) with the usual depth on each, for the
+        small card a tap on the map opens."""
+        meta = self.cat.get(key)
+        if not meta or "first" not in meta:
+            return None
+        end = min(end or self.today(), self.today())
+        days = [end - timedelta(days=k) for k in range(count - 1, -1, -1)]
+        i0 = day_index(days[0])
+        vals = self._slice(key, i0, i0 + count)
+        med = self._median(key)
+        return {"k": key, "n": meta["n"], "lat": meta["lat"], "lon": meta["lon"], "src": meta["src"],
+                "days": [d.isoformat() for d in days],
+                "cm": [None if v == MISSING else v for v in vals],
+                "usual": [None if med is None or med[dos_of(d)] == MISSING else med[dos_of(d)] for d in days]}
 
     def _pick(self, key: str, idx: list[int]) -> list[int]:
         """Days idx of a station's file, each read alone (days years apart)."""

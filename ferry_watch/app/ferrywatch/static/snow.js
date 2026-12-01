@@ -716,7 +716,7 @@
 
   // --- the view ---------------------------------------------------------------------------
 
-  function create({ api, center, locate }) {
+  function create({ api, center, locate, tap = null }) {
     let stations = null, progress = null, report = null, key = store.get("fw-snow-station");
     let compare = [], metric = store.get("fw-snow-metric") || "days", tab = "station", loading = 0;
 
@@ -1444,7 +1444,9 @@
       return b;
     }
 
-    const renderer = mapRenderer((k) => open(k), api);
+    // A tap on a station opens its small card on the map (stationcard.js) when the app
+    // gives one, else this view.
+    const renderer = mapRenderer((k) => (tap ? tap(k) : open(k)), api);
     if (globalThis.FerryOverlays) globalThis.FerryOverlays.renderers.snow = renderer;
     return { open, close, isOpen: () => !box.hidden, button, renderer };
   }

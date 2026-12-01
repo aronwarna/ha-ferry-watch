@@ -31,12 +31,14 @@ from aiohttp import WSMsgType, web
 from . import __version__, boats, config, dayscore, diagnostics, notices, satellite, stats
 from .airhistory import PERIODS
 from .charts import in_finnish_waters
+from .geo import distance_m
 from .config import DEV
 from .notify import sun_place
 from .fleets import FLEET_IDS
 from .tracker import STOP_SPEED
 from .vchart import MIN_Z, WATER_MAX_Z
 
+CARD_LIVE_M = 3000  # m: a weather station this close to a snow station counts as the same place
 SAMPLES_KEPT = 10  # chart samples kept in the media folder (newest)
 SAMPLE_NAME = re.compile(r"chart-[0-9.-]+N-[0-9.-]+E-[0-9-]+\.json")
 TILE_WAIT = 0.3  # s a drawn-chart tile request may wait for its data before answering "pending"
@@ -316,6 +318,7 @@ class Web:
         r.add_get("/api/climate", self.climate_stations)
         r.add_get("/api/climate/map", self.climate_map)
         r.add_get("/api/climate/{key}", self.climate_station)
+        r.add_get("/api/card/{key}", self.station_card)
         r.add_post("/api/notify/test", self.test_notification)
         r.add_get("/api/notify/picture/{name}", self.notify_picture)
         r.add_post("/api/fleets/{fleet_id}", self.set_fleet)
@@ -1615,6 +1618,59 @@ class Web:
         if data is None:
             raise web.HTTPNotFound()
         return web.json_response(data, dumps=lambda o: json.dumps(o, separators=(",", ":")))
+
+    async def station_card(self, request: web.Request) -> web.Response:
+        """The small card a tap on a snow or climate station opens on the map: its last week
+        of snow, temperature and rain (from the nearest thermometer when the snow post has
+        none) and, where an FMI weather station stands within 3 km, what it measures now."""
+        from datetime import date as _date, timedelta as _timedelta
+        key = request.match_info["key"]
+        if not key.isalnum():
+            raise web.HTTPNotFound()
+        end = None
+        if request.query.get("date"):
+            try:
+                end = _date.fromisoformat(request.query["date"])
+            except ValueError:
+                raise web.HTTPBadRequest(text="date=YYYY-MM-DD") from None
+        snow, climate = self.fw.snow, self.fw.climate
+        out: dict[str, Any] = {"k": key}
+        place = None
+        if snow:
+            week = await asyncio.to_thread(snow.week, key, end)
+            if week:
+                out["snow"] = week
+                place = week
+        if climate:
+            meta = climate.cat.get(key)
+            if place is None and meta:
+                place = {"k": key, "n": meta["n"], "lat": meta["lat"], "lon": meta["lon"], "src": meta["src"]}
+            if place:
+                temp = await asyncio.to_thread(climate.week, key, place["lat"], place["lon"], end)
+                if temp:
+                    out["temp"] = temp
+        if place is None:
+            raise web.HTTPNotFound()
+        out.update({"n": place["n"], "lat": place["lat"], "lon": place["lon"], "src": place["src"]})
+        st = getattr(self.fw, "stations", None)
+        live = end is None or (snow or climate).today() - end <= _timedelta(days=1)
+        out["live"] = live
+        if st and place["src"] == "fmi" and live:
+            try:
+                rows = await asyncio.wait_for(st.latest(), 10)
+            except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
+                rows = list(st.stations.values())
+            near, near_m = None, CARD_LIVE_M
+            for row in rows:
+                if "t" not in row and "ws" not in row:
+                    continue
+                d = distance_m(place["lat"], place["lon"], row["lat"], row["lon"])
+                if d <= near_m:
+                    near, near_m = row, d
+            if near and time.time() - near.get("ts", 0) < 3 * 3600:
+                out["now"] = {k: near[k] for k in ("id", "name", "ts", "t", "ws", "wg", "wd", "sea") if k in near}
+                out["now"]["m"] = round(near_m)
+        return web.json_response(out, dumps=lambda o: json.dumps(o, separators=(",", ":")))
 
     # --- trip logbook (the Garmin plotter's tracks) -------------------------------------
 
