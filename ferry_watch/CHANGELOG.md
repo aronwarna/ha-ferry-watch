@@ -1,5 +1,6 @@
 # Changelog
 
+<<<<<<< HEAD
 ## 0.82.0
 
 - **A calmer map.** The ordinary map is an overview again, and the sea detail lives on
@@ -29,6 +30,18 @@
 - Fixed: after a fleet ship was tapped and closed it no longer sits on top of your own
   ships, and the 24-hour trails while editing areas no longer shrink to an hour as new
   positions come in.
+=======
+## 0.81.4
+
+- **The sea ice chart covers the same water at every zoom.** Zoomed out (zoom 8 and
+  out) the ice chart was drawn from simplified outlines that dropped the small islands
+  cut out of the ice areas, so the ice ran over the archipelago (Kustavi, Turku) until
+  you zoomed in. The full outlines are now used down to zoom 6, and an area whose
+  simplified outline lost any island is always drawn in full.
+- **The value box closes.** Tapping the map while the "No ice" (or any other value) box
+  is open now just closes it instead of opening a new one where you tapped. Panning or
+  zooming closes it too, and a "No ice" box goes away by itself after a couple of seconds.
+>>>>>>> origin/phase-4-fleets
 
 ## 0.81.3
 
