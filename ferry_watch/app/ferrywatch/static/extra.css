@@ -904,12 +904,12 @@ button.danger:hover { background: rgba(220, 38, 38, 0.08); }
 .wx-legend-ticks span { position: absolute; top: 2px; transform: translateX(-50%); }
 .wx-legend-ticks span:first-child { transform: none; }
 .wx-legend-ticks span:last-child { transform: translateX(-100%); }
-body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px + var(--tb-h, 62px) + 6px); }
+body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px + var(--tb-h, 62px) + 26px); }
 @media (min-width: 900px) {
   /* Beside the time bar on a wide screen, not over it (above it while the side panel
      narrows the map and pushes the bar to the left). */
   body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px); }
-  body.menu-open:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px + var(--tb-h, 62px) + 6px); }
+  body.menu-open:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px + var(--tb-h, 62px) + 26px); }
 }
 body:has(#card:not([hidden])) .wx-legend, body:has(.strip[hidden]) .wx-legend { visibility: hidden; }
 @media (max-width: 560px) { body.weather-open .wx-legend { visibility: hidden; } }
@@ -1891,3 +1891,40 @@ body:has(.tb-periods:not([hidden])) .wx-legend { visibility: hidden; }
 .ov-draw-row .segmented button { flex: 1; font-size: 13px; min-height: 30px; }
 .ov-draw-note { margin: 4px 0 0; }
 .climate-map-controls input[hidden] { display: none; }
+
+/* --- 0.81.4: the player and the ship chips tuck away (a tab on top, a pill to bring them back) --- */
+.bottom-tab {
+  position: absolute; left: 50%; top: 0; translate: -50% -100%;
+  width: 46px; height: 20px; padding: 0; border: 0; border-radius: 10px 10px 0 0;
+  display: grid; place-items: center; cursor: pointer;
+  background: var(--wx-glass); color: var(--wx-text); backdrop-filter: blur(6px);
+}
+.bottom-tab svg, .bottom-peek svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.bottom-tab:hover { color: #fff; }
+.strip-tuck {
+  position: fixed; z-index: 1000; top: auto; translate: -50% 0; border-radius: 10px;
+  bottom: calc(max(22px, env(safe-area-inset-bottom)) + 52px); height: 22px; box-shadow: var(--shadow);
+}
+.strip-tuck[hidden], .bottom-peek[hidden] { display: none; }
+.bottom-peek {
+  position: fixed; z-index: 1000; left: 50%; translate: -50% 0;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: inline-flex; align-items: center; gap: 6px; max-width: calc(100vw - 150px);
+  padding: 5px 14px 5px 10px; min-height: 34px; border-radius: 999px; cursor: pointer;
+  font: 600 13px/1.2 system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums;
+  background: var(--wx-glass); color: var(--wx-text); border-color: rgba(255, 255, 255, 0.08);
+  animation: peek-in 0.25s ease-out;
+}
+.bottom-peek span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes peek-in { from { opacity: 0; translate: -50% 12px; } }
+.timebar, .strip { transition: translate 0.25s ease, opacity 0.25s ease, visibility 0s; }
+body.bottom-tucked .timebar, body.bottom-tucked .strip {
+  translate: 0 calc(100% + 140px); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: translate 0.25s ease, opacity 0.2s ease, visibility 0s 0.25s;
+}
+body.bottom-tucked .strip > * { pointer-events: none; }
+body.bottom-tucked .wx-legend { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 42px) !important; }
+@media (prefers-reduced-motion: reduce) {
+  .timebar, .strip, body.bottom-tucked .timebar, body.bottom-tucked .strip { transition: none; }
+  .bottom-peek { animation: none; }
+}
