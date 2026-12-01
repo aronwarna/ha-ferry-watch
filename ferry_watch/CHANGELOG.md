@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.82.0
+
+- **A calmer map.** The ordinary map is an overview again, and the sea detail lives on
+  the chart:
+  - **No trails behind ships.** Tap a ship and its whole trip since port shows, as
+    before. Layers › Traffic › **Trails behind ships** brings back the last hour behind
+    every ship.
+  - **Every ship the same small mark.** Your ferries and fleet ships now get the small
+    triangle other ships always had (a dot when lying still), the same size, a little
+    smaller zoomed out. Your ferries keep their colour and name tag.
+  - **Sea detail on the chart only.** Harbours, faulty lights and buoys, nautical
+    warnings, sea weather warning areas, bridges and locks and speed limit areas now
+    show only on the Chart. Map, Satellite, Terrain, Recent and Historic show ships,
+    places and the weather you switch on. A sea weather warning for your own waters
+    still shows in the weather pill. Layers › **Sea details on every map** brings them
+    back everywhere. Speed limit areas still show on any map while you plan a route.
+- **A calmer chart zoomed out.**
+  - **Faulty lights and buoys** show from zoom 11, where the chart draws its buoys and
+    lights, as a smaller see-through ring. There were dozens along the coast at zoom 8.
+  - **Nautical warnings** are smaller and see-through. Zoomed out, diamonds that would
+    overlap merge into one with their number; tap it to zoom in to them.
+  - **Bridges and locks** show from zoom 10 (was 9), a little smaller.
+- **Layers is tidier.** Everything that shows only on the chart is in one group, with the
+  new **Sea details on every map** switch at its end. Nature reserves moved to **On every
+  map**, where they already showed. The map key explains the ship marks and the merged
+  warning signs.
+- Fixed: after a fleet ship was tapped and closed it no longer sits on top of your own
+  ships, and the 24-hour trails while editing areas no longer shrink to an hour as new
+  positions come in.
+
 ## 0.81.6
 
 - **The empty strip in the Bay of Bothnia is filled.** Between Finland's and Sweden's
