@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.81.1
+## 0.81.3
 
 - **Tidier snow map on a phone.** Zoomed out over the Nordics, the snow layer drew a badge
   for every station it could fit and a ring for every other one, hundreds in all. Now:
@@ -13,6 +13,16 @@
 - **A value read off the map closes when the time changes.** The bubble from tapping the
   map (for example "No ice · Ice chart 23 Nov") stayed open over the map while the time bar
   moved on, showing a value for another day.
+
+## 0.81.2
+
+- **Land outside Finland is painted again.** On the drawn chart the Swedish (and
+  Estonian) land and islands came out see-through, so the map under the chart showed
+  instead: around Haparanda the islands looked like white holes in the sea and the
+  coastline like loose black scraps. The land abroad was drawn the opposite way round
+  from the base map's land under it, and where both were drawn they cancelled out. All
+  land now goes the same way round, so it always shows as tan. Zoomed-out tiles are made
+  again after the update.
 
 ## 0.81.0
 
