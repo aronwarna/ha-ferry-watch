@@ -101,7 +101,7 @@
   // The field between stations: a smooth weighted mean (Gaussian, SIGMA_KM wide) of the
   // stations within REACH_KM, fully coloured up to FULL_KM from the nearest station and
   // fading out by REACH_KM; then cut to land (Finland, Sweden and Norway's side of the sea).
-  const SIGMA_KM = 55, FULL_KM = 100, REACH_KM = 180;
+  const SIGMA_KM = 55, FULL_KM = 100, REACH_KM = 180, MAP_CORE = 20;
   const PIC_SIGMA = 170, PIC_CORE = 35, PIC_FULL = 170, PIC_REACH = 320; // Decades pictures (km)
   const CELL = 6; // CSS px per field cell
 
@@ -374,6 +374,7 @@
     const pastDay = () => (data?.time != null && isoDay(data.time) < todayIso() ? data.time : null);
 
     function draw(ctx, w, h, mp, masks) {
+      hits = [];
       if (!data) return;
       const ic = at("cm"), keys = data.info?.keys || [], names = data.info?.names || [];
       const diff = mode === "diff";
@@ -396,11 +397,7 @@
       const north = mp.containerPointToLatLng([0, 0]).lat;
       const pxKmMax = pxKmEq / Math.cos(Math.min(85, Math.abs(north)) * Math.PI / 180);
       const Rpx = REACH_KM * pxKmMax;
-      // A whole-country picture: a much wider, softer blend than the map's, so the stations
-    // melt into one spread instead of a blob each. Inverse-distance weights (no flat top
-    // round a station) under a wide Gaussian (far stations count little); land more than
-    // PIC_FULL km from every station fades out by PIC_REACH km.
-    const inv2s2 = 1 / (2 * PIC_SIGMA * PIC_SIGMA), R2 = PIC_REACH * PIC_REACH;
+      const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
       const lines = style.mode === "lines";
       if (REACH_KM * pxKmEq * 2 > CELL * 1.5) {
         const gw = Math.ceil(w / CELL) + 2, gh = Math.ceil(h / CELL) + 2;
@@ -437,23 +434,25 @@
               const d2 = kx * kx + ky * ky;
               if (d2 >= R2) continue;
               if (d2 < best) best = d2;
-              const wgt = Math.exp(-d2 * inv2s2) / (d2 + PIC_CORE * PIC_CORE);
+              // Gaussian, sharpened near a station so its own reading wins there (a
+              // bare station isn't tinted by the snow 100 km away).
+              const wgt = Math.exp(-d2 * inv2s2) / (d2 + MAP_CORE * MAP_CORE);
               sw += wgt;
               sv += wgt * p.v;
             }
             if (!sw) continue;
             const v = sv / sw;
             const dist = Math.sqrt(best);
-            const f = Math.max(0, Math.min(1, (dist - PIC_FULL) / (PIC_REACH - PIC_FULL)));
-        const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
+            const f = Math.max(0, Math.min(1, (dist - FULL_KM) / (REACH_KM - FULL_KM)));
+            const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
             if (lines) { if (cover >= 0.35) vals[gy * gw + gx] = v; continue; }
             let alpha;
             if (diff) {
               if (Math.abs(v) < 1) continue;
               alpha = Math.min(0.85, 0.3 + Math.abs(v) / 25);
             } else {
-              if (v < 0.5) continue;
-              alpha = Math.min(1, v * 2 - 1) * (0.58 + 0.3 * Math.min(1, v / 40));
+              if (v < 1) continue; // under 1 cm counts as bare: no colour
+              alpha = Math.min(1, (v - 0.5) / 2) * (0.58 + 0.3 * Math.min(1, v / 40));
             }
             const [r, g, bl] = diff ? diffRgb(v) : mapRgb(v);
             const j = 4 * (gy * gw + gx);
@@ -557,7 +556,31 @@
           ctx.moveTo(ax - 3, y + (up ? 2 : -2)); ctx.lineTo(ax + 3, y + (up ? 2 : -2)); ctx.lineTo(ax, y + (up ? -3 : 3));
           ctx.fill();
         }
+        if (p.key) hits.push({ x: p.x, y: p.y, hw: tw / 2 + 3, key: p.key });
       }
+    }
+
+    // A tap on a badge opens that station's winters, even where a weather station's or a
+    // ship's marker sits on the same spot (they would take the tap otherwise: the
+    // FMI stations measure snow and weather at the same place).
+    let hits = [], hitMap = null;
+    function badgeAt(ev) {
+      if (!layer || !mapRef || !hits.length) return null;
+      const r = mapRef.getContainer().getBoundingClientRect();
+      const x = ev.clientX - r.left, y = ev.clientY - r.top;
+      return hits.find((b) => Math.abs(b.x - x) <= b.hw && Math.abs(b.y - y) <= 11) || null;
+    }
+    function listenForBadges(map) {
+      if (hitMap === map) return;
+      hitMap = map;
+      map.getContainer().addEventListener("click", (ev) => {
+        if (ev.target.closest?.(".leaflet-control, .leaflet-popup")) return;
+        const b = badgeAt(ev);
+        if (!b) return;
+        ev.stopPropagation();
+        ev.preventDefault();
+        onStation(b.key);
+      }, true);
     }
 
     const prepare = async (mp, w, h) => (data ? { land: await landMask(api, mp, w, h) } : null);
@@ -655,6 +678,7 @@
       draw(group, d, { opacity, map, style: st }) {
         data = d;
         mapRef = map;
+        listenForBadges(map);
         style = st || { mode: "colour" };
         if (!layer) {
           const F = globalThis.FerryFields;
@@ -666,7 +690,7 @@
           layer.redraw();
         }
       },
-      hide() { layer?.remove(); layer = null; data = null; },
+      hide() { layer?.remove(); layer = null; data = null; hits = []; },
       valueAt(latlng, map) {
         const i = nearest(latlng, map);
         if (i == null) return null;
