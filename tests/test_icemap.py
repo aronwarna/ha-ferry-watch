@@ -94,3 +94,65 @@ def test_store_and_overlay(tmp_path):
         assert v and v["src"] == "chart"
         assert str(DAY) in chart.info(DAY + 86400)["read"]
     asyncio.run(run())
+
+
+def test_raster_days_only_where_the_chart_has_none():
+    day = 86400
+    chart = [10 * day, 13 * day, 17 * day]  # twice a week
+    raster = list(range(0, 40 * day, day))
+    days = ic.merge_days(raster, chart)
+    # Between chart days: no raster days in between (playback stays on the chart).
+    assert [d for d in days if 10 * day <= d <= 17 * day] == chart
+    # Far from any chart day the raster still fills in.
+    assert 0 in days and 39 * day in days and 5 * day in days and 7 * day not in days and 21 * day not in days
+    assert ic.merge_days(raster, []) == raster
+
+
+def test_background_fill_downloads_every_chart_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(ic, "FILL_PAUSE", 0)
+    monkeypatch.setattr(ic.OldDays, "all_days", staticmethod(lambda: []))  # the older winters: below
+
+    async def run():
+        maps = im.IceMaps(tmp_path / "maps", None, fake_icemap_get)
+        reg = Overlays(tmp_path / "ov", None)
+        chart = ic.register(reg, tmp_path / "ic", None, None, None, maps)
+        now = parse_instant("2026-02-10")
+        days = await chart.times(None, now)
+        chart.chart_days = set(sorted(chart.chart_days)[-12:])  # a short winter for the test
+        chart._focus = sorted(chart.chart_days)[3]
+        # The days just after the one shown come first.
+        assert chart._next_to_fill() == sorted(chart.chart_days)[3]
+        await chart._fill_days()
+        assert days and all(maps.kept(d) for d in chart.chart_days)
+        assert all(str(d) in maps.summaries() for d in chart.chart_days)
+        assert chart._next_to_fill() is None
+        assert await maps.store(sorted(chart.chart_days)[0]) is False  # already kept
+    asyncio.run(run())
+
+
+def test_older_winters_found_and_read(tmp_path, monkeypatch):
+    """Before 2017: which days have a chart is found by one tile a day, then those days'
+    grids are read from the reprocessed product; they go on the bar."""
+    monkeypatch.setattr(ic, "FILL_PAUSE", 0)
+    monkeypatch.setattr(ic, "PROBE_PAUSE", 0)
+    monkeypatch.setattr(ic, "MY_FROM", parse_instant("1990-01-29"))  # two weeks of one winter
+    monkeypatch.setattr(ic, "MY_UNTIL", parse_instant("1990-02-12"))
+    from ferrywatch.simoverlays import fake_icechart_get
+
+    async def run():
+        reg = Overlays(tmp_path / "ov", None)
+        chart = ic.register(reg, tmp_path / "ic", None, None, fake_icechart_get, None)
+        assert len(chart.old.all_days()) == 14
+        chart._focus = parse_instant("1990-02-01")
+        assert chart._next_job()[0] == "probe"
+        await chart._fill_days()
+        found = chart.old.days()
+        # The sim charts old winters on Mondays and Thursdays only.
+        assert [time.gmtime(d).tm_wday for d in found] == [0, 3] * 2
+        assert all(chart.grids.kept(d) for d in found)
+        days = await chart.times(None, parse_instant("1990-03-01"))
+        assert set(found) <= set(days)
+        assert ic.time_for(found[0]).endswith("T12:00:00Z")
+        body, _ = await chart.tile(found[0], 6, 36, 16)
+        assert body
+    asyncio.run(run())

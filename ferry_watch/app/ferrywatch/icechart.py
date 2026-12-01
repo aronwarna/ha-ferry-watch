@@ -23,6 +23,7 @@ before the ice comes.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import calendar
 import io
 import json
@@ -47,6 +48,16 @@ ID = "ice-chart"
 PRODUCT = "SEAICE_BAL_SEAICE_L4_NRT_OBSERVATIONS_011_004"
 CONC_LAYER = f"{PRODUCT}/FMI-BAL-SEAICE_CONC-L4-NRT-OBS/ice_concentration"
 THICK_LAYER = f"{PRODUCT}/FMI-BAL-SEAICE_THICK-L4-NRT-OBS/ice_thickness"
+# Before SMHI's open charts (November 2017): the same analysts' charts, digitised and
+# reprocessed, daily since the winter of 1980-81 on the same service. Its days are stamped
+# at noon (midnight finds nothing in older winters), and older winters have charts only
+# on some days: those are found by asking for one small tile a day (OldDays).
+MY_PRODUCT = "SEAICE_BAL_PHY_L4_MY_011_019"
+MY_CONC_LAYER = f"{MY_PRODUCT}/cmems_obs-si_bal_seaice-conc_my_1km_202112/ice_concentration"
+MY_THICK_LAYER = f"{MY_PRODUCT}/cmems_obs-si_bal_phy-sit_my_l4-1km_P1D-m_202211/ice_thickness"
+MY_FROM = calendar.timegm((1980, 11, 3, 0, 0, 0, 0, 0, 0))
+MY_UNTIL = calendar.timegm((2017, 11, 1, 0, 0, 0, 0, 0, 0))  # SMHI's charts from here (icemap.FIRST_DAY)
+PROBE = (36, 16)  # the zoom-6 tile asked for to see whether an old day has a chart (Bothnian Bay)
 # The product's own capabilities (about 0.2 MB): the service's ?layer= is ignored, and
 # without the product in the path it lists every Copernicus layer (over 80 MB).
 CAPS_URL = f"{CHART_URL}/{PRODUCT}"
@@ -65,6 +76,15 @@ NONE = 255  # no value (land, or outside the product)
 # Each layer as grey: (layer, top of the range). Concentration 0-100 %; thickness 0-200 cm
 # (the Bothnian Bay's fast ice reaches about 120).
 LAYERS = {"conc": (CONC_LAYER, 100.0), "thick": (THICK_LAYER, 200.0)}
+MY_LAYERS = {"conc": (MY_CONC_LAYER, 100.0), "thick": (MY_THICK_LAYER, 200.0)}
+
+
+def layers_for(day: int) -> dict[str, tuple[str, float]]:
+    return MY_LAYERS if day < MY_UNTIL else LAYERS
+
+
+def time_for(day: int) -> str:
+    return iso(day)[:10] + "T12:00:00Z" if day < MY_UNTIL else iso(day)
 GREY = "cmap:gray,range:0/{top:g},noClamp"
 TILE_URL = (CHART_URL + "?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={layer}&STYLE={style}"
             "&TILEMATRIXSET=EPSG:3857&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/png&TIME={time}")
@@ -74,7 +94,7 @@ INFO_URL = (CHART_URL + "?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0&LAYE
 CALIBRATE_N = 8  # point readings a day's grey is checked against
 TIMEOUT = 30
 PARALLEL = 4
-KEEP_DAYS = 40  # day grids kept on disk (two small PNGs each), the newest used first
+KEEP_DAYS = 12000  # day grids kept on disk (two small PNGs each): every winter since 1980
 RETRY_S = 120  # a day that couldn't be read is asked for again after this
 
 # Drift ice classes as on the ice chart (WMO colour code for total concentration):
@@ -229,6 +249,7 @@ class Grids:
         self._open: dict[int, tuple[Any, Any, dict[str, Any]]] = {}  # day -> (conc, thick, meta), last two
         self.models: dict[str, str] = {}
         self.failed: dict[int, tuple[float, Exception]] = {}  # day -> (when, why) of the last failed read
+        self._read: dict[str, list[float]] | None = None
 
     async def _get(self, url: str) -> bytes:
         if self.session is None:
@@ -244,7 +265,16 @@ class Grids:
         return self.dir / iso(day)[:10]
 
     def read_days(self) -> dict[str, list[float]]:
-        """The days read so far: {ts: [share of the sea with ice, thickest cm]}."""
+        """The days read so far: {ts: [share of the sea with ice, thickest cm]} (the disk is
+        looked through once, then kept up to date as days are read)."""
+        if self._read is None:
+            self._read = self._scan()
+        return self._read
+
+    def kept(self, day: int) -> bool:
+        return str(day) in self.read_days()
+
+    def _scan(self) -> dict[str, list[float]]:
         out: dict[str, list[float]] = {}
         try:
             folders = [p for p in self.dir.iterdir() if p.is_dir() and not p.name.endswith(".tmp")]
@@ -294,15 +324,34 @@ class Grids:
                 self._open.pop(next(iter(self._open)))
             return loaded
 
+    async def store(self, day: int) -> bool:
+        """Read a day to disk without opening it (the background fill): True when read now."""
+        if self.kept(day) or day in self._open:
+            return False
+        lock = self._locks.setdefault(day, asyncio.Lock())
+        async with lock:
+            if self.kept(day) or (self._path(day) / "meta.json").exists():
+                return False
+            when, why = self.failed.get(day, (0.0, None))
+            if why is not None and time.time() - when < RETRY_S:
+                raise why
+            try:
+                await self._build(day)
+            except Exception as err:
+                self.failed[day] = (time.time(), err)
+                raise
+            self.failed.pop(day, None)
+            return True
+
     async def _tiles(self, name: str, day: int) -> dict[tuple[int, int], bytes | None]:
-        layer, top = LAYERS[name]
+        layer, top = layers_for(day)[name]
         sem = asyncio.Semaphore(PARALLEL)
         style = GREY.format(top=top)
 
         errors: list[str] = []
 
         async def one(col: int, row: int) -> tuple[tuple[int, int], bytes | None]:
-            url = TILE_URL.format(layer=layer, style=style, z=GRID_Z, x=col, y=row, time=iso(day))
+            url = TILE_URL.format(layer=layer, style=style, z=GRID_Z, x=col, y=row, time=time_for(day))
             async with sem:
                 try:
                     return (col, row), await self.get(url)
@@ -321,14 +370,14 @@ class Grids:
     async def _calibrate(self, name: str, day: int, tiles: dict[tuple[int, int], bytes | None]) -> str:
         """Which grey model fits: a few pixels with different greys, read as numbers from
         the service, compared with what each model makes of them. Kept once found."""
-        if name in self.models:
-            return self.models[name]
-        layer, top = LAYERS[name]
+        layer, top = layers_for(day)[name]
+        if layer in self.models:
+            return self.models[layer]
         picks = await asyncio.to_thread(_calibration_pixels, tiles, CALIBRATE_N)
         pairs: list[tuple[int, float]] = []
         for (col, row, i, j, grey) in picks:
             url = INFO_URL.format(layer=layer, style=GREY.format(top=top), z=GRID_Z, x=col, y=row, i=i, j=j,
-                                  time=iso(day))
+                                  time=time_for(day))
             try:
                 value = parse_info(await self.get(url))
             except Exception as err:  # noqa: BLE001
@@ -339,7 +388,7 @@ class Grids:
         if len(pairs) < 3:
             return "lightness"  # not settled: asked again with the next day
         model = pick_model(pairs, top)
-        self.models[name] = model
+        self.models[layer] = model
         _LOGGER.info("Ice chart %s: grey read as %s (%d readings)", name, model, len(pairs))
         return model
 
@@ -351,7 +400,7 @@ class Grids:
         out: dict[str, bytes] = {}
         for name, tiles in (("conc", conc_tiles), ("thick", thick_tiles)):
             model = await self._calibrate(name, day, tiles)
-            out[name] = await asyncio.to_thread(decode_tiles, tiles, lut(model, LAYERS[name][1]))
+            out[name] = await asyncio.to_thread(decode_tiles, tiles, lut(model, layers_for(day)[name][1]))
         meta = {"day": iso(day)[:10], "made": int(time.time()), **await asyncio.to_thread(stats, out["conc"], out["thick"])}
         if not meta["sea_px"]:
             # Pictures came but held no sea at all: something is off with the answer, so the
@@ -360,6 +409,7 @@ class Grids:
         path = self._path(day)
         tmp = path.with_name(path.name + ".tmp")
         await asyncio.to_thread(_write_day, tmp, path, out, meta)
+        self.read_days()[str(day)] = [meta.get("share", 0), meta.get("max_cm", 0)]
         await asyncio.to_thread(self.prune)
         _LOGGER.info("Ice chart for %s read: ice on %.1f%% of the sea, thickest %d cm",
                      meta["day"], 100 * meta["share"], meta["max_cm"])
@@ -370,9 +420,78 @@ class Grids:
         except OSError:
             return
         for old in days[:-KEEP_DAYS]:
+            if self._read is not None:
+                try:
+                    self._read.pop(str(calendar.timegm(time.strptime(old.name, "%Y-%m-%d"))), None)
+                except ValueError:
+                    pass
             for f in old.iterdir():
                 f.unlink(missing_ok=True)
             old.rmdir()
+
+
+class OldDays:
+    """Which days before SMHI's charts (1980-2017) have a chart in the reprocessed product:
+    the service lists every day, but older winters were charted only on some. One small
+    tile a day tells (a chart day has the sea drawn, an empty day is all clear). Kept on
+    disk for good: <dir>/old_days.json {"YYYY-MM-DD": 1 or 0}."""
+
+    def __init__(self, directory: Path, get: Callable[[str], Awaitable[bytes]]):
+        self.path = directory / "old_days.json"
+        self.get = get
+        self._known: dict[str, int] | None = None
+
+    def known(self) -> dict[str, int]:
+        if self._known is None:
+            try:
+                self._known = json.loads(self.path.read_text())
+            except (OSError, ValueError):
+                self._known = {}
+        return self._known
+
+    def days(self) -> list[int]:
+        return sorted(calendar.timegm(time.strptime(k, "%Y-%m-%d")) for k, v in self.known().items() if v)
+
+    @staticmethod
+    def all_days() -> list[int]:
+        """Every ice-season day (November to May) the product could have."""
+        return [d for d in range(MY_FROM, MY_UNTIL, 86400) if in_season(d)]
+
+    def to_check(self, winter: int | None = None) -> list[int]:
+        known = self.known()
+        days = [d for d in self.all_days() if iso(d)[:10] not in known]
+        if winter is not None:
+            days = [d for d in days if season_start(d) == winter]
+        return days
+
+    async def check(self, days: list[int]) -> int:
+        """Ask about some days (4 at a time); how many had a chart."""
+        sem = asyncio.Semaphore(PARALLEL)
+        layer, top = MY_LAYERS["conc"]
+
+        async def one(day: int) -> tuple[int, int | None]:
+            url = TILE_URL.format(layer=layer, style=GREY.format(top=top), z=GRID_Z, x=PROBE[0], y=PROBE[1],
+                                  time=time_for(day))
+            async with sem:
+                try:
+                    body = await self.get(url)
+                except Exception as err:  # noqa: BLE001 - asked again later
+                    _LOGGER.debug("Old ice chart day %s not checked: %s", iso(day)[:10], err)
+                    return day, None
+            return day, int(await asyncio.to_thread(_painted, body) > 0)
+        got = await asyncio.gather(*(one(d) for d in days))
+        known = self.known()
+        for day, has in got:
+            if has is not None:
+                known[iso(day)[:10]] = has
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(known, separators=(",", ":")))
+            tmp.replace(self.path)
+        except OSError as err:
+            _LOGGER.warning("Old ice chart days not saved: %s", err)
+        return sum(1 for _, has in got if has)
 
 
 def _write_day(tmp: Path, path: Path, out: dict[str, bytes], meta: dict[str, Any]) -> None:
@@ -647,10 +766,38 @@ async def list_days(session: aiohttp.ClientSession | None, now: float, get: Get 
     return fallback_days(now)
 
 
+FILL_AHEAD = 10 * 86400  # the background fill takes the days just after the one shown first
+FILL_PAUSE = 2.0  # s between background downloads (all winters in about two hours)
+FILL_RETRY = 1800  # s before a day that failed is tried again in the background
+FILL_RETRY_PAUSE = 300  # s the fill waits when the service doesn't answer at all
+PROBE_BATCH = 28  # old days checked at a time (one small tile each)
+PROBE_PAUSE = 1.0  # s between those batches
+LIST_REFRESH = 3 * 3600  # s the day list is reused (shorter while old days are being found)
+CHART_NEAR = 4 * 86400  # a raster day this close to a chart day is left out
+
+
+def merge_days(raster: list[int], chart: list[int]) -> list[int]:
+    """The layer's days: every chart day, and raster days only where the chart has none
+    near (before its first, or a long gap). Early and late in the winter the analysts draw
+    the chart only twice a week; filling those weeks with the raster made playback jump
+    between the sharp chart and the blurry picture every frame."""
+    if not chart:
+        return sorted(raster)
+    cs = sorted(chart)
+    out = set(cs)
+    for d in raster:
+        i = bisect.bisect_left(cs, d)
+        near = min((abs(cs[j] - d) for j in (i - 1, i) if 0 <= j < len(cs)), default=None)
+        if near is None or near > CHART_NEAR:
+            out.add(d)
+    return sorted(out)
+
+
 class IceChart:
     def __init__(self, directory: Path, session: aiohttp.ClientSession | None, water: Water | None = None,
                  get: Get | None = None, maps: icemap.IceMaps | None = None):
         self.grids = Grids(directory, session, get)
+        self.old = OldDays(directory, self.grids.get)
         self.session = session
         self.water = water
         self.get = get
@@ -658,22 +805,29 @@ class IceChart:
         self.days: list[int] = []
         self.chart_days: set[int] = set()
         self.overlay: Overlay | None = None
+        self.registry: Overlays | None = None
         self._reading: asyncio.Task | None = None
+        self._fill: asyncio.Task | None = None
+        self._focus: int | None = None
 
     async def times(self, session: Any, now: float) -> list[float]:
         raster = await list_days(self.session, now, self.get)
         chart: list[int] = []
         if self.maps is not None:
             try:
-                chart = await self.maps.days(last_season(now)[0], now)
+                chart = await self.maps.days(icemap.FIRST_DAY, now)
             except Exception as err:  # noqa: BLE001 - the raster's days still work
                 _LOGGER.warning("SMHI ice chart days could not be listed: %s", err)
         self.chart_days = set(chart)
-        self.days = sorted(set(raster) | self.chart_days) if chart else raster
+        # Before SMHI's charts: the reprocessed days found so far (more as they're found).
+        self.days = merge_days(sorted(set(raster) | set(self.old.days())), chart)
+        self._listed_again()
         # The newest day is read straight away, so the panel can say whether it has ice
         # (and show last winter's instead if not).
         if self.days and self._summary(self.days[-1]) is None and not self._reading:
             self._reading = asyncio.create_task(self._read_latest(self.days[-1]))
+        # Asked only while the layer is on: its winters' charts come down in the background.
+        self._start_fill()
         return self.days
 
     async def _read_latest(self, day: int) -> None:
@@ -704,10 +858,139 @@ class IceChart:
         if self.maps is None or ts not in self.chart_days:
             return None
         try:
-            return await self.maps.ready(ts)
+            day = await self.maps.ready(ts)
         except Exception as err:  # noqa: BLE001 - the raster instead
             _LOGGER.debug("SMHI ice chart for %s not read: %s", iso(ts)[:10], err)
             return None
+        self._read_ahead(ts)
+        return day
+
+    def _read_ahead(self, ts: int) -> None:
+        """The day shown steers the background fill: the days after it come first."""
+        self._focus = ts
+        self._start_fill()
+
+    def _start_fill(self) -> None:
+        if self.maps is None and not self.days:
+            return
+        if self._fill is None or self._fill.done():
+            self._fill = asyncio.create_task(self._fill_days())
+
+    def _next_to_fill(self) -> int | None:
+        """The next chart day to download: those just after the day shown first (playing
+        goes that way), then the nearest to it, newest first when nothing is shown."""
+        maps = self.maps
+        if maps is None:
+            return None
+        now = time.time()
+        focus = self._focus if self._focus is not None else max(self.chart_days, default=0)
+        # Every winter since 2017 (about 1,800 days, 1-1.5 GB), one at a time.
+        todo = [d for d in self.chart_days if not maps.kept(d)
+                and not (d in maps.failed and now - maps.failed[d][0] < FILL_RETRY)]
+        if not todo:
+            return None
+        # The days just after the one shown first (playing goes that way), then its winter,
+        # then this winter and last, then older winters newest first.
+        since = last_season(now)[0]
+        shown = season_start(focus)
+        return min(todo, key=lambda d: (0 if 0 <= d - focus <= FILL_AHEAD else 1 if season_start(d) == shown
+                                        else 2 if d >= since else 3, abs(d - focus) if d >= since or season_start(d) == shown else -d))
+
+    def _old_focus(self) -> int | None:
+        """The winter shown, when it is one from before SMHI's charts."""
+        if self._focus is not None and self._focus < MY_UNTIL:
+            return season_start(self._focus)
+        return None
+
+    def _old_winters(self) -> list[int]:
+        """The winters before 2017: the one shown first, then newest back to 1980."""
+        winter = self._old_focus()
+        return ([winter] if winter is not None else []) + sorted(
+            {season_start(d) for d in OldDays.all_days()} - {winter}, reverse=True)
+
+    def _next_probe(self, winter: int | None = None) -> list[int] | None:
+        """Old days still to be checked for a chart (one winter's, a batch at a time)."""
+        for w in [winter] if winter is not None else self._old_winters():
+            unchecked = self.old.to_check(w)
+            if unchecked:
+                return unchecked[:PROBE_BATCH]
+        return None
+
+    def _next_grid(self, winter: int | None = None) -> int | None:
+        """An old chart day whose grids aren't read yet: the days after the one shown first."""
+        now = time.time()
+        old_days = self.old.days()
+        for w in [winter] if winter is not None else self._old_winters():
+            todo = [d for d in old_days if season_start(d) == w and not self.grids.kept(d)
+                    and not (d in self.grids.failed and now - self.grids.failed[d][0] < FILL_RETRY)]
+            if todo:
+                focus = self._focus if self._focus is not None and season_start(self._focus) == w else w
+                return min(todo, key=lambda d: (0 if d >= focus else 1, abs(d - focus)))
+        return None
+
+    def _next_job(self) -> tuple[str, Any] | None:
+        """What the background fill does next:
+        1. the SMHI days just after the day shown (playing goes that way);
+        2. the winter shown, when it is an older one (find its chart days, read them);
+        3. find which old days have charts, back to 1980 (quick: puts them on the calendar);
+        4. SMHI's charts since 2017;
+        5. the older winters' grids, newest first."""
+        chart_day = self._next_to_fill() if self.maps is not None else None
+        focus = self._focus
+        if chart_day is not None and focus is not None and 0 <= chart_day - focus <= FILL_AHEAD:
+            return "chart", chart_day
+        winter = self._old_focus()
+        if winter is not None:
+            probe = self._next_probe(winter)
+            if probe:
+                return "probe", probe
+            grid = self._next_grid(winter)
+            if grid is not None:
+                return "grid", grid
+        probe = self._next_probe()
+        if probe:
+            return "probe", probe
+        if chart_day is not None:
+            return "chart", chart_day
+        grid = self._next_grid()
+        return ("grid", grid) if grid is not None else None
+
+    async def _fill_days(self) -> None:
+        """Every winter's charts, read one at a time while the layer is on, so any day on
+        the bar opens from the NAS's own copy: SMHI's since 2017 first (the winter shown
+        before them when it is an older one), then the reprocessed ones back to 1980."""
+        got = old = 0
+        while True:
+            job = self._next_job()
+            if job is None:
+                break
+            kind, what = job
+            try:
+                if kind == "chart":
+                    got += bool(await self.maps.store(what))
+                elif kind == "probe":
+                    found = await self.old.check(what)
+                    if found:
+                        self._listed_again(found=True)
+                    await asyncio.sleep(PROBE_PAUSE)
+                    continue
+                else:
+                    old += bool(await self.grids.store(what))
+            except Exception as err:  # noqa: BLE001 - skipped for a while, the rest go on
+                _LOGGER.debug("Ice chart %s for %s not read: %s", kind, what if kind == "probe" else iso(what)[:10], err)
+                if kind == "probe":
+                    await asyncio.sleep(FILL_RETRY_PAUSE)  # the service is down: wait a while
+            await asyncio.sleep(FILL_PAUSE)
+        if got or old:
+            _LOGGER.info("Ice charts: %d SMHI days and %d older days read in the background", got, old)
+
+    def _listed_again(self, found: bool = False) -> None:
+        """Newly found old days go on the bar soon: the day list is made again every few
+        minutes while old days are being found, and once more when the last are found."""
+        if self.overlay is not None:
+            self.overlay.refresh = 300 if self.old.to_check() else LIST_REFRESH
+        if found and self.registry is not None and not self.old.to_check():
+            self.registry.forget_times(ID)
 
     async def _water(self, z: int, x: int, y: int) -> tuple[Any | None, bool]:
         """The tile's water mask and whether it's final (the chart may still be downloading)."""
@@ -738,6 +1021,8 @@ class IceChart:
         chart = await self._chart_day(ts)
         if chart is not None:
             return await asyncio.to_thread(icemap.draw_tile, chart, z, x, y), True
+        if self._focus != ts:
+            self._read_ahead(ts)  # an older winter shown: the background fill turns to it
         day = await self.grids.ready(ts)
         if day is None:
             return None, False
@@ -821,9 +1106,9 @@ TILE_REV = "2"  # bump when the drawing changes: kept and cached tiles are drawn
 def overlay(chart: IceChart, **changes: Any) -> Overlay:
     kw: dict[str, Any] = dict(
         id=ID, title="Sea ice", kind="local", times=chart.times, tile=chart.tile, value=chart.value,
-        pickable=True, info=chart.info, max_age=400 * 86400, refresh=3 * 3600, color="#38bdf8", icon="ice", opacity=0.85,
+        pickable=True, info=chart.info, max_age=400 * 86400, refresh=LIST_REFRESH, color="#38bdf8", icon="ice", opacity=0.85,
         min_zoom=4, max_zoom=12, bounds=(53.0, 9.0, 66.0, 31.0), valid_for=86400, frame_ms=800, sea=True,
-        tile_rev=TILE_REV,
+        tile_rev=TILE_REV, max_times=12000,
         attribution=(icemap.ATTRIBUTION if chart.maps is not None else ATTRIBUTION),
         note="The ice services' daily ice chart: how close the ice is (chart colours), grey for fast ice, "
              "roof marks for ridged ice, thickness in cm. Tap the ice for what it is.",
@@ -838,5 +1123,6 @@ def register(registry: Overlays, directory: Path, session: aiohttp.ClientSession
              water: Water | None = None, get: Get | None = None, maps: icemap.IceMaps | None = None,
              **changes: Any) -> IceChart:
     chart = IceChart(directory, session, water, get, maps)
+    chart.registry = registry
     registry.register(overlay(chart, **changes))
     return chart

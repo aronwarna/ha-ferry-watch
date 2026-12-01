@@ -17,6 +17,7 @@
   }
 })(typeof self !== "undefined" ? self : this, () => {
   "use strict";
+  const fwFormat = globalThis.fwFormat || ((locale, opts) => new Intl.DateTimeFormat(locale || undefined, opts));
 
   // --- colour scales ------------------------------------------------------------------
   // [value, r, g, b, alpha 0..255]; between stops the colour blends.
@@ -520,8 +521,12 @@
       px[j] = on ? 255 : 0;
     }
     c.putImageData(img, 0, 0);
+    // The tiles whose chart data is in ([x, y, size] in CSS px): there the canvas says
+    // exactly where the water is (and so where the land is); elsewhere it knows nothing.
+    const cover = [];
+    keys.forEach(([x, y], i) => { if (got[i]?.fills) cover.push([x * size - o.x, y * size - o.y, size]); });
     lastMask = {
-      canvas, view, box: boxKey, gen: waterGen, w, h,
+      canvas, view, box: boxKey, gen: waterGen, w, h, cover,
       matches: (m) => viewKey(m) === view,
       isWater: (x, y) => {
         const i = Math.floor(y) * w + Math.floor(x);
@@ -991,8 +996,8 @@
   const TERRAIN_KEEP = 80;
   const SUN_WORDS = [[80, "Fiery"], [60, "Great"], [40, "Good"], [20, "Fair"], [0, "Dull"]];
   const sunWord = (v) => SUN_WORDS.find(([limit]) => v >= limit)[1];
-  const hm = (ts) => new Date(ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  const weekday = (ts) => new Date(ts * 1000).toLocaleDateString("en-GB", { weekday: "short" });
+  const hm = (ts) => fwFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(ts * 1000));
+  const weekday = (ts) => fwFormat("en-GB", { weekday: "short" }).format(new Date(ts * 1000));
 
   // Why a sunset (or sunrise) got its score, from the run's reasons at a place:
   // [headline, when and where, why].
@@ -1272,5 +1277,5 @@
   for (const id of Object.keys(LAYERS)) if (!renderers[id] && id !== "wind") renderers[id] = fieldRenderer(id);
 
   return { SCALES, LAYERS, colourAt, lut, grid, cell, sample, nearest, fogVis, contours, extremes, legendFor, fieldRenderer,
-    canvasLayer, renderers, cutTileToWater, compass, strikeColour, kpSummary, sunsetWhy, sunWord };
+    canvasLayer, renderers, cutTileToWater, waterMask, compass, strikeColour, kpSummary, sunsetWhy, sunWord };
 });

@@ -27,6 +27,7 @@ import io
 import json
 import logging
 import math
+import os
 import struct
 import time
 import zipfile
@@ -44,7 +45,8 @@ BASE = "https://opendata-download-icemap.smhi.se/api/version/latest"
 ATTRIBUTION = "Ice chart: SMHI and FMI ice services (SMHI open data, CC BY 4.0)"
 TIMEOUT = 60
 FILE_REV = 1  # bump when what's kept of a day changes: kept days are read again
-KEEP_DAYS = 40
+KEEP_DAYS = 4000  # days kept on disk (every winter since 2017 is ~1800 days, 0.3-0.8 MB each); the least used go first past that
+FIRST_DAY = calendar.timegm((2017, 11, 1, 0, 0, 0, 0, 0, 0))  # SMHI's open ice charts start here
 LIST_REFRESH = 3 * 3600  # s the listing of the current month is reused
 
 # Outline detail kept: full (closer in) and simplified for zoomed-out tiles (degrees).
@@ -500,6 +502,10 @@ def draw_tile(day: Day, z: int, x: int, y: int, size: int = OUT) -> bytes | None
     return out.getvalue()
 
 
+def _month_before(year: int, month: int) -> tuple[int, int]:
+    return (year, month - 1) if month > 1 else (year - 1, 12)
+
+
 # --- the source ----------------------------------------------------------------------------
 
 class IceMaps:
@@ -510,6 +516,8 @@ class IceMaps:
         self.session = session
         self.get = get or self._get
         self._months: dict[str, tuple[float, list[int]]] = {}  # "YYYY/M" -> (read at, days)
+        self._months_file: dict[str, list[int]] | None = None
+        self._summaries: dict[str, list[float]] | None = None
         self._open: dict[int, Day] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self.failed: dict[int, tuple[float, Exception]] = {}
@@ -532,32 +540,61 @@ class IceMaps:
     async def month_days(self, year: int, month: int, now: float) -> list[int]:
         key = f"{year}/{month}"
         cur = time.gmtime(now)
-        recent = (year, month) == (cur.tm_year, cur.tm_mon)
+        recent = (year, month) >= _month_before(cur.tm_year, cur.tm_mon)
         hit = self._months.get(key)
         if hit and (not recent or now - hit[0] < LIST_REFRESH):
             return hit[1]
+        if not recent:
+            kept = self._kept_months().get(key)
+            if kept is not None:
+                self._months[key] = (now, kept)
+                return kept
         data = await self._json(f"{BASE}/year/{year}/month/{month}.json")
         days = sorted(calendar.timegm((year, month, int(d["key"]), 0, 0, 0, 0, 0, 0))
                       for d in data.get("day", []) if str(d.get("key", "")).isdigit())
         self._months[key] = (now, days)
+        if not recent:
+            # A month well past doesn't change: its listing is kept on disk for good.
+            months = self._kept_months()
+            months[key] = days
+            try:
+                self.dir.mkdir(parents=True, exist_ok=True)
+                (self.dir / "months.json").write_text(json.dumps(months))
+            except OSError:
+                pass
         return days
+
+    def _kept_months(self) -> dict[str, list[int]]:
+        if self._months_file is None:
+            try:
+                self._months_file = json.loads((self.dir / "months.json").read_text())
+            except (OSError, ValueError):
+                self._months_file = {}
+        return self._months_file
 
     async def days(self, start: int, now: float) -> list[int]:
         """The days there are from `start` (a 1 November) to now, ice season months only."""
-        out: list[int] = []
-        t = time.gmtime(start)
+        months = []
+        t = time.gmtime(max(start, FIRST_DAY))
         year, month = t.tm_year, t.tm_mon
         cur = time.gmtime(now)
-        errors = []
         while (year, month) <= (cur.tm_year, cur.tm_mon):
             if month in (11, 12, 1, 2, 3, 4, 5):
-                try:
-                    out += await self.month_days(year, month, now)
-                except Exception as err:  # noqa: BLE001 - a month missing leaves a gap
-                    errors.append(f"{type(err).__name__}: {err}" if str(err) else type(err).__name__)
+                months.append((year, month))
             month += 1
             if month > 12:
                 year, month = year + 1, 1
+        errors: list[str] = []
+        gate = asyncio.Semaphore(4)
+
+        async def one(year: int, month: int) -> list[int]:
+            async with gate:
+                try:
+                    return await self.month_days(year, month, now)
+                except Exception as err:  # noqa: BLE001 - a month missing leaves a gap
+                    errors.append(f"{type(err).__name__}: {err}" if str(err) else type(err).__name__)
+                    return []
+        out = [d for got in await asyncio.gather(*(one(y, m) for y, m in months)) for d in got]
         self.listing_error = errors[0] if errors else None
         if errors:
             _LOGGER.warning("SMHI ice charts: %d months could not be listed (%s)", len(errors), errors[0])
@@ -574,18 +611,24 @@ class IceMaps:
         return self.summaries().get(str(day))
 
     def summaries(self) -> dict[str, list[float]]:
-        try:
-            return json.loads((self.dir / "summary.json").read_text())
-        except (OSError, ValueError):
-            return {}
+        if self._summaries is None:
+            try:
+                self._summaries = json.loads((self.dir / "summary.json").read_text())
+            except (OSError, ValueError):
+                self._summaries = {}
+        return self._summaries
 
     def _note_summary(self, day: int, d: Day) -> None:
         path = self.dir / "summary.json"
-        meta = self.summaries()
+        # A new dict swapped in whole: the listing may be reading the old one meanwhile.
+        meta = dict(self.summaries())
         path.parent.mkdir(parents=True, exist_ok=True)
         km2 = ice_km2(d)
         meta[str(day)] = [round(km2 / BALTIC_KM2, 4), d.thickest(), round(km2, -2)]
-        path.write_text(json.dumps(meta))
+        self._summaries = meta
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(meta, separators=(",", ":")))
+        tmp.replace(path)
 
     async def ready(self, day: int) -> Day | None:
         """The day, read from SMHI the first time; raises when it can't be read."""
@@ -617,6 +660,28 @@ class IceMaps:
                 self._open.pop(next(iter(self._open)))
             return d
 
+    async def store(self, day: int) -> bool:
+        """Download a day to disk without opening it (the background fill): True when it
+        was fetched now, False when it was already kept. Raises when it can't be read."""
+        if self.kept(day) or day in self._open:
+            return False
+        lock = self._locks.setdefault(day, asyncio.Lock())
+        async with lock:
+            if self.kept(day) or day in self._open:
+                return False
+            when, why = self.failed.get(day, (0.0, None))
+            if why is not None and time.time() - when < 120:
+                raise why
+            try:
+                data = await self._fetch(day)
+            except Exception as err:
+                self.failed[day] = (time.time(), err)
+                raise
+            self.failed.pop(day, None)
+            if self.summary(day) is None:
+                await asyncio.to_thread(self._note_summary, day, Day(data))
+            return True
+
     async def _fetch(self, day: int) -> dict[str, Any]:
         t = time.gmtime(day)
         listing = await self._json(f"{BASE}/year/{t.tm_year}/month/{t.tm_mon}/day/{t.tm_mday}.json")
@@ -635,7 +700,7 @@ class IceMaps:
 
     def prune(self) -> None:
         try:
-            files = sorted(p for p in self.dir.glob("*.json.gz"))
+            files = sorted(self.dir.glob("*.json.gz"), key=lambda p: p.stat().st_mtime)
         except OSError:
             return
         for old in files[:-KEEP_DAYS]:
@@ -661,6 +726,7 @@ def ice_km2(d: Day) -> float:
 def _read_kept(path: Path) -> dict[str, Any] | None:
     try:
         data = json.loads(gzip.decompress(path.read_bytes()))
+        os.utime(path)  # used: kept longest
     except (OSError, ValueError, EOFError):
         return None
     return data if data.get("rev") == FILE_REV else None

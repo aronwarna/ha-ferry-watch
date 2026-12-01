@@ -1010,11 +1010,16 @@ body.sky-open .leaflet-control-container { visibility: hidden; }
   line-height: 1.35;
 }
 .sky-note[hidden] { display: none; }
+/* Folded: only the ✨, a small round button where the note was. */
+.sky-note.mini { width: auto; padding: 0; gap: 0; border-radius: 50%; cursor: pointer; }
+.sky-note.mini .sky-note-icon { display: grid; place-items: center; width: 36px; height: 36px; font-size: 17px; }
+.sky-note.mini .sky-note-text, .sky-note.mini .sky-note-open, .sky-note.mini .sky-note-close { display: none; }
 .sky-note-icon { font-size: 20px; }
 .sky-note-text { flex: 1; min-width: 0; }
 .sky-note-open { flex: 0 0 auto; padding: 6px 10px; border: 0; border-radius: 10px; background: #6366f1; color: #fff; font-weight: 600; cursor: pointer; }
 .sky-note .icon-button { color: #cbd5e1; }
-body.weather-open .sky-note, body.sky-open .sky-note, body.search-open .sky-note { display: none; }
+body.weather-open .sky-note, body.sky-open .sky-note, body.search-open .sky-note,
+body:has(.type-picker.open) .sky-note { display: none; }
 /* On a phone the note would sit on top of whatever was just opened. */
 @media (max-width: 560px) {
   body.conditions-open .sky-note, body.route-open .sky-note, body:has(#card:not([hidden])) .sky-note { display: none; }
@@ -1592,3 +1597,227 @@ body:has(.histbar:not([hidden])) .map-fabs { bottom: 200px; }
   .recentbar .rb-note { font-size: 11px; }
   .recentbar .rb-clear span { display: inline; }
 }
+.sm-more { display: block; margin: 6px 0 12px; font-size: 13px; }
+/* Layers › Map key folds away (remembered per browser). */
+.key-fold { margin-top: 20px; }
+.key-fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+.key-fold > summary::-webkit-details-marker { display: none; }
+.key-fold > summary .group-head { margin: 0; }
+.key-fold > summary::after { content: ""; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; margin-top: -2px; }
+.key-fold[open] > summary::after { transform: rotate(45deg); }
+.key-fold[open] > .map-key { margin-top: 8px; }
+/* Dark mode: every map popup dark too (Leaflet's own are white, which left the light text
+   of chart objects, What's here and pins unreadable). Popups with their own look keep it. */
+@media (prefers-color-scheme: dark) {
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #1c1e24; color: var(--text); }
+  .leaflet-container a.leaflet-popup-close-button { color: var(--muted); }
+  .leaflet-container .leaflet-popup-content a { color: var(--accent); }
+}
+/* A ship that just took the inner route: its chip line in the inner route's orange. */
+.chip.took-inner .sub { color: #c2410c; font-weight: 600; }
+@media (prefers-color-scheme: dark) { .chip.took-inner .sub { color: #fb923c; } }
+/* Settings › Display › Dim the map in dark mode. */
+@media (prefers-color-scheme: dark) {
+  body.dim-map .leaflet-tile-pane { filter: brightness(0.68) saturate(0.85); }
+}
+.keys-hint kbd { font: 600 11px/1 system-ui, sans-serif; padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; }
+@media (hover: none) { .keys-hint { display: none; } }
+/* While planning a route, a tap on a warning, a faulty light, a pin or an aircraft adds a
+   point there (as a tap on a ship does) instead of opening its card. */
+body.route-open .notice-icon, body.route-open .notice-label, body.route-open .fault-icon,
+body.route-open .pin-icon, body.route-open .aircraft-icon, body.route-open .parcel-id span,
+body.route-open .reserve-label { pointer-events: none; }
+.pill-lost { color: #dc2626; font-weight: 600; font-size: 12px; }
+@media (prefers-color-scheme: dark) { .pill-lost { color: #f87171; } }
+/* The app was updated while this page was open. */
+.fw-updated { position: fixed; z-index: 2100; left: 50%; top: calc(var(--top, 10px) + 104px); transform: translateX(-50%); white-space: nowrap;
+  padding: 9px 14px; border-radius: 999px; border: 0; background: var(--accent); color: #fff; font: 600 13px/1.2 system-ui, sans-serif;
+  box-shadow: var(--shadow); cursor: pointer; max-width: calc(100vw - 32px); }
+#conditions:has(#pill-lost:not([hidden])) .pill-part:not(.pill-lost) { display: none; }
+body:has(#fw-updated) .sky-note { display: none; }
+/* Ships tab › today's passages off Porkkala. */
+.today-passages { margin: 4px 0 6px; }
+.today-head { margin: 6px 0 4px; }
+.today-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.today-list li { display: flex; align-items: center; gap: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.today-list li .dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; }
+.today-list li.inner { color: #c2410c; font-weight: 500; }
+@media (prefers-color-scheme: dark) { .today-list li.inner { color: #fb923c; } }
+
+/* --- snow history (snow.js) ----------------------------------------------------------- */
+
+.snow-open-button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 8px 0 2px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(120deg, #0c1a33, #1d3b66 55%, #5d86b8);
+  color: #eef6ff;
+  text-align: left;
+  cursor: pointer;
+}
+.snow-open-button > span:first-child { font-size: 22px; color: #e0f2fe; }
+.snow-open-button > span:nth-child(2) { flex: 1; display: grid; }
+.snow-open-button small { color: #bfdbfe; font-size: 12px; }
+.snow-open-button > span:last-child { font-size: 22px; color: #bfdbfe; }
+
+.snow-view {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(120% 60% at 80% 0%, #17325a 0%, #0b1220 55%, #070b14 100%);
+  color: #e2e8f0;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --border: rgba(148, 163, 184, 0.22);
+  --accent: #3b82f6;
+  padding: max(10px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.snow-view[hidden] { display: none; }
+.snow-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; max-width: 940px; width: 100%; margin: 0 auto; }
+.snow-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.snow-title h2 { margin: 0; font-size: 20px; letter-spacing: 0.01em; }
+.snow-title h2 span { color: #bae6fd; }
+.snow-head .icon-button { color: #e2e8f0; }
+.snow-view .segmented { border: 1px solid var(--border); border-radius: 12px; background: rgba(15, 23, 42, 0.5); }
+.snow-view .segmented button { color: var(--text); font-size: 13px; min-height: 30px; }
+.snow-body { max-width: 940px; width: 100%; margin: 8px auto 0; display: grid; gap: 12px; }
+.snow-station-body, .snow-today-body { display: grid; gap: 12px; }
+.snow-station-body.loading { opacity: 0.55; transition: opacity 0.2s; }
+.snow-wait { color: #cbd5e1; padding: 30px 6px; text-align: center; }
+.snow-progress { margin: 0; padding: 8px 12px; border-radius: 10px; background: rgba(59, 130, 246, 0.12); color: #bfdbfe; font-size: 12.5px; }
+.snow-card { padding: 12px 14px; border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 16px; background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(6px); }
+.snow-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; margin-bottom: 8px; }
+.snow-card-head h3 { margin: 0; font-size: 15px; }
+.snow-card-head small { color: var(--muted); }
+
+.snow-pick { position: relative; }
+.snow-pick-button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 14px; background: rgba(15, 23, 42, 0.6); text-align: left; cursor: pointer; }
+.snow-pick-button strong { font-size: 16px; }
+.snow-pick-button span { flex: 1; color: var(--muted); font-size: 12.5px; }
+.snow-pick-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; }
+.snow-pick-list { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); padding: 8px; border: 1px solid var(--border); border-radius: 14px; background: #0e1728; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
+.snow-pick-list input { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: #0b1220; color: var(--text); font: inherit; }
+.snow-pick-list ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: min(50vh, 380px); overflow-y: auto; }
+.snow-pick-list li { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; cursor: pointer; }
+.snow-pick-list li:hover, .snow-pick-list li[aria-selected="true"] { background: rgba(59, 130, 246, 0.16); }
+.snow-pick-list li > span:nth-child(2) { flex: 1; display: grid; }
+.snow-pick-list li small { color: var(--muted); }
+.snow-pick-list li.closed { opacity: 0.6; }
+.snow-decades-body { display: grid; gap: 14px; }
+.snow-pic-wrap { display: flex; justify-content: center; }
+.snow-pic { display: block; cursor: crosshair; }
+.snow-decades { display: grid; gap: 10px; }
+.snow-decades figure { margin: 0; }
+.snow-decades .snow-pic { cursor: default; }
+.snow-decades figcaption { text-align: center; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.snow-swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(148, 163, 184, 0.5); flex: 0 0 auto; }
+.snow-pick-cm { font-variant-numeric: tabular-nums; color: #e0f2fe; }
+
+.snow-hero { display: grid; gap: 10px; }
+.snow-hero-main { display: flex; align-items: center; gap: 14px; padding: 4px 2px; }
+.snow-big { flex: 0 0 auto; white-space: nowrap; font-size: 56px; line-height: 1; font-weight: 700; letter-spacing: -0.03em; color: #fff; text-shadow: 0 0 28px var(--c); font-variant-numeric: tabular-nums; }
+.snow-big small { font-size: 20px; font-weight: 600; color: #cbd5e1; letter-spacing: 0; }
+.snow-hero-text { display: grid; gap: 2px; }
+.snow-hero-text strong { font-size: 15px; }
+.snow-hero-text span { color: #bfdbfe; }
+.snow-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.snow-tile { display: grid; padding: 9px 12px; border-radius: 14px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.14); }
+.snow-tile span { color: var(--muted); font-size: 12px; }
+.snow-tile strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.snow-tile small { color: var(--muted); font-size: 12px; min-height: 1em; }
+
+.snow-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 6px; color: #cbd5e1; font-size: 12px; }
+.snow-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 16px; height: 3px; border-radius: 2px; }
+.sw.dash { height: 0; border-top: 2px dashed #94a3b8; }
+.sw.band { height: 10px; background: rgba(148, 163, 184, 0.34); }
+.sw.band90 { height: 10px; background: rgba(148, 163, 184, 0.16); }
+.sw.dot { height: 0; border-top: 2px dotted #64748b; }
+.sw.est { height: 0; border-top: 2px dotted #e2e8f0; border-radius: 0; }
+.snow-note { margin: 0 0 6px; font-size: 12px; }
+.snow-x { margin-left: -2px; padding: 0 4px; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
+.snow-chart-wrap, .snow-stripes-wrap { overflow: hidden; }
+.snow-chart, .snow-bars, .snow-stripes { display: block; max-width: 100%; touch-action: pan-y; }
+.snow-chart .grid, .snow-bars .grid { stroke: rgba(148, 163, 184, 0.13); stroke-width: 1; }
+.snow-chart .mgrid { stroke: rgba(148, 163, 184, 0.07); stroke-width: 1; }
+.snow-chart .ytick, .snow-bars .ytick { fill: #64748b; font-size: 10px; text-anchor: end; }
+.snow-chart .xtick, .snow-bars .xtick { fill: #64748b; font-size: 10px; }
+.snow-bars .xtick.mid { text-anchor: middle; }
+.snow-chart .band90 { fill: rgba(148, 163, 184, 0.13); }
+.snow-chart .band50 { fill: rgba(148, 163, 184, 0.22); }
+.snow-chart .median { fill: none; stroke: #94a3b8; stroke-width: 1.6; stroke-dasharray: 5 4; }
+.snow-chart .record { fill: none; stroke: #64748b; stroke-width: 1.2; stroke-dasharray: 1.5 3; stroke-linecap: round; }
+.snow-chart .today { stroke: rgba(186, 230, 253, 0.45); stroke-width: 1; stroke-dasharray: 2 3; }
+.snow-chart .cross { stroke: rgba(226, 232, 240, 0.6); stroke-width: 1; pointer-events: none; }
+.snow-bars .trend { stroke: #fbbf24; stroke-width: 2; stroke-dasharray: 6 4; stroke-linecap: round; }
+.snow-bars .refline { stroke: rgba(226, 232, 240, 0.55); stroke-width: 1; }
+.snow-bars rect { cursor: pointer; }
+.snow-stripes { cursor: pointer; }
+.snow-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.snow-quick button { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; }
+.snow-quick button small { color: var(--muted); }
+.snow-quick button[aria-pressed="true"] { background: rgba(231, 102, 36, 0.18); border-color: rgba(231, 102, 36, 0.6); }
+.snow-quick select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 999px; background: #0b1220; color: var(--text); font-size: 12.5px; max-width: 100%; }
+.snow-scale { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 11.5px; }
+.snow-scale i { flex: 0 1 220px; height: 8px; border-radius: 4px; }
+.snow-sentence { margin: 0 0 8px; font-size: 13px; line-height: 1.45; }
+.snow-records { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.snow-record { display: grid; gap: 1px; padding: 10px 12px; border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 14px; background: rgba(2, 6, 23, 0.35); color: var(--text); text-align: left; cursor: pointer; }
+.snow-record:disabled { cursor: default; }
+.snow-record span { color: var(--muted); font-size: 12px; }
+.snow-record strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.snow-record small { color: #bfdbfe; font-size: 12px; }
+.snow-credit { margin: 0; color: var(--muted); }
+.snow-tip { position: fixed; z-index: 2100; min-width: 150px; max-width: 260px; padding: 8px 10px; border-radius: 10px; background: rgba(2, 6, 23, 0.94); border: 1px solid rgba(148, 163, 184, 0.25); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); color: #e2e8f0; font-size: 12.5px; pointer-events: none; }
+.snow-tip div { display: flex; align-items: center; gap: 6px; }
+.snow-tip b { margin-left: auto; padding-left: 10px; font-variant-numeric: tabular-nums; }
+.snow-tip i { width: 10px; height: 3px; border-radius: 2px; }
+.snow-tip i.dash { border-top: 2px dashed #94a3b8; height: 0; }
+.snow-tip .muted { color: var(--muted); }
+.snow-today { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.snow-today li { display: grid; grid-template-columns: minmax(0, 11em) 1fr 5.6em; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 8px; cursor: pointer; }
+.snow-today li:hover { background: rgba(59, 130, 246, 0.12); }
+.snow-today .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.snow-today .bar { position: relative; height: 10px; border-radius: 5px; background: rgba(148, 163, 184, 0.10); }
+.snow-today .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; }
+.snow-today .bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #fbbf24; border-radius: 1px; }
+.snow-today .cm { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.snow-today .cm small { color: var(--muted); }
+.snow-today .up, .snow-today .down { display: inline-block; min-width: 2.2em; margin-left: 4px; font-size: 11px; }
+.snow-today .up { color: #7dd3fc; }
+.snow-today .down { color: #fca5a5; }
+@media (min-width: 700px) {
+  .snow-view { padding: 18px 24px; }
+  .snow-hero { grid-template-columns: auto 1fr; align-items: center; }
+  .snow-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .snow-records { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+body.snow-open .leaflet-control-container { visibility: hidden; }
+.snow-norway { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(148, 163, 184, 0.22); background: rgba(15, 23, 42, 0.55); font-size: 13px; }
+.snow-norway span { color: #cbd5e1; }
+.snow-norway a { color: #93c5fd; }
+.snow-norway-row { display: flex; gap: 8px; }
+.snow-norway input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 10px; background: #0b1220; color: var(--text); font: inherit; }
+.snow-norway button { padding: 7px 14px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; cursor: pointer; }
+.snow-pick-list li.snow-pick-from { cursor: default; color: var(--muted); font-size: 12px; padding: 4px 8px; }
+.snow-pick-list li.snow-pick-from:hover { background: none; }
+.snow-today.far .name { display: grid; white-space: normal; }
+.snow-today .name small { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.snow-today .cm small { white-space: nowrap; }
+.snow-map-controls { display: grid; gap: 8px; margin-top: 8px; }
+.snow-map-controls .segmented { border: 1px solid var(--border); border-radius: 12px; }
+.snow-map-controls .segmented button { flex: 1; font-size: 13px; min-height: 30px; }
+.snow-map-day { display: flex; align-items: center; gap: 6px; }
+.snow-map-day input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--text); font: inherit; }
+.snow-map-day button { min-width: 34px; min-height: 32px; border: 1px solid var(--border); border-radius: 10px; background: transparent; cursor: pointer; font-size: 16px; }
+.snow-map-day .snow-map-now { font-size: 13px; padding: 0 10px; }
+.snow-dec-metric { justify-self: start; }

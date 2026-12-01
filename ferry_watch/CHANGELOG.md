@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.74.1
+## 0.81.1
 
 - **Land outside Finland is painted again.** On the drawn chart the Swedish (and
   Estonian) land and islands came out see-through, so the map under the chart showed
@@ -9,6 +9,274 @@
   from the base map's land under it, and where both were drawn they cancelled out. All
   land now goes the same way round, so it always shows as tan. Zoomed-out tiles are made
   again after the update.
+
+## 0.80.0
+
+- **Sea ice back to the winter of 1980-81.** Before SMHI's charts (November 2017), the layer
+  now uses the same ice analysts' charts digitised by the Finnish Ice Service (Copernicus'
+  reprocessed Baltic ice charts, 1 km): how close the ice is and how thick, for every day
+  that was charted. The calendar goes back to 3 November 1980, and picking a day puts that
+  winter on the play bar. These older days have no ridge marks and look a little softer
+  than the newer charts. Tap the ice for its cover and thickness.
+- Older winters were charted only on some days. The NAS finds which ones by asking for
+  one small picture a day (about 7,700 days, done in roughly 15 minutes), and they appear
+  on the calendar as they are found. It then reads them in the background: the winter
+  you're looking at first, then SMHI's since 2017, then every older winter, newest first.
+  Everything is kept on the NAS for good (roughly 1-2 GB for all winters).
+- The overlay list is sent compressed (it now carries every day since 1980).
+
+## 0.79.4
+
+- **Sea ice: every winter since 2017.** The calendar now goes back to November 2017, where
+  the ice services' open ice charts begin. Pick any day and its winter goes on the play bar.
+- **Past ice charts open fast.** While Sea ice is on, the NAS downloads every chart since
+  2017 in the background, one at a time (about 1,500 days, 1-1.5 GB, done in a few hours),
+  starting with the days after the one you're looking at. Charts are kept for good, so
+  any day then opens from the NAS's own copy. The month listings are kept on disk too.
+- A day still being downloaded no longer leaves the map blank: its tiles are asked for
+  again until they're ready, without moving the bar.
+
+## 0.79.3
+
+- **Snow depth on the Decades maps.** A switch at the top of Decades picks what the maps
+  show:
+  - **Snow days:** as before.
+  - **Midwinter depth:** the average depth from December to February.
+  - **Deepest:** each winter's deepest snow, averaged over the decade.
+
+  Then and now shows the change in cm (orange less, blue more), and the sentence and
+  tooltips follow the choice. All three use measured readings only.
+
+## 0.79.2
+
+- **Smoother Decades maps.** The Then and now and decade-by-decade maps showed a round
+  blob around each station. They now blend the stations much more widely, about 170 km
+  instead of 55. They weight by inverse distance, so no station gets a flat disc. Land
+  more than about 200 km from any station fades out gently instead of in a ring. The
+  colour on Then and now is now equally strong at every value, so small changes no longer
+  look like holes.
+- **Norway downloads no longer get stuck.** MET Norway's Frost answers "412" when a station
+  has no snow depth for a stretch of years, for example before its sensor was put up. That
+  was taken as a failure, so the same station was retried over and over and Norway stopped
+  at 10 stations. A 412 now means "no readings then", and the download moves on.
+
+## 0.79.1
+
+- **Snow history fills in between readings, clearly marked.** Some stations measured only
+  every week or two, or about twice a month in the 1970s and 80s. Höglekardalen is one,
+  and it showed as scattered dots. Now the station view fills the days between two
+  readings up to a month apart with a straight line. It does this only when both readings
+  had snow, or both had none. Between a bare and a snowy reading, the day the snow came is
+  unknown, so those days stay empty. Filled-in days are never shown as if measured:
+  - **Every winter:** a filled-in day is a thin line through the middle of its row, and a
+    measured day fills the whole row.
+  - **Through the winter:** filled-in stretches are dotted and measured ones solid.
+    Tapping one says "≈ N cm, filled in".
+  - **Winter by winter:** a partly filled-in winter has a striped bar, and tapping it says
+    how often the station measured that winter.
+  - **Records and usual:** the record line comes from real readings only. A note says how
+    many of the winters behind the usual were partly filled in.
+  - **Maps and Decades:** these use real readings only, as before.
+
+## 0.79.0
+
+**Snow over the decades.** A new **Decades** tab in the Snow view shows how the snow has
+changed across Finland, Sweden and Norway as a whole, not station by station:
+
+- **Then and now**: one map coloured by how many more or fewer snow days a winter the
+  last 15 winters had than 1961–1990 (orange fewer, blue more), with a sentence for the
+  middle station and how many stations lost or gained. Hover or tap for a station's
+  numbers; a tap opens it.
+- **Decade by decade**: a small map for each decade from the 1960s to now, coloured by
+  the average snow days a winter (1 cm or more on the ground), side by side on one scale.
+- The maps blend the stations the same way as the map layer, cut to land. A station
+  counts for a decade with at least 4 fully measured winters in it. Worked out on the NAS
+  once a day from the saved history (a few seconds), nothing new is downloaded.
+- **One marker per station on the snow map.** The depth now sits right on the station
+  as an oval filled with its snow colour and a white outline, instead of a badge above a
+  dot; stations crowded out of a label keep a small dot.
+- **The snow fill follows the real Russian border** (Natural Earth's border line, ~330
+  points) instead of a rough hand-drawn one, so Finland's eastern edge is as smooth as
+  Norway's coast.
+- **Coast at full detail, softened zoomed in.** The land outline is no longer rounded to
+  ~1 km (which merged sea into land and dropped pieces of islands, as round Åland), and
+  zoomed in its edge is blurred a little, as the outline is only good to a few hundred
+  metres.
+- **Sharp coast in Finnish waters.** From zoom 9, where the drawn chart's data is on the
+  NAS, the snow is cut along the chart's own coastline, skerries and all; Natural Earth's
+  outline is used everywhere else.
+
+## 0.78.3
+
+- **Stopped stations are marked.** In the snow station list, a station that no longer
+  measures shows its years ("1967–1979") instead of "since 1967", greyed, and is listed
+  after the stations still measuring under "Stopped measuring (history only)". You can
+  still open them for their old winters.
+- The Snow view opens on the nearest station that still measures. If it had remembered a
+  stopped one (which could happen while the history was still downloading), it picks
+  again.
+
+## 0.78.2
+
+- **Snow map is one smooth fill over the land.** The snow between stations is now a
+  smooth blend of the nearby stations (no more round blobs with gaps), worked out in
+  kilometres on a grid fixed to the map, so it no longer changes when you pan. It covers
+  only the land of Finland, Sweden and Norway: no snow over the sea, Estonia, Denmark or
+  Russia. Thin snow shows too (a lavender tint from 1 cm), so a few cm in the south no
+  longer looks like nothing.
+- **More Swedish stations.** SMHI's stations are now picked one per ~22 km patch instead
+  of ~50 km, so several times as many Swedish stations are followed. Their history
+  downloads in the background, the same as before. Norway gets the same denser pick once
+  the client ID is in.
+- **Every winter since…**: this winter and the winters you compare get a thin outline
+  round their whole row (white for this winter, the compare colour for the others), so
+  they're easy to find, not just a small tick at the row's start.
+
+## 0.78.1
+
+- **Sea ice playback no longer flickers to nothing.** Early and late in the winter the
+  ice services draw their chart only twice a week (Monday and Thursday). The days in
+  between came from the old Copernicus picture, which is often empty at this time of year
+  ("came back empty"), so playback flashed between ice and nothing. Now the bar steps
+  through the chart's own days, and uses the old picture only where there is no chart
+  within four days. Days that still can't be read are skipped when playing.
+- Playing waits up to 15 s for a day drawn on the NAS. The NAS fetches the next few
+  charts ahead and keeps a whole winter of them, dropping the least used first. While the
+  coast is still loading, the ice shows uncut instead of blank.
+
+## 0.78.0
+
+**Climate history** for Finland and Sweden: temperature, rain, frost, heat, the growing
+season, wind and sunshine, as far back as each station's open records go.
+
+- **The Climate view** (Weather sheet › Climate history, or tap a station on the climate
+  layer). It opens on the station with a long record closest to you, and the station list
+  puts the longest records first (Stockholm from 1756, Helsinki from 1844):
+  - **This year so far** against the usual, and how much warmer the last 10 years were
+    than 1961–90.
+  - **Warming stripes**: one bar a year since the records began, blue colder and red
+    warmer than 1991–2020, or brown drier and teal wetter for rain.
+  - **This year day by day**: each day's mean against the usual range, with the record
+    high and low of every date. A second view shows the rain so far against the usual.
+  - **Every month since the start** as a grid, so mild winters and hot summers stand out.
+  - **Year by year** for 17 measures, each with its trend since 1961: temperature, rain,
+    hot days (25 °C), tropical nights, frost and ice days, growing season, frost-free
+    days, winter and summer temperature, warmest day, coldest night, heavy rain, wettest
+    day, gale-force gust days, wind and sunshine.
+  - **Records**, nearby stations, and a second tab ranking every station by last month.
+- **Climate history map layer** (Weather › On top): colours the land by how much warmer
+  or wetter than usual a month was. The time bar plays the last 13 months, and you can
+  pick any month or whole year back to the start of the records. Tap a station to open it.
+- **Sources** (open data, no key): FMI daily temperature and rain for every station back
+  to 1959, plus FMI's monthly records for the stations that reach further back; SMHI daily
+  and monthly records (one station per area, joined with closed stations nearby); ERA5
+  reanalysis through Open-Meteo for wind and sunshine since 1940, fetched for a station
+  when you first open it.
+- **Fetched once, stored once.** FMI's daily request now carries the snow depth too and
+  hands it to the snow history, so the snow history no longer asks FMI separately.
+- Everything is small numbers in /data/climate (about 50–80 MB when complete) and is kept
+  in Home Assistant backups. It fills in slowly in the background over about a day, and
+  only the station on screen is read into memory.
+
+## 0.77.0
+
+Snow history for all of Finland, Sweden and Norway.
+
+- **Lapland and northern Sweden are in.** FMI's stations north of 66° N (Rovaniemi to
+  Utsjoki) are fetched as their own band, so the southern history already on the NAS is
+  kept and only the north is added. SMHI now covers all of Sweden up to Kiruna.
+- **Norway**, from MET Norway's Frost service: one station per area of mainland Norway,
+  each station's whole record. Frost needs a free client ID (just an email address at
+  frost.met.no); paste it in the box at the bottom of the Snow view. It is kept with the
+  app's settings and left out of Copy diagnostics.
+- **Closest stations.** The station list puts the nearest first, measured from the device
+  you're using (the browser asks once for its location; it only can on https), else your
+  phone's position in Home Assistant when seen in the last 3 days, else the map's centre,
+  and says which. "Today
+  everywhere" starts with the 8 stations closest to you, with their distances, and each
+  station's page has **Nearby stations** with today's snow at its neighbours, so you can
+  see whether a station agrees with the ones around it.
+- **Snow on the map, any day since 1959.** The Snow depth layer (Weather sheet) now has a
+  date picker with day steps and Back to now, and two colourings for the whole land area
+  between stations: **Depth**, or **Against the usual** (blue more snow than usual for that
+  date, orange less, from each station's 1991–2020 normal).
+- **Snow history is kept in Home Assistant backups.** It is only numbers (about 30–40 MB
+  for all three countries), so it is no longer left out of backups and can't be lost.
+
+## 0.76.0
+
+**Snow history.** The daily snow depth at the weather stations of Finland (all of FMI's
+south of 66° N, Åland included) and Sweden (one SMHI station per area up to Umeå), back to
+1959 where the records reach.
+
+- **Weather › Snow history** opens a view of one station's winters: today's depth against
+  the usual for the date ("Deeper than 72% of winters on this date"), snow days so far,
+  this winter's deepest, the record and the trend.
+- **This winter against the usual**: the depth day by day over the middle half and 8
+  winters in 10 of 1991–2020, the usual (median) and the record for each day. Compare up
+  to three other winters: last winter, the snowiest, the least snowy, the deepest, or any
+  winter from the list. Touch or hover the chart to read a day.
+- **Every winter since 1959**: one stripe a winter from October to May, coloured by the
+  depth, so the long and short winters show at a glance. Tap one to compare it.
+- **Winter by winter**: snow days, the deepest snow, days with 25 cm or more, or the
+  midwinter average for each winter, with the trend ("down about 5 days a decade") and the
+  1961–89 average against the last ten winters.
+- **Records**: deepest snow, most and fewest snow days, earliest and latest snow, the
+  longest lasting snow, winters with under a week of snow.
+- **Today everywhere**: the latest depth at every station, north at the top, with the
+  usual depth for the date marked and how far above or below it is.
+- **Snow depth on the map** (Weather, October to May): today's snow blended over the land
+  from the stations, from pale ice blue to deep violet, with each station's depth on a tag
+  and a small arrow when it is well above or below the usual. The time bar plays the last
+  three weeks. Tap a station to open its history.
+- The history comes in slowly in the background on first start (this winter within a
+  minute, back to 1959 over a couple of hours) and then only the last weeks every 6 hours.
+  It is about 25 MB on disk, left out of Home Assistant backups (it is fetched again).
+- Weather time bars over many days show a date every few days instead of every day's name
+  on top of each other.
+
+## 0.75.0
+
+A polish pass over the whole app.
+
+- **The ship chips say how a ship just went past Porkkala.** For an hour and a half after
+  the passage a chip reads "Inner route 12 min ago" (in the inner route's orange) or
+  "Outer route 12 min ago". When a ship takes the inner route while the map is open, a
+  short note says so at the top of the map. The phone alert is unchanged.
+- **The inner route alert is tried again if sending fails.** If Home Assistant is busy
+  or restarting at that moment, the alert is sent again after 15 and 45 seconds instead
+  of being lost, as long as the passage is under 10 minutes old (the log says so).
+- **Today off Porkkala** in the Ships tab, under your ships: every passage today, newest
+  first, with the time, the ship and which way ("16:22 Cinderella · inner route, to
+  Helsinki"), the inner ones in orange.
+- **Ship names no longer sit on top of each other.** A name that would cover another moves
+  to the ship's other side, and when neither side is free (ships side by side, say in
+  port) the names share one label: "Serenade · Symphony".
+- **The night sky note folds away.** After 15 seconds, or as soon as you touch the map, it
+  shrinks to a small ✨ button; tap that to read it again. It no longer covers the map
+  type list.
+- **Dark mode: map popups are dark too.** Chart objects, What's here and pins had light
+  text on a white popup, which was hard to read.
+- **Dim the map in dark mode** (Settings › Display, off unless you switch it on): the map
+  and chart are shown darker at night so they don't glare.
+- **Keyboard keys on a computer**: M menu, S stats, L layers, W weather, R route tool,
+  A all ships, 1–4 your ships one by one, / search, Esc closes. Press ? to see them.
+- **When the NAS can't be reached** (restarting, Wi-Fi gone), the weather pill says
+  "Can't reach the NAS, retrying…" instead of only turning its dot red.
+- **After an update of the app**, a page that was left open (the phone app keeps it for
+  days) shows "Updated to 0.75.1 · Reload" so the new version is one tap away.
+- Planning a route: a tap on a warning, faulty light, pin or aircraft adds a route point
+  there (as a tap on a ship already did) instead of opening its card.
+- Stats: the inner route outlook shows the next four sailings, with "Show all" for the rest.
+- Layers: the map key folds away (it remembers whether you left it open).
+- Faster: the panel asks the NAS for three fewer things when it opens (no duplicate
+  refresh, and the old pictures' coverage only once Historic is opened). Settings'
+  refresh no longer lists every chart file on disk each time, nor counts all stored
+  positions. The NAS's answers (ship tracks, the state, the map list, the page itself)
+  now go out compressed, about a quarter of the size on the phone's connection. Time labels on the time bar, playback and weather are quicker on the phone.
+- **Copy diagnostics now says what holds the app up.** A small watcher notices when the
+  app is busy for more than a third of a second at a time and notes where in the program
+  that was, so a slow spot on the NAS can be found from the report.
 
 ## 0.74.0
 

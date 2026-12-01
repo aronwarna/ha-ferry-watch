@@ -1,0 +1,41 @@
+/* Climate history (climate.js). The view itself uses the snow view's dark look
+   (.snow-view and friends in extra.css); these are its own pieces. */
+
+.climate-view { background: radial-gradient(120% 60% at 80% 0%, #3a1d2c 0%, #121827 52%, #070b14 100%); }
+.climate-mark {
+  display: inline-block; width: 18px; height: 14px; border-radius: 3px; vertical-align: -1px;
+  background: linear-gradient(90deg, #2166ac 0 20%, #92c5de 20% 40%, #f0f0f0 40% 55%, #f4a582 55% 75%, #b2182b 75%);
+}
+.snow-open-button .climate-mark { width: 22px; height: 16px; }
+.climate-open-button { margin-top: 8px; background: linear-gradient(135deg, #4a1426 0%, #2a2140 50%, #173a6b 100%); }
+.climate-big small { font-size: 20px; }
+.climate-view .snow-card-head .segmented button { min-height: 28px; font-size: 12.5px; }
+.climate-stripes, .climate-grid { display: block; max-width: 100%; touch-action: pan-y; cursor: crosshair; border-radius: 6px; }
+.climate-stripes-card .snow-sentence { margin-bottom: 10px; }
+.snow-chart .grid.zero { stroke: rgba(226, 232, 240, 0.35); }
+.climate-day rect { shape-rendering: crispEdges; }
+.sw.climate-sw-warm { height: 10px; width: 10px; background: #d6604d; }
+.sw.climate-sw-cold { height: 10px; width: 10px; background: #4393c3; }
+
+.climate-metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; margin-bottom: 10px; }
+.climate-metric {
+  display: grid; gap: 1px; padding: 8px 10px 6px; text-align: left; cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 12px; background: rgba(2, 6, 23, 0.35); color: var(--text);
+}
+.climate-metric span { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.climate-metric strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.climate-metric strong small { font-size: 11px; color: var(--muted); font-weight: 500; }
+.climate-metric > small { color: var(--muted); font-size: 11px; }
+.climate-metric svg { width: 100%; height: 22px; margin-top: 2px; }
+.climate-metric[aria-pressed="true"] { border-color: rgba(251, 191, 36, 0.7); background: rgba(251, 191, 36, 0.1); }
+.climate-record { cursor: default; }
+.climate-links { display: grid; gap: 8px; }
+@media (min-width: 700px) { .climate-links { grid-template-columns: 1fr 1fr; } }
+.climate-list .climate-bar b { background: rgba(226, 232, 240, 0.6); }
+.climate-map-controls .climate-year { flex: 1; min-width: 0; }
+/* The hero has six tiles: the big number on its own row, the tiles three across. */
+.climate-view .snow-hero { grid-template-columns: 1fr; }
+@media (min-width: 700px) {
+  .climate-view .snow-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .climate-metrics { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+}

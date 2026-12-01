@@ -97,7 +97,7 @@
   }
   const fmt = (v, d = 0) => (v == null || Number.isNaN(v) ? "–" : Number(v).toFixed(d));
 
-  function toast(text) {
+  function toast(text, ms = 3500) {
     let el = document.getElementById("fw-toast");
     if (!el) {
       el = document.createElement("div");
@@ -108,7 +108,7 @@
     el.textContent = text;
     el.hidden = false;
     clearTimeout(el._t);
-    el._t = setTimeout(() => { el.hidden = true; }, 3500);
+    el._t = setTimeout(() => { el.hidden = true; }, ms);
   }
 
   async function copy(text) {
@@ -135,6 +135,34 @@
     let follow = false;
     let liveLayer = null;
     const locateBtn = fabs.querySelector(".fab-locate");
+
+    // One quiet position from the browser this panel runs in (the PC, tablet or phone in
+    // use), for "nearest first" lists; kept 10 minutes. Browsers only give it on https
+    // (or localhost), and ask once; a refusal is remembered and not asked again.
+    let device = null, asking = null, refused = false;
+    function deviceFix() {
+      const t = Date.now() / 1000;
+      if (live && t - live.ts < 120) return Promise.resolve(live);
+      if (device && t - device.ts < 600) return Promise.resolve(device);
+      if (refused || !navigator.geolocation || !window.isSecureContext) return Promise.resolve(null);
+      if (!asking) {
+        asking = new Promise((resolve) => navigator.geolocation.getCurrentPosition((p) => {
+          device = { lat: p.coords.latitude, lon: p.coords.longitude, accuracy: p.coords.accuracy, ts: Date.now() / 1000 };
+          asking = null;
+          resolve(device);
+        }, (err) => {
+          if (err.code === 1) refused = true;
+          asking = null;
+          resolve(null);
+        }, { enableHighAccuracy: false, maximumAge: 600000, timeout: 15000 }));
+      }
+      return asking;
+    }
+    function lastDeviceFix() {
+      const t = Date.now() / 1000;
+      if (live && t - live.ts < 120) return live;
+      return device && t - device.ts < 600 ? device : null;
+    }
 
     function myFix() {
       if (live && Date.now() / 1000 - live.ts < 120) return { ...live, source: "this device" };
@@ -783,7 +811,7 @@
       return true;
     }
 
-    return { rows, whatsHere, ashoreNear, redrawAshore: () => drawAshore(), myFix, fromHash, openSearch, TYPES, get found() { return found; } };
+    return { rows, whatsHere, ashoreNear, redrawAshore: () => drawAshore(), myFix, deviceFix, lastDeviceFix, fromHash, openSearch, TYPES, get found() { return found; } };
   }
 
   window.FerryHere = { create, seaCoords, fold, score, parseCoords, TYPES, toast };

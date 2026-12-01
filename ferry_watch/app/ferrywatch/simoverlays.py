@@ -197,7 +197,16 @@ async def fake_icechart_get(url: str) -> bytes:
                 '</Dimension></Layer></Contents></Capabilities>').encode()
     day = parse_instant(q["TIME"])
     z, col, row = int(q["TILEMATRIX"]), int(q["TILECOL"]), int(q["TILEROW"])
-    thick = "THICK" in q["LAYER"]
+    thick = "thick" in q["LAYER"].lower()
+    if "_MY_" in q["LAYER"] and req == "GetTile":
+        import time as _t
+        # As the reprocessed product: older winters charted only on some days (here Monday
+        # and Thursday before 1995); other days come back all clear.
+        if day < parse_instant("1995-07-01") and _t.gmtime(day).tm_wday not in (0, 3):
+            from PIL import Image
+            out = io.BytesIO()
+            Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0)).save(out, "PNG")
+            return out.getvalue()
     top = 200.0 if thick else 100.0
     n = 2 ** z
 
@@ -336,6 +345,10 @@ async def fake_icemap_get(url: str) -> bytes:
         return b""
     year, month = int(m.group(1)), int(m.group(2))
     if m.group(4):
+        import asyncio
+        import os
+        # FW_FAKE_SMHI_S: seconds a day's zip takes, as a slow download from the NAS.
+        await asyncio.sleep(float(os.environ.get("FW_FAKE_SMHI_S", "0") or 0))
         day = _cal.timegm((year, month, int(m.group(3)), 0, 0, 0, 0, 0, 0))
         return shapefile_zip(sim_icemap_day(day), _t.strftime("%Y-%m-%d", _t.gmtime(day)))
     if m.group(3):
@@ -344,6 +357,9 @@ async def fake_icemap_get(url: str) -> bytes:
         return json.dumps({"data": [{"key": stem, "link": [{"href": href, "type": "application/zip"}]}]}).encode()
     days = []
     for d in range(1, _cal.monthrange(year, month)[1] + 1):
+        # As SMHI: early and late in the winter only twice a week (Monday, Thursday).
+        if month in (11, 5) and _cal.weekday(year, month, d) not in (0, 3):
+            continue
         if _cal.timegm((year, month, d, 12, 0, 0, 0, 0, 0)) <= now - 3600:
             days.append({"key": str(d)})
     return json.dumps({"day": days}).encode()

@@ -74,7 +74,7 @@ def test_day_grid_tiles_and_value(tmp_path):
         assert info["latest_ice"] is False and info["default"] == PEAK == info["peak"]
         conc, thick, meta = await chart.grids.ready(PEAK)
         assert meta["ice_px"] > 0 and meta["max_cm"] > 50
-        assert chart.grids.models == {"conc": "lightness", "thick": "lightness"}
+        assert set(chart.grids.models.values()) == {"lightness"} and len(chart.grids.models) == 2
         # The tap matches the simulator's own numbers.
         lat, lon = 60.0, 27.0
         want_c, want_t = sim_ice(lat, lon, PEAK)
