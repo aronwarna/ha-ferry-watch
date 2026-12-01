@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.83.1
+
+- **Tapping a station is quick and looks tappable.** The pointer turns into a hand over a
+  snow or climate badge, and the card opens at once ("Loading…") instead of after the
+  answer. The live reading from the FMI weather station on the spot is waited on for at
+  most 2.5 s (it could hold the card up to 10 s before); a card that still takes over 2 s
+  is written to the log.
+- **No colour around bare ground.** The snow colour now fades out where most nearby
+  stations read 0 cm, so a lone snowy station no longer tints a whole region of bare ones,
+  and thin snow is drawn lighter. A single deep station stands out less as a dark blob.
+- **The newest day is no longer empty in Finland.** FMI publishes each day's snow depth
+  the next day, so on today (and yesterday) a station shows its last reading, up to 2 days
+  old, with a dashed badge, rather than nothing.
+- **Each country's latest reading in the legend.** The legend says the newest day with
+  readings for Finland, Sweden and Norway, and the sea ice's "held from an earlier day"
+  note moved from the player into the legend too.
+- The station card puts an earlier day's snow reading in its label ("Snow, Tue"), so the
+  comparison with the usual fits.
+
 ## 0.83.0
 
 - **A station's week on the map.** Tapping a snow station (or a climate station) now opens

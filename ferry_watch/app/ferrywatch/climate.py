@@ -1289,7 +1289,7 @@ class ClimateHistory:
             return meta, 0.0
         best, best_km = None, max_km
         for m in self.cat.values():
-            if not ok(m):
+            if not ok(m) or m.get("lat") is None:
                 continue
             km = _km((lat, lon), (m["lat"], m["lon"]))
             if km <= best_km:

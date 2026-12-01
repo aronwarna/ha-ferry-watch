@@ -1163,14 +1163,26 @@
     function renderStatus() {
       const out = [];
       for (const e of active()) {
-        if (!e.ov.times?.length) continue;
+        const text = statusText(e);
+        // A layer with its scale on the map says it there, by its scale (ben's ask).
+        if (text && !inLegend(e)) out.push(`<span><i style="background:${esc(e.ov.color || "#94a3b8")}"></i>${esc(e.ov.title)}: ${esc(text)}</span>`);
+      }
+      const html = out.join("");
+      statusEl.hidden = !html;
+      if (statusEl.innerHTML !== html) statusEl.innerHTML = html;
+      renderLegend();
+    }
+
+    // Why a layer isn't showing its own frame for this moment ("" when it is).
+    function statusText(e) {
+        if (!e.ov.times?.length) return "";
         const st = e.state, ft = e.ft;
         const style = styles[e.ov.id];
         let text = "";
         if (style?.mode === "hidden") {
           const by = entries.get(style.by)?.ov.title;
           text = `hidden: ${by || "another layer"} colours the same ${e.ov.surface === "land" ? "land" : "sea"}`;
-        } else if (st === "held") text = `${dayLabel(ft)} (held: none for this day)`;
+        } else if (st === "held") text = `from ${dayLabel(ft)} (none for this day)`;
         else if (st === "near") text = `nearest, ${dayLabel(ft)}`;
         else if (st === "latest" && dayStart(ft) !== dayStart(t)) text = `latest, ${dayLabel(ft, { year: false })}`;
         else if (st === "none") {
@@ -1180,11 +1192,7 @@
           else if (histMode(e) && !inHistory(e, t)) text = "no records this far back";
           else text = "nothing for this time";
         }
-        if (text) out.push(`<span><i style="background:${esc(e.ov.color || "#94a3b8")}"></i>${esc(e.ov.title)}: ${esc(text)}</span>`);
-      }
-      const html = out.join("");
-      statusEl.hidden = !html;
-      if (statusEl.innerHTML !== html) statusEl.innerHTML = html;
+        return text;
     }
 
     // Day names under the slider where each day starts, like Windy's timeline; months over
@@ -1687,24 +1695,35 @@
 
     // The colour scale of each layer colouring the map (the field first; two when land and
     // sea each have their own), and one line each for those drawn as lines.
-    function renderLegend() {
+    // The layers the scale box on the map shows: two colour scales at most, and a line key
+    // for each layer drawn as lines.
+    function legendSets() {
       const withLegend = shown().filter((e) => renderers[e.ov.id]?.legend && (styles[e.ov.id]?.mode || "colour") !== "hidden"
         && e.state !== "none");
       withLegend.sort((a, b) => (a.ov.group === "field" ? -1 : 0) - (b.ov.group === "field" ? -1 : 0));
       const coloured = withLegend.filter((e) => (styles[e.ov.id]?.mode || "colour") !== "lines").slice(0, 2);
       const lined = withLegend.filter((e) => styles[e.ov.id]?.mode === "lines" || styles[e.ov.id]?.mode === "both");
+      return { coloured, lined };
+    }
+    const inLegend = (e) => { const { coloured, lined } = legendSets(); return coloured.includes(e) || lined.includes(e); };
+
+    function renderLegend() {
+      const { coloured, lined } = legendSets();
       const parts = [];
       for (const e of coloured) {
         const lg = renderers[e.ov.id].legend(styles[e.ov.id]);
         if (!lg) continue;
         const cut = styles[e.ov.id]?.cut;
         const ticks = lg.ticks.map(([p, v]) => `<span style="left:${p}%">${esc(String(v))}</span>`).join("");
+        const when = [statusText(e), lg.fresh].filter(Boolean).join(" · ");
         parts.push(`<div class="wx-legend-block"><div class="wx-legend-head"><strong>${esc(e.ov.title)}${cut ? ` <em>(${cut})</em>` : ""}</strong><span>${esc(lg.unit)}${lg.note ? ` · ${esc(lg.note)}` : ""}</span></div>`
-          + `<div class="wx-legend-bar" style="background:${lg.gradient}"></div><div class="wx-legend-ticks">${ticks}</div></div>`);
+          + `<div class="wx-legend-bar" style="background:${lg.gradient}"></div><div class="wx-legend-ticks">${ticks}</div>`
+          + `${when ? `<div class="wx-legend-when">${esc(when)}</div>` : ""}</div>`);
       }
       for (const e of lined) {
         const text = renderers[e.ov.id].linesKey?.() || "lines";
-        parts.push(`<div class="wx-legend-lines"><i style="border-color:${esc(e.ov.color || "#fff")}"></i><strong>${esc(e.ov.title)}</strong> <span>${esc(text)}</span></div>`);
+        const when = coloured.includes(e) ? "" : statusText(e);
+        parts.push(`<div class="wx-legend-lines"><i style="border-color:${esc(e.ov.color || "#fff")}"></i><strong>${esc(e.ov.title)}</strong> <span>${esc(text)}${when ? ` · ${esc(when)}` : ""}</span></div>`);
       }
       legendEl.hidden = !parts.length;
       const html = parts.join("");

@@ -4064,7 +4064,7 @@
   });
   const snowView = FerrySnow.create({
     api,
-    tap: (k) => stationCard.show(k),
+    tap: (k, ll) => stationCard.show(k, ll),
     // Distances from the device the panel is open on (its browser's location), else the
     // phone Home Assistant tracks when it was seen in the last 3 days, else the map's centre.
     locate: () => here.deviceFix(),
@@ -4076,7 +4076,7 @@
   // the climate layer, or the snow view's neighbour; "See it on the map" turns the layer on.
   const climateView = FerryClimate.create({
     api,
-    tap: (k) => stationCard.show(k),
+    tap: (k, ll) => stationCard.show(k, ll),
     locate: () => here.deviceFix(),
     center: () => snowCenter(),
     onShowMap: async () => {

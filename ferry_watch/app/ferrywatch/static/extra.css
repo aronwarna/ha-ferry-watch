@@ -1974,3 +1974,4 @@ body.bottom-tucked .wx-legend { bottom: calc(max(16px, env(safe-area-inset-botto
 .sc-now { padding: 4px 4px 0; font-variant-numeric: tabular-nums; }
 .sc-now > span { color: var(--wx-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 2px; }
 .sc-note { margin: 2px 4px 0; }
+.wx-legend-when { margin-top: 2px; color: var(--wx-muted); font-size: 10.5px; line-height: 1.3; }
