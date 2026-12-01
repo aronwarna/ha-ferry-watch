@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.81.0
+
+- **One playback for all the time layers.** The play bar now plays every layer that is on
+  together, on one shared timeline: the ice chart with the snow, the ice with the climate
+  history's days, or the snow with the temperature forecast.
+  - **Pick what to play** with the button next to the date: Latest (as before), this or
+    last winter, any winter, any year, every year on one date (12 February since the
+    records began, say), or your own dates. Step by day, week, month or year (Auto picks
+    the finest that fits the slider), at ½×, 1×, 2× or 4× speed.
+  - **Each layer shows its own day, month or year.** Snow and the climate history are
+    read for any day as the bar gets there. The ice chart comes only twice a week early
+    and late in the winter, so on the days between it keeps its last chart for up to 4
+    days, greyed, and the line under the bar says so ("Sea ice: Mon 3 Nov 2025 (held)"). On a
+    monthly step the chart nearest the date is used, and named. A layer with nothing for
+    that time says so too ("Temperature: only recent hours and the forecast").
+  - **Thin lanes under the slider**, one per layer, show where it has its own frames
+    (solid) and where an earlier or the nearest one stands in (dotted).
+  - The snow's and the climate's own day, month and year pickers now move the same bar.
+    The ice chart's day picker puts its winter on the bar, as before.
+- **Two layers on the same ground.** Land and sea each show one layer's colours. When a
+  second layer would colour the same place, it is drawn as contour lines instead:
+  - Snow depth as depth lines (the snow edge bold), temperature as isotherms every 2 °C
+    (0 °C bold), the climate as lines of warmer or colder than usual.
+  - Temperature with the ice chart: temperature colours the land, with isotherms over
+    the ice. Temperature with snow: temperature colours the sea, with isotherms over the
+    land. The newest layer switched on gets the colours when two want the same ground.
+  - A layer that can't be drawn as lines (the waves with the ice chart, say) waits, and
+    the line under the bar says which layer has its place.
+  - In the weather panel, each of these layers has **Draw as: Auto, Colours, Lines** to
+    choose yourself.
+  - The legend shows both colour scales (marked "land" or "sea") and a line for each
+    layer drawn as lines.
+- **Climate history by the day and the week.** The climate layer can now step day by day
+  or week by week as well as by month and year: temperature and rain against the usual.
+  The usual for a day comes from the station's 1991–2020 monthly averages, eased from one
+  month to the next, and the legend says so. A week's rain is only given when every day
+  of it was measured; nothing is filled in.
+- **The climate colours follow the real coast.** They were cut with the drawn chart's
+  water, which has holes zoomed out where its areas aren't downloaded yet. They now use
+  the same Natural Earth land as the snow (the drawn chart's own coast zoomed in).
+- Fixes: the temperature scale's numbers below zero were bunched at its left end; the
+  colour scale no longer hides behind a taller play bar or the side panel; with a
+  forecast layer on, the bar starts at the current hour instead of the ice chart's day.
+
 ## 0.80.0
 
 - **Sea ice back to the winter of 1980-81.** Before SMHI's charts (November 2017), the layer

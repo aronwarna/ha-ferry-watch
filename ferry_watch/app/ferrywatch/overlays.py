@@ -48,6 +48,8 @@ PRUNE_EVERY = 1800  # s between removals of expired frames while overlays are in
 LIST_WAIT = 1.5  # s the list waits for a slow source before answering without its new times
 RUN_KEPT = 60  # s a points run stays parsed in memory after it was last asked for
 MISSING = -32768  # no value, in a binary run
+HISTORY_STEPS = ("day", "week", "month", "year")
+HISTORY_MAX = 62  # days asked for in one history request
 
 LocalTileFn = Callable[[int, int, int, int], Awaitable[bytes | tuple[bytes | None, bool] | None]]
 ValueFn = Callable[[float, float, int], Awaitable[dict[str, Any] | None]]
@@ -110,6 +112,22 @@ class Overlay:
     future: Callable[[int, int, int, int], Awaitable[Path | None]] | None = None
     future_from: Callable[[], int | None] | None = None
     sparse: bool = False  # points: a time sends only the points with a value then
+    # Points overlays with a history (snow, climate): any day, week, month or year on
+    # demand, for the shared playback through a past winter or the years.
+    # `history(days, step)` gives the run for those days (UTC day numbers since 1970):
+    # {"fields", "points": [[lat, lon]], "info", "values": [[v per field, per point] flat,
+    # per day]}, where a "day" step is that day's value and a coarser step the value for the
+    # week, month or year it starts (a snapshot or a mean, as suits the layer).
+    # `history_info(now)` says what it has: {"from": {step: ts}, "to": ts, "prefer": step}.
+    history: Callable[[list[int], str], dict[str, Any]] | None = None
+    history_info: Callable[[float], dict[str, Any]] | None = None
+    # s a frame may stand in for later times its source has none for (the ice chart, drawn
+    # only twice a week early in the winter): shown then, marked as held.
+    hold: float = 0
+    # What it colours: "land", "sea", "all" or "" (marks, lines or patches that mix with
+    # anything). Land and sea each show one layer's colours; the others make way.
+    surface: str = ""
+    lines: bool = False  # can be drawn as labelled lines (contours) instead of colours
 
     def tile_url(self, ts: int, z: int, x: int, y: int) -> str:
         values = {"z": z, "x": x, "y": y, "ts": ts, "time": iso(ts), "date": iso(ts)[:10]}
@@ -330,8 +348,30 @@ class Overlays:
                 "pickable": o.pickable, "info": info,
                 "sea": o.sea, "loading": loading, "rev": o.tile_rev,
                 "forecast_from": o.future_from() if o.future_from and times is not None else None,
+                "history": self._history_info(o, now) if times is not None else None,
+                "hold": o.hold, "surface": o.surface, "lines": o.lines,
             })
         return out
+
+    def _history_info(self, o: Overlay, now: float) -> dict[str, Any] | None:
+        if not o.history or not o.history_info:
+            return None
+        try:
+            return o.history_info(now)
+        except Exception:  # noqa: BLE001 - never stops the listing
+            _LOGGER.debug("History info of the %s overlay failed", o.title, exc_info=True)
+            return None
+
+    async def history(self, overlay_id: str, days: list[int], step: str) -> dict[str, Any] | None:
+        """Frames of a points overlay for any days (see Overlay.history)."""
+        o = self.registry.get(overlay_id)
+        if not o or not o.history or step not in HISTORY_STEPS or not days or len(days) > HISTORY_MAX:
+            return None
+        days = sorted(set(days))
+        run = await asyncio.to_thread(o.history, days, step)
+        run["times"] = [d * 86400 for d in days]
+        run["step"] = step
+        return run
 
     async def _times_soon(self, o: Overlay, now: float) -> tuple[list[int], bool]:
         """The overlay's times within LIST_WAIT, else the ones known so far (none the first

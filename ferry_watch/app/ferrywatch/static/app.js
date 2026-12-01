@@ -122,6 +122,7 @@
       renderSettings();
     },
   });
+  window.ferryOverlays = overlays; // handy from the browser console
 
   // HA serves the panel with a no-referrer policy; tile servers want to see where requests come from.
   const REFERRER = "strict-origin-when-cross-origin";

@@ -274,7 +274,7 @@ def overlay(directory: Path, session: aiohttp.ClientSession | None, get: Get | N
         id=ID, title="Light pollution", kind="local", times=times, tile=tile, value=value, static=True,
         max_age=365 * 86400, refresh=86400, color="#a3a3a3", icon="lightpollution", group="field", opacity=0.75,
         min_zoom=3, max_zoom=MAX_ZOOM, bounds=(SOUTH, WEST, SOUTH + ROWS / RES, WEST + COLS / RES),
-        attribution=ATTRIBUTION,
+        attribution=ATTRIBUTION, surface="all",
         note="How much artificial light brightens the night sky (Light Pollution Atlas 2025). "
              "Tap the map for the zone and the sky brightness in mag/arcsec².",
     )

@@ -2,8 +2,10 @@
 
    - The map layer "Snow depth" (overlays.js renderer "snow"): a soft field of today's snow
      over the land, blended from the stations like Windy's colours, with each station's
-     depth on a small tag; the time bar plays the last three weeks. A tap on a station
-     opens its history.
+     depth on a small tag; the shared player plays the last three weeks, or any winter or
+     the years back to 1959 (with the other layers that are on). When another layer
+     colours the land it is drawn as depth lines instead (the snow edge bold). A tap on a
+     station opens its history.
    - The Snow view: one station's winters. This winter against the usual (the middle half
      and 8 winters in 10 of 1991-2020), with up to three other winters to compare; every
      winter since the records began as one stripe each, coloured by the depth on each day;
@@ -151,10 +153,11 @@
     [72, 50], [58.5, 50]];
 
   // Natural Earth's land from the NAS, once: [{bbox: [w, s, e, n], rings: [Float32Array]}].
-  let landP = null;
-  function landPolys(api) {
-    if (!landP) {
-      landP = api("api/snow/land").then((polys) => polys.map((rings) => {
+  const landP = {};
+  function landPolys(api, everywhere = false) {
+    const k = everywhere ? "all" : "near";
+    if (!landP[k]) {
+      landP[k] = api(everywhere ? "api/snow/land?all=1" : "api/snow/land").then((polys) => polys.map((rings) => {
         const r = rings.map((flat) => Float32Array.from(flat));
         let w = 180, so = 90, e = -180, n = -90;
         const o = r[0];
@@ -163,9 +166,9 @@
           if (o[i + 1] < so) so = o[i + 1]; if (o[i + 1] > n) n = o[i + 1];
         }
         return { bbox: [w, so, e, n], rings: r };
-      })).catch((err) => { console.error(err); landP = null; return null; });
+      })).catch((err) => { console.error(err); landP[k] = null; return null; });
     }
-    return landP;
+    return landP[k];
   }
   // No stations of ours in Russia: everything east of the border is cut away.
   function cutRussia(c, mp) {
@@ -182,7 +185,7 @@
 
   const SHARP_Z = 9;
   // Inside the chart tiles that have data, land = not water (exactly); outside, as it was.
-  function sharpen(land, water, mp, w, h) {
+  function sharpen(land, water, mp, w, h, russia = false) {
     const c = land.getContext("2d");
     const exact = document.createElement("canvas");
     exact.width = w; exact.height = h;
@@ -195,10 +198,27 @@
     e.drawImage(water.canvas, 0, 0, w, h); // the tiles less their water: the land
     c.globalCompositeOperation = "source-over";
     c.drawImage(exact, 0, 0);
-    cutRussia(c, mp);
+    if (!russia) cutRussia(c, mp);
   }
 
-  function landCanvas(polys, mp, w, h) {
+  // The land as a canvas the size of the map (black where land): Natural Earth's (about
+  // 1 km sharp) at every zoom. The drawn chart's water isn't used for it: zoomed out it has
+  // holes where its blocks aren't fetched yet. Zoomed in on Finnish waters, the coast comes
+  // from the drawn chart's own water (the skerries and all) where its data is already on
+  // the NAS. The climate layer cuts its colours with it too, and a weather layer sharing
+  // the map with the snow or the ice (everywhere: Estonia's and Russia's land kept too).
+  async function landMask(api, mp, w, h, { everywhere = false } = {}) {
+    const polys = await landPolys(api, everywhere);
+    const land = polys ? landCanvas(polys, mp, w, h, everywhere) : null;
+    const F = globalThis.FerryFields;
+    if (land && mp.getZoom() >= SHARP_Z && F?.waterMask) {
+      const water = await F.waterMask(mp, w, h, [59.3, 19, 66, 30]).catch(() => null);
+      if (water?.cover?.length) sharpen(land, water, mp, w, h, everywhere);
+    }
+    return land;
+  }
+
+  function landCanvas(polys, mp, w, h, russia = false) {
     const b = mp.getBounds().pad(0.05);
     const cv = document.createElement("canvas");
     cv.width = w; cv.height = h;
@@ -226,7 +246,7 @@
     c.lineWidth = 1;
     c.stroke(path);
     c.filter = "none";
-    cutRussia(c, mp);
+    if (!russia) cutRussia(c, mp);
     return cv;
   }
 
@@ -335,13 +355,23 @@
   const diffColour = (d) => `rgb(${diffRgb(d).join(",")})`;
   const DIFF_GRADIENT = `linear-gradient(90deg, ${[-40, -20, -5, 0, 5, 20, 40].map((d, i, all) => `${diffColour(d)} ${(i / (all.length - 1) * 100).toFixed(0)}%`).join(", ")})`;
 
+  // The snow as lines (when another layer has the land's colours): the snow edge bold.
+  const DEPTH_LINES = [{ v: 1, label: "snow edge", width: 2.6, color: "#e0e7ff" }, { v: 10, label: "10 cm", width: 1.3, color: "#c7d2fe" },
+    { v: 25, label: "25 cm", width: 1.3, color: "#c7d2fe" }, { v: 50, label: "50 cm", width: 1.6, color: "#ddd6fe" },
+    { v: 100, label: "1 m", width: 1.9, color: "#f5f3ff" }];
+  const DIFF_LINES = [{ v: -20, label: "−20", width: 1.6, color: "#fdba74", dash: [5, 4] }, { v: -5, label: "−5", width: 1.2, color: "#fed7aa", dash: [5, 4] },
+    { v: 5, label: "+5", width: 1.2, color: "#bfdbfe" }, { v: 20, label: "+20", width: 1.6, color: "#93c5fd" }];
+  const isoDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
+  const longDay = (ts) => new Date(ts * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
   function mapRenderer(onStation, api) {
-    let layer = null, data = null, live = null, mapRef = null;
+    let layer = null, data = null, mapRef = null, style = { mode: "colour" }, ctl = null;
     let mode = store.get("fw-snow-map-mode") === "diff" ? "diff" : "depth";
-    let pinned = null; // a day picked in the layer's controls (YYYY-MM-DD), else the time bar's
-    let summaryEl = null;
+    let summaryEl = null, box = null;
     const at = (name) => 2 + data.fields.indexOf(name);
     const todayIso = () => new Date().toISOString().slice(0, 10);
+    // The day shown, when it isn't today's readings (a day picked, or the player in the past).
+    const pastDay = () => (data?.time != null && isoDay(data.time) < todayIso() ? data.time : null);
 
     function draw(ctx, w, h, mp, masks) {
       if (!data) return;
@@ -371,9 +401,11 @@
     // round a station) under a wide Gaussian (far stations count little); land more than
     // PIC_FULL km from every station fades out by PIC_REACH km.
     const inv2s2 = 1 / (2 * PIC_SIGMA * PIC_SIGMA), R2 = PIC_REACH * PIC_REACH;
+      const lines = style.mode === "lines";
       if (REACH_KM * pxKmEq * 2 > CELL * 1.5) {
         const gw = Math.ceil(w / CELL) + 2, gh = Math.ceil(h / CELL) + 2;
         const img = new ImageData(gw, gh);
+        const vals = lines ? new Float32Array(gw * gh).fill(NaN) : null;
         // Stations in buckets Rpx wide, so each cell looks only at the 3 x 3 round it.
         const buckets = new Map();
         for (const p of pts) {
@@ -414,6 +446,7 @@
             const dist = Math.sqrt(best);
             const f = Math.max(0, Math.min(1, (dist - PIC_FULL) / (PIC_REACH - PIC_FULL)));
         const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
+            if (lines) { if (cover >= 0.35) vals[gy * gw + gx] = v; continue; }
             let alpha;
             if (diff) {
               if (Math.abs(v) < 1) continue;
@@ -428,17 +461,22 @@
             img.data[j + 3] = Math.round(255 * alpha * cover);
           }
         }
-        const small = document.createElement("canvas");
-        small.width = gw; small.height = gh;
-        small.getContext("2d").putImageData(img, 0, 0);
         // On a canvas of its own, so cutting it to land leaves the station marks alone.
         const field = document.createElement("canvas");
         field.width = ctx.canvas.width; field.height = ctx.canvas.height;
         const fc = field.getContext("2d");
         fc.setTransform(ctx.getTransform());
-        fc.imageSmoothingEnabled = true;
-        fc.imageSmoothingQuality = "high";
-        fc.drawImage(small, -offX - CELL / 2, -offY - CELL / 2, gw * CELL, gh * CELL);
+        if (lines) {
+          globalThis.FerryFields?.isolines(fc, { vals, nx: gw, ny: gh, x0: -offX, y0: -offY, step: CELL },
+            diff ? DIFF_LINES : DEPTH_LINES, { w, h });
+        } else {
+          const small = document.createElement("canvas");
+          small.width = gw; small.height = gh;
+          small.getContext("2d").putImageData(img, 0, 0);
+          fc.imageSmoothingEnabled = true;
+          fc.imageSmoothingQuality = "high";
+          fc.drawImage(small, -offX - CELL / 2, -offY - CELL / 2, gw * CELL, gh * CELL);
+        }
         if (masks?.land) { // snow lies on land: Natural Earth's land is kept
           fc.globalCompositeOperation = "destination-in";
           fc.drawImage(masks.land, 0, 0, w, h);
@@ -455,7 +493,8 @@
       for (const p of pts) {
         if (p.x < -20 || p.y < -20 || p.x > w + 20 || p.y > h + 20) continue;
         const free = placed.every((q) => Math.abs(q.x - p.x) > 30 || Math.abs(q.y - p.y) > 18);
-        if (free && (zoom >= 6 || p.cm > 0 || (diff && Math.abs(p.v) >= 1))) placed.push(p);
+        // As lines over another layer's colours, the numbers only zoomed in.
+        if (free && (lines ? zoom >= 7 : zoom >= 6 || p.cm > 0 || (diff && Math.abs(p.v) >= 1))) placed.push(p);
         else dots.push(p);
       }
       const ring = (p) => (diff ? diffColour(p.v) : p.cm > 0 ? mapColour(p.cm) : "#94a3b8");
@@ -471,14 +510,14 @@
       ctx.font = "600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const style = store.get("fw-snow-badge") || "c";
+      const badge = store.get("fw-snow-badge") || "c";
       const fillOf = (p) => (diff ? diffRgb(p.v) : p.cm > 0 ? mapRgb(p.cm) : [226, 232, 240]);
       const inkOn = (c) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 150 ? "#0b1220" : "#ffffff");
       for (const p of placed) {
         const dv = Math.round(p.v);
         const text = diff ? (dv > 0 ? `+${dv}` : dv < 0 ? `−${-dv}` : "±0") : `${p.cm}`;
         let tw = Math.max(20, ctx.measureText(text).width + 11);
-        if (style === "d") { // the number alone, with a dark halo
+        if (badge === "d") { // the number alone, with a dark halo
           ctx.font = "800 13px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
           ctx.lineWidth = 4;
           ctx.strokeStyle = "rgba(8, 13, 26, 0.9)";
@@ -490,14 +529,14 @@
         } else {
           const col = fillOf(p);
           ctx.beginPath();
-          if (style === "c") { tw = Math.max(26, tw); ctx.roundRect(p.x - tw / 2, p.y - 9, tw, 18, 9); } // always an oval (ben's pick)
+          if (badge === "c") { tw = Math.max(26, tw); ctx.roundRect(p.x - tw / 2, p.y - 9, tw, 18, 9); } // always an oval (ben's pick)
           else ctx.roundRect(p.x - tw / 2, p.y - 8.5, tw, 17, 8.5);
-          ctx.fillStyle = style === "a" ? "rgba(8, 13, 26, 0.86)" : `rgb(${col.join(",")})`;
+          ctx.fillStyle = badge === "a" ? "rgba(8, 13, 26, 0.86)" : `rgb(${col.join(",")})`;
           ctx.fill();
-          ctx.lineWidth = style === "c" ? 2 : 1.6;
-          ctx.strokeStyle = style === "a" ? ring(p) : style === "b" ? "rgba(8, 13, 26, 0.9)" : "#ffffff";
+          ctx.lineWidth = badge === "c" ? 2 : 1.6;
+          ctx.strokeStyle = badge === "a" ? ring(p) : badge === "b" ? "rgba(8, 13, 26, 0.9)" : "#ffffff";
           ctx.stroke();
-          ctx.fillStyle = style === "a"
+          ctx.fillStyle = badge === "a"
             ? (diff ? (dv >= 1 ? "#93c5fd" : dv <= -1 ? "#fdba74" : "#cbd5e1") : p.cm > 0 ? "#ffffff" : "#94a3b8")
             : inkOn(col);
           ctx.fillText(text, p.x, p.y + 0.5);
@@ -513,21 +552,7 @@
       }
     }
 
-    const prepare = async (mp, w, h) => {
-      if (!data) return null;
-      // Natural Earth's land (about 1 km sharp) at every zoom. The drawn chart's water isn't
-      // used: zoomed out it has holes where its blocks aren't fetched yet.
-      const polys = await landPolys(api);
-      const land = polys ? landCanvas(polys, mp, w, h) : null;
-      // Zoomed in on Finnish waters, the coast comes from the drawn chart's own water (the
-      // skerries and all) where its data is already on the NAS; Natural Earth elsewhere.
-      const F = globalThis.FerryFields;
-      if (land && mp.getZoom() >= SHARP_Z && F?.waterMask) {
-        const water = await F.waterMask(mp, w, h, [59.3, 19, 66, 30]).catch(() => null);
-        if (water?.cover?.length) sharpen(land, water, mp, w, h);
-      }
-      return { land };
-    };
+    const prepare = async (mp, w, h) => (data ? { land: await landMask(api, mp, w, h) } : null);
 
     function nearest(latlng, mp) {
       if (!data) return null;
@@ -544,21 +569,11 @@
 
     function redraw() { layer?.redraw(); summaryEl && (summaryEl.textContent = summaryText()); }
 
-    async function pin(iso) {
-      if (!iso || iso >= todayIso()) { pinned = null; data = live; redraw(); return; }
-      pinned = iso;
-      try {
-        const got = await api(`api/snow/map?date=${iso}`);
-        if (pinned !== iso) return;
-        data = got;
-      } catch (err) { console.error(err); }
-      redraw();
-    }
-
     function summaryText() {
       if (!data) return "";
       const ic = at("cm"), names = data.info?.names || [];
-      const when = pinned ? new Date(`${pinned}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : null;
+      const past = pastDay();
+      const when = past != null ? longDay(past) : null;
       const rows = data.points.map((p, i) => [p[ic], names[i], p[ic + 1]]).filter((p) => p[0] != null);
       if (!rows.length) return when ? `No measurements on ${when}` : "No snow measurements for this day yet";
       if (mode === "diff") {
@@ -572,48 +587,67 @@
       return `${when ? `${when}: ` : ""}snow at ${snowy.length} of ${rows.length} stations, deepest ${top[0]} cm at ${top[1]}`;
     }
 
-    // Under the layer's switch: depth or against the usual, and any day since 1959.
-    function controls() {
-      const box = document.createElement("div");
+    // Under the layer's switch: depth or against the usual, and any day since 1959, which
+    // moves the shared player there (into that winter, with the other layers that are on).
+    function controls(c) {
+      ctl = c || ctl;
+      box = document.createElement("div");
       box.className = "snow-map-controls";
-      const day = pinned || todayIso();
+      const day = ctl?.time ? isoDay(ctl.time) : todayIso();
       box.innerHTML = `<div class="segmented" role="group" aria-label="Colour by">
           <button type="button" data-m="depth" aria-pressed="${mode === "depth"}">Depth</button>
           <button type="button" data-m="diff" aria-pressed="${mode === "diff"}">Against the usual</button></div>
         <div class="snow-map-day"><button type="button" data-step="-1" aria-label="Day before">‹</button>
           <input type="date" min="1959-07-01" max="${todayIso()}" value="${day}" aria-label="Day to show">
           <button type="button" data-step="1" aria-label="Day after">›</button>
-          <button type="button" class="snow-map-now" ${pinned ? "" : "hidden"}>Back to now</button></div>
+          <button type="button" class="snow-map-now" ${ctl?.period ? "" : "hidden"}>Back to now</button></div>
         <div class="small muted snow-map-sum"></div>`;
       summaryEl = box.querySelector(".snow-map-sum");
       summaryEl.textContent = summaryText();
       const input = box.querySelector("input"), now = box.querySelector(".snow-map-now");
-      const go = (iso) => { input.value = iso || todayIso(); now.hidden = !iso || iso >= todayIso(); pin(iso); };
+      const tsOf = (iso) => Date.parse(`${iso}T00:00:00Z`) / 1000;
       box.querySelectorAll("[data-m]").forEach((b) => b.addEventListener("click", () => {
         mode = b.dataset.m;
         store.set("fw-snow-map-mode", mode);
         box.querySelectorAll("[data-m]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
         redraw();
+        ctl?.redraw();
       }));
-      input.addEventListener("change", () => go(input.value));
+      input.addEventListener("change", () => {
+        if (!input.value || !ctl) return;
+        if (input.value >= todayIso() && !ctl.period) return;
+        ctl.goTo(tsOf(input.value));
+      });
       box.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
-        const d = new Date(`${input.value || todayIso()}T00:00:00Z`);
-        d.setUTCDate(d.getUTCDate() + Number(b.dataset.step));
-        const iso = d.toISOString().slice(0, 10);
-        if (iso < "1959-07-01" || iso > todayIso()) return;
-        go(iso);
+        if (!ctl) return;
+        const by = Number(b.dataset.step), before = ctl.time;
+        ctl.step(by);
+        // At the end of the latest three weeks: on into that winter.
+        if (ctl.time === before && before != null) {
+          const ts = before + by * 86400;
+          if (isoDay(ts) >= "1959-07-01" && isoDay(ts) <= todayIso()) ctl.goTo(ts);
+        }
       }));
-      now.addEventListener("click", () => go(null));
+      now.addEventListener("click", () => ctl?.live());
       return box;
+    }
+
+    // The player moved: the day field and "Back to now" follow it.
+    function sync(c) {
+      ctl = c || ctl;
+      if (!box || !box.isConnected || !ctl) return;
+      const input = box.querySelector("input");
+      if (ctl.time != null && document.activeElement !== input) input.value = isoDay(ctl.time);
+      box.querySelector(".snow-map-now").hidden = !ctl.period;
     }
 
     return {
       extra: controls,
-      pin,
-      draw(group, d, { opacity, map }) {
-        live = d;
-        data = pinned ? data : d;
+      sync,
+      draw(group, d, { opacity, map, style: st }) {
+        data = d;
         mapRef = map;
+        style = st || { mode: "colour" };
         if (!layer) {
           const F = globalThis.FerryFields;
           layer = F.canvasLayer(function (ctx, w, h, mp, ready) { draw(ctx, w, h, mp, ready); }, prepare);
@@ -624,7 +658,7 @@
           layer.redraw();
         }
       },
-      hide() { layer?.remove(); layer = null; data = null; live = null; pinned = null; },
+      hide() { layer?.remove(); layer = null; data = null; },
       valueAt(latlng, map) {
         const i = nearest(latlng, map);
         if (i == null) return null;
@@ -632,8 +666,10 @@
         if (key) setTimeout(() => onStation(key), 0);
         return null; // the history opens instead of a popup
       },
+      linesKey() { return mode === "diff" ? "cm against the usual, dashed where less" : "depth lines, the snow edge bold"; },
       legend() {
-        const note = pinned ? `on ${pinned}` : "tap a station for its winters";
+        const past = pastDay();
+        const note = past != null ? `on ${longDay(past)}` : "tap a station for its winters";
         if (mode === "diff") {
           return { unit: "cm against the usual", gradient: DIFF_GRADIENT, note,
             ticks: [[0, "−40"], [33.3, "−5"], [50, "0"], [66.7, "+5"], [100, "+40"]] };
@@ -1381,5 +1417,5 @@
     return { open, close, isOpen: () => !box.hidden, button, renderer };
   }
 
-  return { create, depthColour, depthRgb, dosLabel, seasonLabel, niceMax, mapRenderer };
+  return { create, depthColour, depthRgb, dosLabel, seasonLabel, niceMax, mapRenderer, landMask };
 });

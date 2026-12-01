@@ -96,6 +96,7 @@ def overlays(get_json: GetJson | None = None, **changes: Any) -> list[Overlay]:
                    refresh=1800, attribution=ATTRIBUTION, bounds=BOUNDS, valid_for=3600, **changes)]
     for oid, title, fields, color, icon, note in LAYERS:
         out.append(Overlay(id=oid, title=title, kind="points", run_of=RUN_ID, fields=fields, color=color, icon=icon,
+                           surface="sea", lines=oid == "sea-temp",
                            note=note, group="field", max_age=RUN_EVERY, refresh=1800, frame_ms=700, opacity=0.8,
                            min_zoom=3, bounds=BOUNDS, valid_for=3600, attribution=ATTRIBUTION))
     return out
