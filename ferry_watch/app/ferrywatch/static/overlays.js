@@ -1734,9 +1734,27 @@
       const html = parts.map(([main, ...rest], i) => `<div class="wx-pick${i ? " more" : ""}"><strong>${esc(main)}</strong>${rest.filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`).join("") + when;
       picker = L.popup({ className: "wx-popup", offset: [0, -4], autoPan: false, closeButton: false })
         .setLatLng(latlng).setContent(html).openOn(map);
+      // Nothing there (no ice, no value worth keeping): the box goes away by itself.
+      clearTimeout(pickerTimer);
+      if (parts.every((p) => p.quiet)) {
+        const mine = picker;
+        pickerTimer = setTimeout(() => { if (map.hasLayer(mine)) map.closePopup(mine); }, 2500);
+      }
     }
 
+    // A tap while the value box is open just closes it (Leaflet closes it on the tap's
+    // preclick, just before the click), rather than opening a new one there.
+    let pickerClosedAt = 0;
+    let pickerTimer = null;
+    map.on("movestart zoomstart", () => { if (picker && map.hasLayer(picker)) map.closePopup(picker); });
+    map.on("popupclose", (e) => {
+      if (e.popup !== picker) return;
+      clearTimeout(pickerTimer);
+      pickerClosedAt = Date.now();
+    });
+
     map.on("click", (e) => {
+      if (Date.now() - pickerClosedAt < 400) return;
       if (!shown().length || !canTap(e.latlng)) return;
       const before = map._popup;
       // A chart mark or station that opened its own popup for the same tap goes first.

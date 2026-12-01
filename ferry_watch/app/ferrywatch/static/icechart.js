@@ -46,7 +46,7 @@
     format(d) {
       if (!d) return null;
       const day = d.day ? new Date(`${d.day}T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }) : "";
-      if (d.short === "") return [`No ice`, `Ice chart ${day}`];
+      if (d.short === "") return Object.assign([`No ice`, `Ice chart ${day}`], { quiet: true });
       return lines(d).concat(`Ice chart ${day}`);
     },
   };

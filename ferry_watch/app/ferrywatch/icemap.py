@@ -49,9 +49,12 @@ KEEP_DAYS = 4000  # days kept on disk (every winter since 2017 is ~1800 days, 0.
 FIRST_DAY = calendar.timegm((2017, 11, 1, 0, 0, 0, 0, 0, 0))  # SMHI's open ice charts start here
 LIST_REFRESH = 3 * 3600  # s the listing of the current month is reused
 
-# Outline detail kept: full (closer in) and simplified for zoomed-out tiles (degrees).
+# Outline detail kept: full, and simplified for the most zoomed-out tiles (degrees). The
+# simplified ones are used only where they are finer than half a drawn pixel (zoom 5 and
+# out), so the ice covers the same water at every zoom (at zoom 8 they were 2 px off and
+# lost the small islands, so the ice ran over the archipelago until zoom 9).
 SIMPLE_EPS = 0.006
-SIMPLE_BELOW_Z = 9
+SIMPLE_BELOW_Z = 6
 
 Get = Callable[[str], Awaitable[bytes]]
 
@@ -445,7 +448,9 @@ def draw_tile(day: Day, z: int, x: int, y: int, size: int = OUT) -> bytes | None
     scale = k * (0.75 if z <= 7 else 1.0)
     drew = False
     for a in hit:
-        rings = a["s"] if simple and a["s"] else a["r"]
+        # The simplified outline only where it kept every ring (small islands' holes
+        # dropped there would fill with ice).
+        rings = a["s"] if simple and a["s"] and len(a["s"]) == len(a["r"]) else a["r"]
         polys = []
         for r in rings:
             pts = []
@@ -467,11 +472,18 @@ def draw_tile(day: Day, z: int, x: int, y: int, size: int = OUT) -> bytes | None
         mask = Image.new("1", (bw, bh), 0)
         ed = ImageDraw.Draw(edges)
         for pts in polys:
-            local = [(px - bx0, py - by0) for px, py in pts]
-            ring = Image.new("1", (bw, bh), 0)
-            ImageDraw.Draw(ring).polygon(local, fill=1)
-            mask = ImageChops.logical_xor(mask, ring)  # even-odd: holes come out
+            # Each ring flipped in only its own box (an area can have hundreds of islands).
+            rx0 = max(bx0, int(min(p[0] for p in pts)) - 1)
+            ry0 = max(by0, int(min(p[1] for p in pts)) - 1)
+            rx1 = min(bx1, int(max(p[0] for p in pts)) + 2)
+            ry1 = min(by1, int(max(p[1] for p in pts)) + 2)
             ed.line(pts + [pts[0]], fill=255, width=max(1, round(k * 0.8)))
+            if rx1 <= rx0 or ry1 <= ry0:
+                continue
+            ring = Image.new("1", (rx1 - rx0, ry1 - ry0), 0)
+            ImageDraw.Draw(ring).polygon([(px - rx0, py - ry0) for px, py in pts], fill=1)
+            box = (rx0 - bx0, ry0 - by0, rx1 - bx0, ry1 - by0)
+            mask.paste(ImageChops.logical_xor(mask.crop(box), ring), box[:2])  # even-odd: holes come out
         if not mask.getbbox():
             continue
         drew = True

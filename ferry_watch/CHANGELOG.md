@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.81.4
+## 0.81.5
 
 - **No snow colour where there is no snow.** Since 0.79.2 the live snow map had borrowed
   the much wider blend meant for the Decades pictures, so a deep-snow station 150 km away
@@ -16,6 +16,17 @@
   (or above the ship cards when no player is shown) slides them down out of sight. A pill
   at the bottom brings them back and keeps showing the day or time while hidden. The
   choice is remembered in this browser.
+
+## 0.81.4
+
+- **The sea ice chart covers the same water at every zoom.** Zoomed out (zoom 8 and
+  out) the ice chart was drawn from simplified outlines that dropped the small islands
+  cut out of the ice areas, so the ice ran over the archipelago (Kustavi, Turku) until
+  you zoomed in. The full outlines are now used down to zoom 6, and an area whose
+  simplified outline lost any island is always drawn in full.
+- **The value box closes.** Tapping the map while the "No ice" (or any other value) box
+  is open now just closes it instead of opening a new one where you tapped. Panning or
+  zooming closes it too, and a "No ice" box goes away by itself after a couple of seconds.
 
 ## 0.81.3
 
