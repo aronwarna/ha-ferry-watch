@@ -1,10 +1,23 @@
-/* Weather layers over the map (sea ice, rain radar, wind): a switch row each under
-   Menu › On the map with an opacity slider, and one time bar along the bottom of the map
-   shared by all of them. The add-on lists each overlay's times; the bar steps through all
-   of them together and every overlay shows its own frame for that moment, while the next
-   frame loads out of sight so playing doesn't flicker. Which are on, and how see-through,
-   is remembered in this browser only. The time maths is kept apart from the map code so
-   the tests can run it under Node. */
+/* Weather layers over the map (sea ice, rain radar, wind, snow, climate…): a switch row each
+   under Menu › On the map with an opacity slider, and one player along the bottom of the map
+   shared by all of them.
+
+   The player plays every layer that is on together, on one timeline:
+   - "Latest": the times the layers list now (the radar's last hour, the forecast hours, this
+     winter's ice charts, the last three weeks of snow), as before.
+   - Any period (a winter, a year, years, from-to): the layers with a history (snow, climate)
+     are asked for those days on demand, the ice chart shows its charts, and the steps are
+     days, weeks, months or years (Auto picks the finest the layers have).
+   Each layer shows its own frame for the moment on the bar. One without a frame then shows
+   its last one for a while (the ice chart, drawn twice a week early in the winter), marked
+   as held: greyed on the map and named under the bar, where a thin lane per layer shows
+   where each has its own frames, held ones, or none.
+
+   Land and sea each show one layer's colours at a time: a layer that would colour the same
+   ground as another steps back to labelled lines (isotherms, snow depth lines) where it
+   can, else waits hidden until the other is off. Which are on, how see-through and how
+   drawn is remembered in this browser only. The time maths is kept apart from the map code
+   so the tests can run it under Node. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -70,6 +83,175 @@
       clock: today ? clock : `${fwFormat("en-GB", { weekday: "short" }).format(d)} ${clock}`,
       rel: relative(ts - now),
     };
+  }
+
+  // --- periods and steps (the player through the past) ---------------------------------
+
+  const DAY = 86400;
+  const STEPS = ["day", "week", "month", "year"];
+  const STEP_S = { day: DAY, week: 7 * DAY, month: 30.44 * DAY, year: 365.25 * DAY };
+  const MAX_STEPS = 800; // positions on the slider: a finer step is coarsened past this
+
+  const dayStart = (ts) => Math.floor(ts / DAY) * DAY;
+  const utc = (y, m, d = 1) => Date.UTC(y, m, d) / 1000;
+  const parts = (ts) => { const d = new Date(ts * 1000); return [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()]; };
+
+  // The k-th step after `from`: months and years keep its day of the month (the 31st is
+  // the month's last day in shorter months).
+  function stepAfter(from, step, k) {
+    if (step === "day") return from + k * DAY;
+    if (step === "week") return from + 7 * k * DAY;
+    const [y, m, d] = parts(from);
+    const ny = step === "year" ? y + k : y, nm = step === "month" ? m + k : m;
+    const last = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+    return Date.UTC(ny, nm, Math.min(d, last)) / 1000;
+  }
+
+  function calendarTimes(from, to, step) {
+    const out = [];
+    const start = dayStart(from);
+    for (let k = 0; out.length <= MAX_STEPS * 2; k++) {
+      const ts = stepAfter(start, step, k);
+      if (ts > to) break;
+      out.push(ts);
+    }
+    return out;
+  }
+
+  const countSteps = (from, to, step) => Math.floor((to - from) / STEP_S[step]) + 1;
+
+  // The finest step the layers want that keeps the slider usable.
+  function autoStep(prefs, from, to) {
+    let i = Math.min(...prefs.map((p) => Math.max(0, STEPS.indexOf(p))));
+    while (i < STEPS.length - 1 && countSteps(from, to, STEPS[i]) > MAX_STEPS) i++;
+    return STEPS[i];
+  }
+
+  // The frame a layer shows at t, and how: "own" (its frame for t, or the first one just
+  // before it starts), "near" (on a coarse step, the nearest within half the step), "held"
+  // (an earlier one standing in for up to `hold` s), else none.
+  function frameState(times, t, { cover = DAY, hold = 0, near = 0 } = {}) {
+    let lo = 0, hi = times.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (times[mid] <= t) lo = mid + 1; else hi = mid; }
+    const best = lo > 0 ? times[lo - 1] : null, after = lo < times.length ? times[lo] : null;
+    if (best != null && t - best < cover) return { ft: best, state: "own" };
+    if (near) {
+      const db = best == null ? Infinity : t - best, da = after == null ? Infinity : after - t;
+      if (Math.min(db, da) <= near) return { ft: db <= da ? best : after, state: "near" };
+      return { ft: null, state: "none" };
+    }
+    if (best != null && t - best <= hold) return { ft: best, state: "held" };
+    if (best == null && after != null && after - t <= cover) return { ft: after, state: "own" };
+    return { ft: null, state: "none" };
+  }
+
+  // A winter: 1 October to 31 May (the snow and the ice); summer days give their year.
+  function winterPeriod(ts) {
+    const [y, m] = parts(ts);
+    if (m >= 5 && m <= 8) return yearPeriod(y);
+    const y0 = m >= 9 ? y : y - 1;
+    return { kind: "winter", year: y0, from: utc(y0, 9, 1), to: utc(y0 + 1, 4, 31), step: "auto" };
+  }
+  function yearPeriod(y, step = "auto") {
+    return { kind: "year", year: y, from: utc(y, 0, 1), to: utc(y, 11, 31), step };
+  }
+  // Every year from y0 to y1 on one day of the year (the day on the bar: snow on 15 February
+  // each winter, or the year's means for the climate).
+  function yearsPeriod(y0, y1, month = 0, day = 1) {
+    return { kind: "years", from: utc(y0, month, day), to: utc(y1, month, day), step: "year", month, day };
+  }
+
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December"];
+  const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+  function dayLabel(ts, { weekday = true, year = true } = {}) {
+    const d = new Date(ts * 1000);
+    return `${weekday ? `${WEEKDAYS[d.getUTCDay()]} ` : ""}${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year ? ` ${d.getUTCFullYear()}` : ""}`;
+  }
+
+  function periodLabel(p) {
+    if (!p) return "Latest";
+    if (p.kind === "winter") return `Winter ${p.year}–${String(p.year + 1).slice(2)}`;
+    if (p.kind === "year") return String(p.year);
+    const [y0] = parts(p.from), [y1] = parts(p.to);
+    if (p.kind === "years") return `Every ${dayLabel(p.from, { weekday: false, year: false })}, ${y0}–${y1}`;
+    return y0 === y1 ? `${dayLabel(p.from, { weekday: false, year: false })} – ${dayLabel(p.to, { weekday: false })}`
+      : `${dayLabel(p.from, { weekday: false })} – ${dayLabel(p.to, { weekday: false })}`;
+  }
+
+  // What the bar says for one step through the past.
+  function stepLabel(ts, step, snapshot = false, short = false) {
+    const [y, m] = parts(ts);
+    if (step === "week") return `${dayLabel(ts, { weekday: false, year: false })} – ${dayLabel(ts + 6 * DAY, { weekday: false })}`;
+    if (step === "month") return snapshot ? dayLabel(ts, { weekday: false }) : `${MONTHS_LONG[m]} ${y}`;
+    if (step === "year") return snapshot ? dayLabel(ts, { weekday: false }) : String(y);
+    return dayLabel(ts, { weekday: !short });
+  }
+
+  /* The bar's steps through a period, given the layers that are on: { kind: "cal", from:
+     {step: ts}, to, prefer } for those with a history (any day), { kind: "list", times,
+     cover, hold } for those with a list of days (the ice chart), { kind: "live" } for the
+     rest (the radar, the forecast: nothing back then). With only list layers and days, the
+     steps are their own days (no held frames); otherwise every day (week, month, year) the
+     period has, without the stretch at either end where no layer has anything. */
+  function historyTimes(period, layers, now) {
+    const from = period.from, to = Math.min(period.to, now);
+    const cal = layers.filter((l) => l.kind === "cal"), list = layers.filter((l) => l.kind === "list");
+    let step = period.step;
+    if (step === "auto") {
+      step = autoStep([...cal.map((l) => l.prefer || "day"), ...list.map(() => "day")].concat(cal.length || list.length ? [] : ["day"]), from, to);
+      if (!cal.length && list.length && step === "day") {
+        const own = union(list.map((l) => l.times.filter((ts) => ts >= from && ts <= to)));
+        if (own.length) return { times: own, step, empty: false };
+      }
+    } else if (countSteps(from, to, step) > MAX_STEPS) {
+      step = autoStep([step], from, to);
+    }
+    const all = calendarTimes(from, to, step);
+    const near = step === "day" ? 0 : STEP_S[step] / 2;
+    const has = (ts) => cal.some((l) => ts >= (l.from?.[step] ?? l.from?.day ?? -Infinity) && ts <= l.to)
+      || list.some((l) => frameState(l.times, ts, { cover: l.cover, hold: near ? 0 : l.hold, near }).ft != null);
+    let a = 0, b = all.length;
+    while (a < b && !has(all[a])) a++;
+    while (b > a && !has(all[b - 1])) b--;
+    return { times: a < b ? all.slice(a, b) : all, step, empty: a >= b };
+  }
+
+  /* Land and sea each show one layer's colours. layers: [{ id, surface: "land" | "sea" |
+     "all" | "", lines: bool, want: "colour" | "lines" | null, order }] (order: when it was
+     switched on, newer higher). Those asked to draw lines do; then colours go first to
+     those asked for colours, then to those that can't step back to lines, the narrower
+     (land or sea) before the whole map, the newest first. One that finds its ground taken
+     draws lines if it can, else waits hidden; a whole-map layer that finds only land or
+     only sea taken colours the rest and draws lines over all. -> { id: { mode: "colour" |
+     "lines" | "both" | "hidden", cut: null | "land" | "sea", by } } (cut: the part it
+     colours; by: the layer that has the rest). */
+  function shareGround(layers) {
+    const out = {};
+    const owner = { land: null, sea: null };
+    const rank = (l) => [l.want === "colour" ? 0 : 1, l.lines ? 1 : 0, l.surface === "all" ? 1 : 0, -(l.order || 0)];
+    const cmp = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+    for (const l of layers) {
+      if (!l.surface) out[l.id] = { mode: "colour", cut: null };
+      else if (l.want === "lines" && l.lines) out[l.id] = { mode: "lines", cut: null };
+    }
+    for (const l of layers.filter((x) => !out[x.id]).sort(cmp)) {
+      const ground = l.surface === "all" ? ["land", "sea"] : [l.surface];
+      const free = ground.filter((g) => !owner[g]);
+      const by = ground.map((g) => owner[g]).find(Boolean) || null;
+      if (free.length === ground.length) {
+        out[l.id] = { mode: "colour", cut: null };
+      } else if (free.length) {
+        out[l.id] = { mode: l.lines ? "both" : "colour", cut: free[0], by };
+      } else {
+        out[l.id] = { mode: l.lines ? "lines" : "hidden", cut: null, by };
+        continue;
+      }
+      for (const g of free) owner[g] = l.id;
+    }
+    return out;
   }
 
   // --- drawing a points overlay -------------------------------------------------------
@@ -152,6 +334,14 @@
     let t = null; // the time bar's time
     let playing = false, playTimer = 0;
     const now = () => Date.now() / 1000 + skew;
+    // The period played through: null for "Latest" (the times the layers list now), else
+    // a winter, a year, years or from-to (see winterPeriod), with its step.
+    let period = null;
+    let barInfo = { times: [], step: null };
+    const SPEEDS = [1, 2, 4, 0.5];
+    let speed = SPEEDS.includes(Number(store.get("fw-ov-speed"))) ? Number(store.get("fw-ov-speed")) : 1;
+    let onOrder = 0; // when each layer was switched on, for which one colours the ground
+    let styles = {}; // id -> { mode, cut, by }: how each layer is drawn (see shareGround)
 
     const bar = document.createElement("div");
     bar.className = "timebar panel player";
@@ -161,23 +351,39 @@
     bar.innerHTML = `<button type="button" class="player-btn player-toggle" aria-label="Play">${ICONS.play}</button>
       <button type="button" class="player-btn tb-step" data-step="-1" aria-label="Earlier">${ICONS.back}</button>
       <div class="player-main">
-        <div class="player-time"><strong class="player-clock"></strong><span class="player-info"></span></div>
+        <div class="player-time"><strong class="player-clock"></strong><span class="player-info"></span>
+          <button type="button" class="tb-period" aria-haspopup="dialog" aria-expanded="false" hidden></button>
+          <button type="button" class="tb-speed" aria-label="Playing speed"></button></div>
         <input class="player-range" type="range" min="0" max="0" step="1" value="0" aria-label="Time">
+        <canvas class="tb-lanes" aria-hidden="true" hidden></canvas>
         <div class="tb-days" aria-hidden="true"></div>
+        <div class="tb-status" hidden></div>
       </div>
-      <button type="button" class="player-btn tb-step" data-step="1" aria-label="Later">${ICONS.next}</button>`;
+      <button type="button" class="player-btn tb-step" data-step="1" aria-label="Later">${ICONS.next}</button>
+      <div class="tb-periods" role="dialog" aria-label="Play through" hidden></div>`;
     document.body.append(bar);
     const toggle = bar.querySelector(".player-toggle");
     const range = bar.querySelector(".player-range");
     const clockEl = bar.querySelector(".player-clock");
     const relEl = bar.querySelector(".player-info");
     const daysEl = bar.querySelector(".tb-days");
+    const periodBtn = bar.querySelector(".tb-period");
+    const speedBtn = bar.querySelector(".tb-speed");
+    const lanesEl = bar.querySelector(".tb-lanes");
+    const statusEl = bar.querySelector(".tb-status");
+    const periodsEl = bar.querySelector(".tb-periods");
 
     // The colour scale of the layer on the map, bottom left like Windy's.
     const legendEl = document.createElement("div");
     legendEl.className = "wx-legend";
     legendEl.hidden = true;
     document.body.append(legendEl);
+    // The scale sits above the bar, which grows with the lanes and notes under its slider.
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(() => {
+        if (bar.offsetHeight) document.documentElement.style.setProperty("--tb-h", `${bar.offsetHeight}px`);
+      }).observe(bar);
+    }
 
     // --- the list from the add-on ---
 
@@ -193,6 +399,7 @@
         e = {
           ov, on: was === "1", opacity: saved > 0 && saved <= 1 ? saved : ov.opacity,
           frames: new Map(), current: null, visible: null, group: null, data: new Map(), loaded: new Set(),
+          order: was === "1" ? ++onOrder : 0, want: store.get(key(ov.id, "-draw")) || null, state: "none", hist: null,
         };
         entries.set(ov.id, e);
       }
@@ -208,7 +415,7 @@
       loading = fetch(`api/overlays?times=${encodeURIComponent(on.join(","))}`)
         .then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.statusText))))
         .then((data) => {
-          const live = t != null && t === startAt(barTimes()); // showing the latest
+          const live = !period && t != null && t === startAt(barTimes()); // showing the latest
           skew = data.now - Date.now() / 1000;
           const ids = new Set(data.overlays.map((ov) => ov.id));
           for (const [id, e] of entries) {
@@ -216,10 +423,13 @@
           }
           for (const ov of data.overlays) entryFor(ov);
           const times = barTimes();
-          if (times.length && (t == null || live || !times.includes(t))) {
-            // Showing the latest keeps showing the latest as new frames come in.
-            const picker = t == null && active().find((e) => e.ov.pickable);
-            t = picker ? pickFor(picker) : t == null || live ? startAt(times) : times[indexAt(times, t)];
+          if (times.length && !period && (t == null || live || !times.includes(t))) {
+            // Showing the latest keeps showing the latest as new frames come in. The ice
+            // chart's picked day leads only while nothing plays by the hour (radar, forecast).
+            const hourly = active().some((e) => !isCal(e));
+            const picker = t == null && !hourly && active().find((e) => e.ov.pickable);
+            const outside = t != null && (t < times[0] || t > times[times.length - 1]);
+            t = picker ? pickFor(picker) : t == null || live || outside ? startAt(times) : times[indexAt(times, t)];
           }
           for (const e of active()) {
             if (e.ov.pickable && e.dayBox) dayStatus(e);
@@ -266,7 +476,7 @@
     const shown = () => [...entries.values()].filter((e) => e.on && e.ov.times?.length);
     // Static layers (light pollution, the latest lightning) show their one picture whatever the time.
     const active = () => shown().filter((e) => !e.ov.static);
-    const barTimes = () => union(active().map(timesOf));
+    const barTimes = () => (barInfo = computeBar()).times;
 
     // A day layer that also has a day picker (the sea ice chart, years of days) puts one
     // winter on the bar: the one of the day picked (or the add-on's suggestion, or the newest).
@@ -284,6 +494,63 @@
       const failed = e.ov.info?.failed || {};
       const win = times.filter((ts) => ts >= a && ts < b && !(String(ts) in failed && ts !== e.pick));
       return win.length ? win : times;
+    }
+
+    // Layers with days, months or years of their own (the ice chart, snow, climate, the algae
+    // summer) go back in time with the player; the rest (radar, forecast) only have now.
+    const isCal = (e) => !e.ov.static && (Boolean(e.ov.history) || e.ov.pickable || (e.ov.valid_for || 0) >= DAY);
+    // Asked for any day of the period (snow, climate), not from the list of times.
+    const histMode = (e) => Boolean(period && e.ov.history && e.ov.kind === "points");
+    // A list layer's days, less those the NAS couldn't read.
+    function listTimes(e) {
+      const failed = e.ov.info?.failed || {};
+      const times = e.ov.times || [];
+      return Object.keys(failed).length ? times.filter((ts) => !(String(ts) in failed)) : times;
+    }
+    function layerTimeInfo(e) {
+      if (e.ov.history && e.ov.kind === "points") {
+        return { kind: "cal", from: e.ov.history.from, to: e.ov.history.to, prefer: e.ov.history.prefer || "day" };
+      }
+      if (isCal(e)) return { kind: "list", times: listTimes(e), cover: e.ov.valid_for || DAY, hold: e.ov.hold || 0 };
+      return { kind: "live" };
+    }
+    function computeBar() {
+      const act = active();
+      if (!period) {
+        const live = act.filter((e) => !isCal(e));
+        return { times: union((live.length ? live : act).map(timesOf)), step: null };
+      }
+      return historyTimes(period, act.map(layerTimeInfo), now());
+    }
+    // Does a layer with a history have this step of the period? (Its records may start later.)
+    function inHistory(e, ts, step = barInfo.step) {
+      const h = e.ov.history;
+      if (!h) return false;
+      return ts >= (h.from?.[step] ?? h.from?.day ?? -Infinity) && ts <= h.to;
+    }
+
+    // The frame a layer shows at time tt, and how (see frameState): its own, held (an
+    // earlier one standing in), near (a coarse step's nearest), latest (the newest readings
+    // while the bar plays the radar or the forecast), or none.
+    function frameOf(e, tt = t) {
+      if (e.ov.static) return { ft: pickFor(e), state: "own" };
+      if (tt == null) return { ft: null, state: "none" };
+      if (period) {
+        const step = barInfo.step || "day";
+        if (histMode(e)) {
+          if (!inHistory(e, tt, step) || e.hist?.empty.has(tt)) return { ft: null, state: "none" };
+          return { ft: tt, state: e.hist?.failed.has(tt) ? "none" : "own" };
+        }
+        if (!isCal(e)) return frameState(e.ov.times || [], tt, { cover: e.ov.valid_for || 3600 });
+        const near = step === "day" ? 0 : STEP_S[step] / 2;
+        return frameState(listTimes(e), tt, { cover: e.ov.valid_for || DAY, hold: near ? 0 : e.ov.hold || 0, near });
+      }
+      const own = timesOf(e);
+      // Playing the radar or the forecast, the snow or the ice shows its newest.
+      const latestHold = isCal(e) && active().some((x) => !isCal(x));
+      const r = frameState(own, tt, { cover: e.ov.valid_for || 3600, hold: latestHold ? Infinity : e.ov.hold || 0 });
+      if (r.state === "held" && latestHold && r.ft === own[own.length - 1]) r.state = "latest";
+      return r;
     }
 
     // --- frames ---
@@ -446,10 +713,12 @@
       }
     }
 
-    function showTiles(e, ft, nextFt) {
+    function showTiles(e, ft, nextFt, held = false) {
       if (ft == null) { trim(e, []); e.current = e.visible = null; return; }
       const layer = frameLayer(e, ft);
       e.current = ft;
+      // A frame standing in for a day without one is greyed (and named under the bar).
+      layer.getContainer?.()?.classList.toggle("ov-held", held);
       // The frame on screen stays until the new one has its tiles, then they swap.
       const reveal = () => {
         if (e.current !== ft || !e.on) return;
@@ -480,26 +749,127 @@
       return e.data.get(ft);
     }
 
-    function showPoints(e, ft, nextFt) {
-      e.current = ft;
+    // --- a period's frames of a layer with a history, asked for a month at a time ---
+
+    const HIST_CHUNK = 31; // frames per request (the NAS takes up to 62)
+    const HIST_KEEP = 4; // requests' answers kept per layer
+    const histKey = () => `${period ? `${period.from}-${period.to}` : ""}|${barInfo.step}`;
+    function histOf(e) {
+      if (!e.hist || e.hist.key !== histKey()) {
+        e.hist = { key: histKey(), chunks: new Map(), index: new Map(), frames: new Map(), empty: new Set(), failed: new Set() };
+      }
+      return e.hist;
+    }
+    // One frame of an answer: the stations with a value that day (as a points run's frame).
+    function buildFrame(run, j) {
+      const nf = run.fields.length, row = run.values[j] || [], keys = run.info?.keys || [], names = run.info?.names || [];
+      const points = [], k2 = [], n2 = [];
+      for (let i = 0; i < run.points.length; i++) {
+        const vals = row.slice(i * nf, i * nf + nf);
+        if (vals.every((v) => v == null)) continue;
+        points.push([run.points[i][0], run.points[i][1], ...vals]);
+        k2.push(keys[i]);
+        n2.push(names[i]);
+      }
+      return { time: run.times[j], step: run.step, fields: run.fields, points, info: { ...run.info, keys: k2, names: n2 } };
+    }
+    function histData(e, ft) {
+      const h = histOf(e);
+      if (h.frames.has(ft)) return Promise.resolve(h.frames.get(ft));
+      const got = h.index.get(ft);
+      if (got) {
+        const frame = buildFrame(got[0], got[1]);
+        h.frames.set(ft, frame);
+        for (const k of h.frames.keys()) { if (h.frames.size <= 40) break; if (k !== ft) h.frames.delete(k); }
+        return Promise.resolve(frame);
+      }
+      const own = barInfo.times.filter((ts) => inHistory(e, ts));
+      const i = own.indexOf(ft);
+      if (i < 0) return Promise.resolve(null);
+      const start = Math.floor(i / HIST_CHUNK) * HIST_CHUNK;
+      const days = own.slice(start, start + HIST_CHUNK);
+      let c = h.chunks.get(days[0]);
+      if (!c) {
+        const ctl = e.abort || (e.abort = new AbortController());
+        const step = barInfo.step;
+        c = fetch(`api/overlay-history/${e.ov.id}?step=${step}&days=${days.map((ts) => Math.round(ts / DAY)).join(",")}`, { signal: ctl.signal })
+          .then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.statusText))))
+          .then((run) => {
+            if (ctl.signal.aborted || e.hist !== h) return;
+            run.times.forEach((ts, j) => {
+              h.index.set(ts, [run, j]);
+              const row = run.values[j] || [];
+              if (!row.some((v) => v != null)) h.empty.add(ts);
+            });
+            renderLanes(true);
+          })
+          .catch((err) => {
+            if (ctl.signal.aborted || e.hist !== h) return;
+            console.error(`${e.ov.title} history:`, err);
+            for (const ts of days) h.failed.add(ts);
+            renderLanes(true);
+          });
+        h.chunks.set(days[0], c);
+        // Only the newest few answers are kept (a winter of snow is a few MB).
+        for (const k of h.chunks.keys()) {
+          if (h.chunks.size <= HIST_KEEP) break;
+          if (k === days[0]) continue;
+          h.chunks.delete(k);
+          for (const [ts, [run]] of h.index) {
+            if (run.times[0] === k) { h.index.delete(ts); h.frames.delete(ts); }
+          }
+        }
+      }
+      return c.then(() => histData2(h, ft));
+    }
+    const histData2 = (h, ft) => {
+      if (h.frames.has(ft)) return h.frames.get(ft);
+      const got = h.index.get(ft);
+      if (!got) return null;
+      const frame = buildFrame(got[0], got[1]);
+      h.frames.set(ft, frame);
+      return frame;
+    };
+    // While playing, the next month's answer is asked for before it's needed.
+    function histAhead(e, ft) {
+      const own = barInfo.times.filter((ts) => inHistory(e, ts));
+      const i = own.indexOf(ft);
+      if (i >= 0 && i + 10 < own.length) histData(e, own[i + 10]);
+    }
+
+    const dataFor = (e, ft) => (histMode(e) ? histData(e, ft) : pointsData(e, ft));
+
+    function showPoints(e, ft, nextFt, look = {}) {
+      const id = histMode(e) ? `h${barInfo.step}:${ft}` : `r:${ft}`;
+      e.current = id;
       if (!e.group) {
         e.group = L.layerGroup().addTo(map);
         map.attributionControl?.addAttribution(e.ov.attribution);
       }
       if (ft == null) { e.group.clearLayers(); renderers[e.ov.id]?.hide?.(); return; }
-      pointsData(e, ft).then((data) => {
-        if (e.current !== ft || !e.on || !e.group) return;
+      const style = styles[e.ov.id] || { mode: "colour", cut: null };
+      if (style.mode === "hidden") { e.group.clearLayers(); renderers[e.ov.id]?.hide?.(); return; }
+      dataFor(e, ft).then((data) => {
+        if (e.current !== id || !e.on || !e.group) return;
         e.group.clearLayers();
-        if (data) (renderers[e.ov.id] || defaultRenderer).draw(e.group, data, { opacity: e.opacity, canvas, map });
+        if (data) {
+          (renderers[e.ov.id] || defaultRenderer).draw(e.group, data, {
+            opacity: e.opacity, canvas, map, style, state: look.state || "own", step: data.step || barInfo.step || null,
+          });
+        } else {
+          renderers[e.ov.id]?.hide?.();
+        }
         renderLegend();
       });
-      if (nextFt != null) pointsData(e, nextFt);
+      if (nextFt != null) dataFor(e, nextFt);
+      if (playing && histMode(e)) histAhead(e, ft);
     }
 
     function hide(e) {
       trim(e, []);
       e.current = e.visible = null;
-      if (e.abort) { e.abort.abort(); e.abort = null; e.data.clear(); e.loaded.clear(); }
+      e.state = "none";
+      if (e.abort) { e.abort.abort(); e.abort = null; e.data.clear(); e.loaded.clear(); e.hist = null; }
       if (e.group) {
         e.group.remove();
         e.group = null;
@@ -510,6 +880,8 @@
 
     function ready(e, ft) {
       if (ft == null) return true;
+      if (histMode(e)) { const h = histOf(e); return h.index.has(ft) || h.failed.has(ft); }
+      if ((styles[e.ov.id] || {}).mode === "hidden") return true;
       if (e.ov.kind === "points") return e.loaded.has(ft);
       if (e.ov.static) return true;
       const layer = e.frames.get(ft);
@@ -556,10 +928,14 @@
       input.min = isoDay(times[0]);
       input.max = isoDay(latest);
       input.setAttribute("aria-label", `${e.ov.title} day`);
-      const choose = (ts) => {
+      const choose = (ts, how) => {
         e.pick = ts;
-        // A layer on the time bar moves the bar there (and to that winter).
-        if (!e.ov.static) { pause(); setTime(ts); } else render();
+        // A layer on the time bar moves the player there: the newest to the latest, another
+        // day into its winter (with every other layer that is on).
+        if (!e.ov.static) {
+          if (how === "newest") { setPeriod(null); setTime(ts); }
+          else goTo(ts);
+        } else render();
         dayStatus(e);
         // Its tiles start the read on the NAS: asked again shortly for how it went.
         if (dayPending(e)) { clearTimeout(infoTimer); infoTimer = setTimeout(() => load(), 6000); }
@@ -578,7 +954,7 @@
         b.className = "chip-btn";
         b.textContent = label;
         b.dataset.day = ts ?? "";
-        b.addEventListener("click", () => choose(ts));
+        b.addEventListener("click", () => choose(ts, label === "Newest" ? "newest" : ""));
         return b;
       };
       row.append(input, button("Newest", latest), button("Last winter", info.peak ?? null));
@@ -616,7 +992,9 @@
       box.status.textContent = text;
       box.status.classList.toggle("problem", problem);
       box.input.value = isoDay(shownDay);
-      for (const b of box.buttons) b.disabled = b.dataset.day === "" || Number(b.dataset.day) === shownDay;
+      for (const b of box.buttons) {
+        b.disabled = b.dataset.day === "" || (Number(b.dataset.day) === shownDay && (b.textContent !== "Newest" || !period));
+      }
     }
 
     // Where the bar starts: the time nearest now, but for the radar its newest real frame,
@@ -634,44 +1012,142 @@
 
     function render() {
       const times = barTimes();
+      // A period's bar keeps its time on one of its steps.
+      if (period && times.length && (t == null || !times.includes(t))) t = times[indexAt(times, t ?? times[0])];
+      styles = shareGround(shown().filter((e) => e.ov.surface).map((e) => ({
+        id: e.ov.id, surface: e.ov.surface, lines: e.ov.lines, want: e.want, order: e.order,
+      })));
       // The next frame loads out of sight only while playing: a paused bar (an algae
       // summer shown at its last day) doesn't fetch and draw a second, unseen map.
       const next = playing && times.length ? nextTime(times) : null;
       for (const e of entries.values()) {
         if (!e.on || !e.ov.times?.length) { hide(e); continue; }
-        const vf = e.ov.valid_for;
-        const own = timesOf(e);
-        const ft = e.ov.static ? pickFor(e) : t == null ? null : frameAt(own, t, vf);
-        const nft = e.ov.static ? null : next == null ? null : frameAt(own, next, vf);
+        const f = frameOf(e, t);
+        const nft = e.ov.static || next == null ? null : frameOf(e, next).ft;
+        e.state = f.state;
+        e.ft = f.ft;
         // A picker's day follows the bar.
-        if (e.ov.pickable && !e.ov.static && ft != null && e.pick !== ft) { e.pick = ft; dayStatus(e); }
-        if (e.ov.kind === "points") showPoints(e, ft, nft);
-        else showTiles(e, ft, nft);
+        if (e.ov.pickable && !e.ov.static && f.ft != null && e.pick !== f.ft) { e.pick = f.ft; dayStatus(e); }
+        if ((styles[e.ov.id] || {}).mode === "hidden" && e.ov.kind !== "points") { showTiles(e, null, null); continue; }
+        if (e.ov.kind === "points") showPoints(e, f.ft, nft, f);
+        else showTiles(e, f.ft, nft, f.state === "held");
       }
       renderBar(times);
       renderLegend();
+      for (const e of active()) renderers[e.ov.id]?.sync?.(control);
     }
 
+    // What the bar says now, the period button, the lanes and the line under them.
     function renderBar(times = barTimes()) {
       const free = !strip || !strip.hidden;
-      const show = times.length > 1 && free;
+      const cal = active().some(isCal);
+      const show = (times.length > 1 || (period && times.length > 0)) && free;
       bar.hidden = !show;
-      if (!show) { pause(); return; }
+      if (!show) { pause(); closePeriods(); return; }
       const i = indexAt(times, t);
+      const n = Math.max(1, times.length - 1);
       range.max = String(times.length - 1);
       range.value = String(i);
-      range.style.setProperty("--p", `${(i / (times.length - 1)) * 100}%`);
-      const label = timeLabel(t, now(), active().every((e) => (e.ov.valid_for || 0) >= 86400));
-      clockEl.textContent = label.clock;
-      const forecast = !label.daily && active().some((e) => e.ov.forecast_from && t > e.ov.forecast_from);
-      relEl.textContent = forecast ? `${label.rel} · forecast` : label.rel;
-      bar.classList.toggle("is-forecast", forecast);
+      range.style.setProperty("--p", `${(i / n) * 100}%`);
+      bar.classList.toggle("is-past", Boolean(period));
+      if (period) {
+        const snapshot = active().some((e) => (e.ov.history?.what === "snapshot" || (isCal(e) && !e.ov.history)) && e.state !== "none");
+        clockEl.textContent = stepLabel(t, barInfo.step, snapshot, bar.clientWidth > 0 && bar.clientWidth < 440);
+        relEl.textContent = "";
+        bar.classList.remove("is-forecast");
+      } else {
+        const label = timeLabel(t, now(), active().every((e) => (e.ov.valid_for || 0) >= DAY));
+        clockEl.textContent = label.clock;
+        const forecast = !label.daily && active().some((e) => e.ov.forecast_from && t > e.ov.forecast_from);
+        relEl.textContent = forecast ? `${label.rel} · forecast` : label.rel;
+        bar.classList.toggle("is-forecast", forecast);
+      }
+      periodBtn.hidden = !cal;
+      periodBtn.textContent = `${period ? periodLabel(period) : "Latest"} ▾`;
+      speedBtn.textContent = `${speed === 0.5 ? "½" : speed}×`;
       renderDays(times);
+      renderLanes();
+      renderStatus();
       bar.querySelector('[data-step="-1"]').disabled = i === 0;
       bar.querySelector('[data-step="1"]').disabled = i === times.length - 1;
+      if (!periodsEl.hidden) syncPeriods();
     }
 
-    // Day names under the slider where each day starts, like Windy's timeline.
+    // One thin lane per layer under the slider: solid where it has its own frames, dotted
+    // where an earlier one is held or the nearest stands in, empty where it has nothing.
+    let lanesShown = "";
+    function renderLanes(force = false) {
+      const times = barInfo.times;
+      const layers = active().filter((e) => e.ov.times?.length);
+      const states = layers.map((e) => times.map((ts) => frameOf(e, ts).state));
+      const gaps = states.some((row) => row.some((st) => st !== "own"));
+      const want = times.length > 1 && (layers.length > 1 || gaps);
+      const key = `${want}|${times.length}|${times[0]}|${layers.map((e) => `${e.ov.id}:${e.ov.color}`).join()}|${states.map((r) => r.join("")).join("/")}`;
+      if (!force && key === lanesShown) return;
+      lanesShown = key;
+      lanesEl.hidden = !want;
+      if (!want) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(40, lanesEl.clientWidth || 300), lane = 3, gap = 2;
+      const h = layers.length * (lane + gap);
+      lanesEl.width = Math.round(w * dpr);
+      lanesEl.height = Math.round(h * dpr);
+      lanesEl.style.height = `${h}px`;
+      const ctx = lanesEl.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      const n = Math.max(1, times.length - 1), cell = w / n;
+      layers.forEach((e, k) => {
+        const y = k * (lane + gap);
+        ctx.fillStyle = e.ov.color || "#94a3b8";
+        ctx.globalAlpha = 0.18;
+        ctx.fillRect(0, y, w, lane);
+        states[k].forEach((st, j) => {
+          if (st === "none") return;
+          const x0 = Math.max(0, (j - 0.5) * cell), x1 = Math.min(w, (j + 0.5) * cell);
+          if (st === "own" || st === "latest") {
+            ctx.globalAlpha = 1;
+            ctx.fillRect(x0, y, Math.max(1, x1 - x0), lane);
+          } else { // held or near: dotted
+            ctx.globalAlpha = 0.9;
+            for (let x = x0; x < x1; x += 4) ctx.fillRect(x, y, Math.min(2, x1 - x), lane);
+          }
+        });
+      });
+      ctx.globalAlpha = 1;
+      lanesEl.title = layers.map((e) => e.ov.title).join(", ");
+    }
+
+    // Under the lanes: the layers not showing their own frame for this moment, and why.
+    function renderStatus() {
+      const out = [];
+      for (const e of active()) {
+        if (!e.ov.times?.length) continue;
+        const st = e.state, ft = e.ft;
+        const style = styles[e.ov.id];
+        let text = "";
+        if (style?.mode === "hidden") {
+          const by = entries.get(style.by)?.ov.title;
+          text = `hidden: ${by || "another layer"} colours the same ${e.ov.surface === "land" ? "land" : "sea"}`;
+        } else if (st === "held") text = `${dayLabel(ft)} (held: none for this day)`;
+        else if (st === "near") text = `nearest, ${dayLabel(ft)}`;
+        else if (st === "latest" && dayStart(ft) !== dayStart(t)) text = `latest, ${dayLabel(ft, { year: false })}`;
+        else if (st === "none") {
+          if (period && !isCal(e)) text = "only recent hours and the forecast";
+          else if (histMode(e) && e.hist?.failed.has(t)) text = "couldn't load this time";
+          else if (histMode(e) && e.hist?.empty.has(t)) text = "no readings then";
+          else if (histMode(e) && !inHistory(e, t)) text = "no records this far back";
+          else text = "nothing for this time";
+        }
+        if (text) out.push(`<span><i style="background:${esc(e.ov.color || "#94a3b8")}"></i>${esc(e.ov.title)}: ${esc(text)}</span>`);
+      }
+      const html = out.join("");
+      statusEl.hidden = !html;
+      if (statusEl.innerHTML !== html) statusEl.innerHTML = html;
+    }
+
+    // Day names under the slider where each day starts, like Windy's timeline; months over
+    // weeks, years over years.
     let daysShown = "";
     function renderDays(times) {
       const key = `${times[0]}:${times[times.length - 1]}:${times.length}`;
@@ -679,25 +1155,34 @@
       daysShown = key;
       const marks = [];
       let last = "";
+      const span = times[times.length - 1] - times[0];
+      const years = span > 400 * DAY, months = span > 20 * DAY;
       times.forEach((ts, i) => {
         const d = new Date(ts * 1000);
-        // Over weeks (the algae season), the months; over a few days, the days.
-        const span = times[times.length - 1] - times[0] > 20 * 86400;
-        const day = span ? `${d.getFullYear()}-${d.getMonth()}` : d.toDateString();
-        if (day !== last) {
-          marks.push([i, span ? d.toLocaleDateString("en-GB", { month: "short" })
+        const unit = years ? `${d.getUTCFullYear()}` : months ? `${d.getUTCFullYear()}-${d.getUTCMonth()}` : d.toDateString();
+        if (unit !== last) {
+          marks.push([i, years ? String(d.getUTCFullYear()) : months ? MONTHS[d.getUTCMonth()]
             : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric" })]);
-          last = day;
+          last = unit;
         }
       });
       const n = Math.max(1, times.length - 1);
-      // Too many days to name (three weeks of daily snow): a date every few days.
+      // Too many to name (three weeks of daily snow, a century of years): every few.
       let shown = marks;
       if (marks.length > 9) {
         const every = Math.ceil(marks.length / 6);
         shown = marks.filter((m, k) => (marks.length - 1 - k) % every === 0)
-          .map(([i]) => [i, new Date(times[i] * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })]);
+          .map(([i, text]) => [i, years || months ? text : new Date(times[i] * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })]);
       }
+      // None closer than a label's width: a short first month (the ice chart's twice-weekly
+      // November) gives way to the next.
+      const kept = [];
+      for (const m of shown) {
+        const prev = kept[kept.length - 1];
+        if (prev && (m[0] - prev[0]) / n < 0.075) { if (kept.length === 1) kept[0] = m; continue; }
+        kept.push(m);
+      }
+      shown = kept;
       daysEl.replaceChildren(...(shown.length > 1 || times.length > 12 ? shown : []).map(([i, text]) => {
         const span = document.createElement("span");
         span.textContent = text;
@@ -719,7 +1204,207 @@
       setTime(times[i]);
     }
 
-    const frameMs = () => Math.min(...active().map((e) => e.ov.frame_ms || 500));
+    // --- periods: where the player goes back to ---
+
+    // Earliest day any layer that is on has, for the period choices.
+    function earliest() {
+      const firsts = active().filter(isCal).map((e) => (e.ov.history
+        ? Math.min(...Object.values(e.ov.history.from || {}))
+        : listTimes(e)[0])).filter((v) => v != null && Number.isFinite(v));
+      return firsts.length ? Math.min(...firsts) : now() - 365 * DAY;
+    }
+
+    function setPeriod(p, at = null) {
+      pause();
+      period = p;
+      if (p) {
+        const times = barTimes();
+        t = times.length ? times[indexAt(times, at ?? t ?? times[0])] : null;
+        if (at == null && t != null && (t < times[0] || t > times[times.length - 1])) t = times[0];
+      } else {
+        const times = barTimes();
+        t = times.length ? startAt(times) : null;
+        const picker = active().find((e) => e.ov.pickable);
+        if (picker && !active().some((e) => !isCal(e))) t = pickFor(picker);
+      }
+      render();
+      onPeriod();
+    }
+
+    // Go to a moment: within the period if it has it, else into its winter (or year), or
+    // with want = "month" | "year" a period stepping that way (a month's or a year's climate).
+    function goTo(ts, { step: want = null } = {}) {
+      pause();
+      const inside = period && ts >= period.from && ts <= Math.min(period.to, now()) && (!want || barInfo.step === want);
+      if (!inside) {
+        const [y, m, d] = parts(ts);
+        if (want === "year") {
+          const first = parts(earliest())[0];
+          const last = parts(now())[0] - (m > parts(now())[1] || (m === parts(now())[1] && d > parts(now())[2]) ? 1 : 0);
+          period = yearsPeriod(first, Math.max(first, last), m, d);
+        } else if (want === "month") {
+          period = yearPeriod(y, "month");
+        } else {
+          period = winterPeriod(ts);
+          if (want) period.step = want;
+        }
+      }
+      const times = barTimes();
+      t = times.length ? times[indexAt(times, ts)] : null;
+      render();
+      onPeriod();
+    }
+
+    // Back to the latest (the "Newest" and "Back to now" buttons).
+    const live = () => { if (period) setPeriod(null); };
+
+    function onPeriod() {
+      for (const e of active()) if (e.ov.pickable && e.dayBox) dayStatus(e);
+    }
+
+    function setStep(stepName) {
+      if (!period) return;
+      period = { ...period, step: stepName };
+      // Every year: on the day the bar shows now.
+      if (stepName === "year" && period.kind !== "years" && t != null) {
+        const [, m, d] = parts(t);
+        const first = parts(earliest())[0];
+        period = yearsPeriod(first, parts(now())[0] - 1, m, d);
+      }
+      const at = t;
+      const times = barTimes();
+      t = times.length ? times[indexAt(times, at ?? times[0])] : null;
+      render();
+    }
+
+    // The period panel above the bar.
+    function closePeriods() {
+      periodsEl.hidden = true;
+      periodBtn.setAttribute("aria-expanded", "false");
+    }
+    function openPeriods() {
+      pause();
+      buildPeriods();
+      periodsEl.hidden = false;
+      periodBtn.setAttribute("aria-expanded", "true");
+    }
+    function buildPeriods() {
+      const first = Math.max(1700, parts(earliest())[0]);
+      const nowY = parts(now())[0];
+      const curWinter = winterPeriod(now());
+      const thisWinterY = curWinter.kind === "winter" ? curWinter.year : nowY;
+      const years = [];
+      for (let y = nowY; y >= first; y--) years.push(y);
+      const opt = (y, label) => `<option value="${y}">${esc(label)}</option>`;
+      const winters = years.filter((y) => y <= thisWinterY).map((y) => opt(y, `${y}–${String(y + 1).slice(2)}`)).join("");
+      const yearsOpts = years.map((y) => opt(y, String(y))).join("");
+      const iso = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
+      const cover = active().filter(isCal).map((e) => {
+        const h = e.ov.history;
+        let text;
+        if (h) {
+          const d0 = h.from?.day, m0 = h.from?.month;
+          text = m0 != null && d0 != null && m0 < d0 - 400 * DAY
+            ? `days since ${parts(d0)[0]}, months since ${parts(m0)[0]}` : `since ${dayLabel(d0 ?? m0, { weekday: false })}`;
+        } else {
+          const lt = listTimes(e);
+          text = lt.length ? `${dayLabel(lt[0], { weekday: false })} – ${dayLabel(lt[lt.length - 1], { weekday: false })}` : "nothing yet";
+        }
+        return `<li><i style="background:${esc(e.ov.color || "#94a3b8")}"></i>${esc(e.ov.title)}: ${esc(text)}</li>`;
+      }).join("");
+      const tt = t ?? now();
+      periodsEl.innerHTML = `<div class="tbp-head"><strong>Play through</strong><button type="button" class="tbp-close" aria-label="Close">×</button></div>
+        <div class="tbp-chips">
+          <button type="button" data-preset="latest">Latest</button>
+          <button type="button" data-preset="this">This winter</button>
+          <button type="button" data-preset="last">Last winter</button>
+        </div>
+        <label class="tbp-row"><span>A winter</span><select data-pick="winter">${winters}</select></label>
+        <label class="tbp-row"><span>A year</span><select data-pick="year">${yearsOpts}</select></label>
+        <div class="tbp-row"><span>From</span><input type="date" data-pick="from" min="${iso(utc(first, 0, 1))}" max="${iso(now())}" value="${iso(period?.from ?? tt - 30 * DAY)}">
+          <span>to</span><input type="date" data-pick="to" min="${iso(utc(first, 0, 1))}" max="${iso(now())}" value="${iso(Math.min(period?.to ?? tt, now()))}"></div>
+        <div class="tbp-label">Step</div>
+        <div class="segmented tbp-steps" role="group" aria-label="Step">
+          <button type="button" data-step="auto">Auto</button><button type="button" data-step="day">Day</button><button type="button" data-step="week">Week</button><button type="button" data-step="month">Month</button><button type="button" data-step="year">Year</button>
+        </div>
+        <p class="tbp-note"></p>
+        <div class="tbp-label">Speed</div>
+        <div class="segmented tbp-speeds" role="group" aria-label="Speed">${[0.5, 1, 2, 4].map((v) => `<button type="button" data-speed="${v}">${v === 0.5 ? "½" : v}×</button>`).join("")}</div>
+        ${cover ? `<div class="tbp-label">What the layers have</div><ul class="tbp-cover">${cover}</ul>` : ""}
+        <p class="tbp-note small">Each layer shows its own day, month or year; one without a frame for a day shows its last one greyed for a while (named under the bar). The thin lanes under the slider show where each has its own frames.</p>`;
+      periodsEl.querySelector(".tbp-close").addEventListener("click", closePeriods);
+      for (const b of periodsEl.querySelectorAll("[data-preset]")) {
+        b.addEventListener("click", () => {
+          const which = b.dataset.preset;
+          if (which === "latest") setPeriod(null);
+          else if (which === "this") setPeriod(winterPeriod(now()), now());
+          else {
+            const p = winterPeriod(now());
+            const y = (p.kind === "winter" ? p.year : nowY) - 1;
+            setPeriod({ kind: "winter", year: y, from: utc(y, 9, 1), to: utc(y + 1, 4, 31), step: "auto" }, utc(y + 1, 1, 15));
+          }
+          syncPeriods();
+        });
+      }
+      periodsEl.querySelector('[data-pick="winter"]').addEventListener("change", (ev) => {
+        const y = Number(ev.target.value);
+        setPeriod({ kind: "winter", year: y, from: utc(y, 9, 1), to: utc(y + 1, 4, 31), step: period?.step === "year" ? "auto" : period?.step || "auto" });
+        syncPeriods();
+      });
+      periodsEl.querySelector('[data-pick="year"]').addEventListener("change", (ev) => {
+        setPeriod(yearPeriod(Number(ev.target.value), period?.step === "year" ? "auto" : period?.step || "auto"));
+        syncPeriods();
+      });
+      const fromIn = periodsEl.querySelector('[data-pick="from"]'), toIn = periodsEl.querySelector('[data-pick="to"]');
+      const custom = () => {
+        const a = Date.parse(`${fromIn.value}T00:00:00Z`) / 1000, b = Date.parse(`${toIn.value}T00:00:00Z`) / 1000;
+        if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return;
+        setPeriod({ kind: "range", from: a, to: b, step: period?.step || "auto" }, a);
+        syncPeriods();
+      };
+      fromIn.addEventListener("change", custom);
+      toIn.addEventListener("change", custom);
+      for (const b of periodsEl.querySelectorAll("[data-step]")) {
+        b.addEventListener("click", () => {
+          if (!period) {
+            const base = winterPeriod(t ?? now());
+            setPeriod(base, t);
+          }
+          setStep(b.dataset.step);
+          syncPeriods();
+        });
+      }
+      for (const b of periodsEl.querySelectorAll("[data-speed]")) {
+        b.addEventListener("click", () => { setSpeed(Number(b.dataset.speed)); syncPeriods(); });
+      }
+      syncPeriods();
+    }
+    function syncPeriods() {
+      if (periodsEl.hidden && !periodsEl.childElementCount) return;
+      const pressed = (sel, on) => { for (const b of periodsEl.querySelectorAll(sel)) b.setAttribute("aria-pressed", String(on(b))); };
+      const curWinter = winterPeriod(now());
+      pressed("[data-preset]", (b) => (b.dataset.preset === "latest" ? !period
+        : b.dataset.preset === "this" ? period?.kind === "winter" && period.year === curWinter.year
+          : period?.kind === "winter" && period.year === curWinter.year - 1));
+      pressed("[data-step]", (b) => Boolean(period) && b.dataset.step === period.step);
+      pressed("[data-speed]", (b) => Number(b.dataset.speed) === speed);
+      const w = periodsEl.querySelector('[data-pick="winter"]');
+      if (w && period?.kind === "winter") w.value = String(period.year);
+      const y = periodsEl.querySelector('[data-pick="year"]');
+      if (y && period?.kind === "year") y.value = String(period.year);
+      const note = periodsEl.querySelector(".tbp-note");
+      if (note) {
+        note.textContent = !period ? "Latest plays what the layers have now: the last hours and the forecast, this winter's ice charts, the last three weeks of snow."
+          : `${periodLabel(period)}: ${barInfo.times.length} steps of a ${barInfo.step}${period.step === "auto" ? " (Auto)" : ""}${barInfo.empty ? ". None of the layers on have anything then." : "."}`;
+      }
+    }
+    function setSpeed(v) {
+      speed = SPEEDS.includes(v) ? v : 1;
+      store.set("fw-ov-speed", String(speed));
+      speedBtn.textContent = `${speed === 0.5 ? "½" : speed}×`;
+    }
+
+    const frameMs = () => Math.min(...active().map((e) => e.ov.frame_ms || 500)) / speed;
 
     function tick() {
       clearTimeout(playTimer);
@@ -732,9 +1417,9 @@
       const advance = () => {
         if (!playing) return;
         // Wait for the next frame's tiles, so a slow phone shows every frame, not gaps.
-        const waiting = active().some((e) => !ready(e, frameAt(timesOf(e), next, e.ov.valid_for)));
+        const waiting = active().some((e) => !ready(e, frameOf(e, next).ft));
         // A day drawn on the NAS (the sea ice) may first need its chart downloaded there.
-        const wait = active().some((e) => e.ov.kind === "local" && e.ov.pickable) ? DAY_WAIT : LOAD_WAIT;
+        const wait = active().some((e) => (e.ov.kind === "local" && e.ov.pickable) || histMode(e)) ? DAY_WAIT : LOAD_WAIT;
         if (waiting && performance.now() - started < wait) { playTimer = setTimeout(advance, 100); return; }
         setTime(next);
         tick();
@@ -745,6 +1430,7 @@
     function play() {
       const times = barTimes();
       if (times.length < 2) return;
+      closePeriods();
       playing = true;
       toggle.innerHTML = ICONS.pause;
       toggle.setAttribute("aria-label", "Pause");
@@ -760,7 +1446,17 @@
       toggle.setAttribute("aria-label", "Play");
     }
 
+    // What a layer's own controls (the snow's day, the climate's month) use to move the player.
+    const control = {
+      goTo, live, step: (by) => { pause(); step(by); },
+      get time() { return t; }, get period() { return period; },
+      stepOf: () => barInfo.step, redraw: () => render(),
+    };
+
     toggle.addEventListener("click", () => (playing ? pause() : play()));
+    periodBtn.addEventListener("click", () => (periodsEl.hidden ? openPeriods() : closePeriods()));
+    speedBtn.addEventListener("click", () => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]));
+    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !periodsEl.hidden) closePeriods(); });
     for (const b of bar.querySelectorAll(".tb-step")) {
       b.addEventListener("click", () => { pause(); step(Number(b.dataset.step)); });
     }
@@ -783,6 +1479,10 @@
       if (!e) return;
       e.on = on;
       store.set(key(id), on ? "1" : "0");
+      if (on) e.order = ++onOrder;
+      // The radar or the forecast only have now: switched on while playing the past, the
+      // player comes back to the latest.
+      if (on && period && !isCal(e)) { period = null; t = null; }
       if (on && e.ov.group === "field") {
         // One colour layer at a time, as on Windy.
         for (const other of entries.values()) {
@@ -795,7 +1495,8 @@
       }
       if (!on) {
         hide(e);
-        if (!active().length) { pause(); t = null; }
+        if (!active().length) { pause(); t = null; period = null; closePeriods(); }
+        else if (period && !active().some(isCal)) { period = null; t = null; }
         render();
         scheduleRefresh();
         return;
@@ -841,9 +1542,35 @@
     function extras(e) {
       const box = document.createElement("div");
       box.append(opacityControl(e));
+      if (e.ov.lines) box.append(drawControl(e));
       if (e.ov.pickable) box.append(dayControl(e));
-      const own = renderers[e.ov.id]?.extra?.();
+      const own = renderers[e.ov.id]?.extra?.(control);
       if (own) box.append(own);
+      return box;
+    }
+
+    // Colours or lines, for a layer that can be drawn as labelled lines: Auto shares the
+    // ground (see shareGround), the others say which.
+    function drawControl(e) {
+      const box = document.createElement("div");
+      box.className = "ov-draw";
+      const style = styles[e.ov.id];
+      const auto = style && style.mode !== "colour" && e.want == null && style.by
+        ? `: now ${style.mode === "both" ? `colours the ${style.cut} and draws lines elsewhere` : "drawn as lines"}, as ${entries.get(style.by)?.ov.title || "another layer"} colours the ${style.mode === "both" ? (style.cut === "land" ? "sea" : "land") : e.ov.surface === "all" ? "map" : e.ov.surface}`
+        : "";
+      box.innerHTML = `<div class="ov-draw-row"><span class="small muted">Draw as</span>
+        <div class="segmented" role="group" aria-label="${esc(e.ov.title)} drawn as">
+          <button type="button" data-draw="">Auto</button><button type="button" data-draw="colour">Colours</button><button type="button" data-draw="lines">Lines</button></div></div>
+        <p class="small muted ov-draw-note">${auto ? `Auto${esc(auto)}.` : "Auto: colours, or lines when another layer on colours the same ground."}</p>`;
+      for (const b of box.querySelectorAll("[data-draw]")) {
+        b.setAttribute("aria-pressed", String((e.want || "") === b.dataset.draw));
+        b.addEventListener("click", () => {
+          e.want = b.dataset.draw || null;
+          store.set(key(e.ov.id, "-draw"), e.want || "");
+          render();
+          onChange();
+        });
+      }
       return box;
     }
 
@@ -914,14 +1641,29 @@
 
     // --- the legend and a tap on the map ---
 
+    // The colour scale of each layer colouring the map (the field first; two when land and
+    // sea each have their own), and one line each for those drawn as lines.
     function renderLegend() {
-      const field = shown().find((e) => e.ov.group === "field") || shown().find((e) => renderers[e.ov.id]?.legend);
-      const lg = field && renderers[field.ov.id]?.legend?.();
-      legendEl.hidden = !lg;
-      if (!lg) return;
-      const ticks = lg.ticks.map(([p, v]) => `<span style="left:${p}%">${esc(String(v))}</span>`).join("");
-      const html = `<div class="wx-legend-head"><strong>${esc(field.ov.title)}</strong><span>${esc(lg.unit)}${lg.note ? ` · ${esc(lg.note)}` : ""}</span></div>`
-        + `<div class="wx-legend-bar" style="background:${lg.gradient}"></div><div class="wx-legend-ticks">${ticks}</div>`;
+      const withLegend = shown().filter((e) => renderers[e.ov.id]?.legend && (styles[e.ov.id]?.mode || "colour") !== "hidden"
+        && e.state !== "none");
+      withLegend.sort((a, b) => (a.ov.group === "field" ? -1 : 0) - (b.ov.group === "field" ? -1 : 0));
+      const coloured = withLegend.filter((e) => (styles[e.ov.id]?.mode || "colour") !== "lines").slice(0, 2);
+      const lined = withLegend.filter((e) => styles[e.ov.id]?.mode === "lines" || styles[e.ov.id]?.mode === "both");
+      const parts = [];
+      for (const e of coloured) {
+        const lg = renderers[e.ov.id].legend(styles[e.ov.id]);
+        if (!lg) continue;
+        const cut = styles[e.ov.id]?.cut;
+        const ticks = lg.ticks.map(([p, v]) => `<span style="left:${p}%">${esc(String(v))}</span>`).join("");
+        parts.push(`<div class="wx-legend-block"><div class="wx-legend-head"><strong>${esc(e.ov.title)}${cut ? ` <em>(${cut})</em>` : ""}</strong><span>${esc(lg.unit)}${lg.note ? ` · ${esc(lg.note)}` : ""}</span></div>`
+          + `<div class="wx-legend-bar" style="background:${lg.gradient}"></div><div class="wx-legend-ticks">${ticks}</div></div>`);
+      }
+      for (const e of lined) {
+        const text = renderers[e.ov.id].linesKey?.() || "lines";
+        parts.push(`<div class="wx-legend-lines"><i style="border-color:${esc(e.ov.color || "#fff")}"></i><strong>${esc(e.ov.title)}</strong> <span>${esc(text)}</span></div>`);
+      }
+      legendEl.hidden = !parts.length;
+      const html = parts.join("");
       if (legendEl.innerHTML !== html) legendEl.innerHTML = html;
     }
 
@@ -972,8 +1714,10 @@
     }
 
     load();
-    return { rows, fieldChips, problems, checks, load, setTime, play, pause, setOn, get time() { return t; }, entries };
+    return { rows, fieldChips, problems, checks, load, setTime, play, pause, setOn, goTo, live, setPeriod, control,
+      get time() { return t; }, get period() { return period; }, entries };
   }
 
-  return { union, frameAt, indexAt, startTime, timeLabel, relative, renderers, create };
+  return { union, frameAt, frameState, indexAt, startTime, timeLabel, relative, renderers, create, stepAfter, calendarTimes,
+    autoStep, historyTimes, winterPeriod, yearPeriod, yearsPeriod, periodLabel, stepLabel, dayLabel, shareGround, STEPS };
 });

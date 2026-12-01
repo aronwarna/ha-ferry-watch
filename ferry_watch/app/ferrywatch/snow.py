@@ -1100,6 +1100,72 @@ class SnowHistory:
         return {"times": times, "fields": ["cm", "normal"], "points": points, "values": values,
                 "info": {"keys": keys, "names": names}}
 
+    def _pick(self, key: str, idx: list[int]) -> list[int]:
+        """Days idx of a station's file, each read alone (days years apart)."""
+        out = []
+        try:
+            with open(self._path(key), "rb") as f:
+                for i in idx:
+                    if i < 0:
+                        out.append(MISSING)
+                        continue
+                    f.seek(2 * i)
+                    raw = f.read(2)
+                    out.append(array("h", raw)[0] if len(raw) == 2 else MISSING)
+        except OSError:
+            return [MISSING] * len(idx)
+        return out
+
+    def history(self, days: list[int], step: str = "day") -> dict[str, Any]:
+        """The map layer on any days (UTC day numbers since 1970), for the shared playback
+        through a past winter or the years: each station's depth on the day (a snapshot,
+        whatever the step: snow on the ground then) and the usual depth on that date.
+        Only stations with a reading on one of the days; readings only, nothing filled in."""
+        ds = [date(1970, 1, 1) + timedelta(days=d) for d in days]
+        today = self.today()
+        idx = [day_index(d) if d <= today else -1 for d in ds]
+        good = [i for i in idx if i >= 0]
+        points: list[list[float]] = []
+        keys: list[str] = []
+        names: list[str] = []
+        cols: list[list[tuple[int | None, int | None]]] = []
+        if good:
+            lo, hi = min(good), max(good) + 1
+            wide = hi - lo > 4 * len(good)  # days years apart: read one by one
+            for m in list(self.cat.values()):
+                if m.get("last", -1) < lo or m.get("first", 10 ** 9) >= hi:
+                    continue
+                if wide:
+                    raw = self._pick(m["k"], idx)
+                else:
+                    part = self._slice(m["k"], lo, hi)
+                    raw = [part[i - lo] if i >= 0 else MISSING for i in idx]
+                vals = [None if v == MISSING else v for v in raw]
+                if all(v is None for v in vals):
+                    continue
+                med = self._median(m["k"])
+                meds = [None if med is None or med[dos_of(d)] == MISSING else med[dos_of(d)] for d in ds]
+                points.append([m["lat"], m["lon"]])
+                keys.append(m["k"])
+                names.append(m["n"])
+                cols.append(list(zip(vals, meds)))
+        values = []
+        for j in range(len(days)):
+            row: list[int | None] = []
+            for c in cols:
+                row.extend(c[j])
+            values.append(row)
+        return {"fields": ["cm", "normal"], "points": points, "values": values, "info": {"keys": keys, "names": names}}
+
+    def history_info(self, now: float) -> dict[str, Any]:
+        """What the playback can ask history() for: every day since the first reading."""
+        firsts = [m["first"] for m in self.cat.values() if m.get("first") is not None]
+        start = day_of(min(firsts)) if firsts else date(1959, 7, 1)
+        ts = int(datetime(start.year, start.month, start.day, tzinfo=timezone.utc).timestamp())
+        t = self.today()
+        return {"from": {s: ts for s in ("day", "week", "month", "year")}, "prefer": "day", "what": "snapshot",
+                "to": int(datetime(t.year, t.month, t.day, tzinfo=timezone.utc).timestamp())}
+
     def map_day(self, d: date) -> dict[str, Any]:
         """One day of the map layer, any day since the records began (the panel's day picker)."""
         run = self.map_run(d, 1)
@@ -1119,11 +1185,12 @@ def _abroad(ring: list[float]) -> bool:
     return (lat < 59.75 and 21.3 < lon < 28.5) or (lat < 57.75 and lon < 12.35) or lat < 55.3
 
 
-def land_outline(step: float = 0.002) -> str:
+def land_outline(step: float = 0.002, everywhere: bool = False) -> str:
     """Natural Earth's land (vchart's ne_base.json, 5-40°E 53-75°N) for the map layer to cut
     the snow field to: [[ring, ...], ...] with rings flat [lon, lat, ...] snapped to `step`
     degrees (Natural Earth's own 0.002°; ~0.3 MB of JSON, ~90 kB gzipped). Lakes stay in: snow lies on their
-    ice."""
+    ice. everywhere: the far shores too (Estonia, Russia), for a weather layer sharing the
+    map with the snow or the ice."""
     from .vchart import NE_BASE_FILE
     data = json.loads(NE_BASE_FILE.read_text())
     out = []
@@ -1139,7 +1206,7 @@ def land_outline(step: float = 0.002) -> str:
                     last = pt
             if len(pts) >= 6:
                 rings.append(pts)
-        if rings and not _abroad(rings[0]):
+        if rings and (everywhere or not _abroad(rings[0])):
             out.append(rings)
     del data
     return json.dumps(out, separators=(",", ":"))
@@ -1158,6 +1225,7 @@ def register(registry, snow: SnowHistory) -> None:
 
     registry.register(Overlay(
         id="snow", title="Snow depth", kind="points", points=points, max_age=3 * 3600, refresh=3 * 3600,
+        history=snow.history, history_info=snow.history_info, surface="land", lines=True,
         color="#93c5fd", icon="snow", group="top", opacity=1.0, min_zoom=3, valid_for=86400, frame_ms=700,
         bounds=(55.0, 4.5, 71.3, 31.6), attribution=ATTRIBUTION, season=in_season,
         note="Snow on the ground at FMI, SMHI and MET Norway stations, once a day, against the usual for the date. Tap one for its history.",
