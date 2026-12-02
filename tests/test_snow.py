@@ -320,3 +320,30 @@ def test_history_on_any_days(tmp_path):
     info = s.history_info(0)
     assert info["prefer"] == "day" and info["what"] == "snapshot"
     assert info["from"]["day"] == dn(date(1990, 2, 12)) * 86400 and info["to"] == dn(date(2026, 2, 12)) * 86400
+
+
+def test_map_holds_the_last_reading_while_today_is_not_in(tmp_path):
+    """FMI's daily snow comes in a day later: on the newest days the map shows a station's
+    last reading (at most HOLD_DAYS old) with its age, and says how fresh each source is."""
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=lambda: date(2026, 12, 1))
+    s.cat["fi1"] = {"k": "fi1", "src": "fmi", "id": 1, "n": "Late", "lat": 60.2, "lon": 24.9}
+    s.cat["se2"] = {"k": "se2", "src": "smhi", "id": 2, "n": "On time", "lat": 59.3, "lon": 18.0}
+    s.cat["fi3"] = {"k": "fi3", "src": "fmi", "id": 3, "n": "Stopped", "lat": 61.0, "lon": 25.0}
+    late = {snow.day_index(date(2026, 11, d)): d for d in range(1, 31)}
+    on_time = {snow.day_index(date(2026, 11, d)): 1 for d in range(1, 31)} | {snow.day_index(date(2026, 12, 1)): 4}
+    stopped = {snow.day_index(date(2026, 11, d)): 7 for d in range(1, 26)}
+    for key, days in (("fi1", late), ("se2", on_time), ("fi3", stopped)):
+        s.put(key, days)
+        s._note(key, days)
+    run = s.map_run()
+    assert run["fields"] == ["cm", "normal", "age"]
+    keys = run["info"]["keys"]
+    today, yesterday = run["values"][str(run["times"][-1])], run["values"][str(run["times"][-2])]
+    fi1, se2, fi3 = keys.index("fi1"), keys.index("se2"), keys.index("fi3")
+    assert today[fi1][0] == 30 and today[fi1][2] == 1  # yesterday's reading, a day old
+    assert yesterday[fi1][0] == 30 and yesterday[fi1][2] == 0  # its own
+    assert today[se2][0] == 4 and today[se2][2] == 0
+    assert today[fi3][0] is None  # stopped six days ago: nothing made up
+    assert run["info"]["latest"] == {"fmi": "2026-11-30", "smhi": "2026-12-01"}
+    past = s.map_run(end=date(2026, 11, 20))
+    assert all(row[2] == 0 for frame in past["values"].values() for row in frame)  # only the newest days

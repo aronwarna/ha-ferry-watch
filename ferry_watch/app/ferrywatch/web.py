@@ -38,6 +38,7 @@ from .fleets import FLEET_IDS
 from .tracker import STOP_SPEED
 from .vchart import MIN_Z, WATER_MAX_Z
 
+CARD_LIVE_WAIT = 2.5  # s a card waits for FMI's weather stations before showing without them
 CARD_LIVE_M = 3000  # m: a weather station this close to a snow station counts as the same place
 SAMPLES_KEPT = 10  # chart samples kept in the media folder (newest)
 SAMPLE_NAME = re.compile(r"chart-[0-9.-]+N-[0-9.-]+E-[0-9-]+\.json")
@@ -282,6 +283,7 @@ class Web:
         self._fleet_pushed: dict[int, float] = {}  # mmsi -> when its last position went out
         self._fleet_pending: set[int] = set()
         self._finder = None  # search (find.py), made on first use
+        self._card_live: asyncio.Future | None = None  # the weather stations' refresh a card waits on
         self.app = web.Application(middlewares=[ingress_only, compress_answers], client_max_size=10 * 1024 * 1024)
         r = self.app.router
         r.add_get("/", self.index)
@@ -1627,6 +1629,7 @@ class Web:
         key = request.match_info["key"]
         if not key.isalnum():
             raise web.HTTPNotFound()
+        started = time.monotonic()
         end = None
         if request.query.get("date"):
             try:
@@ -1656,9 +1659,13 @@ class Web:
         live = end is None or (snow or climate).today() - end <= _timedelta(days=1)
         out["live"] = live
         if st and place["src"] == "fmi" and live:
+            # The weather stations' latest values are kept 10 minutes; when they're older the
+            # card doesn't wait long for FMI (the refresh carries on for the next tap).
+            if self._card_live is None or self._card_live.done():
+                self._card_live = asyncio.ensure_future(st.latest())
             try:
-                rows = await asyncio.wait_for(st.latest(), 10)
-            except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
+                rows = await asyncio.wait_for(asyncio.shield(self._card_live), CARD_LIVE_WAIT)
+            except Exception:  # noqa: BLE001 - the card shows without the weather now
                 rows = list(st.stations.values())
             near, near_m = None, CARD_LIVE_M
             for row in rows:
@@ -1670,6 +1677,9 @@ class Web:
             if near and time.time() - near.get("ts", 0) < 3 * 3600:
                 out["now"] = {k: near[k] for k in ("id", "name", "ts", "t", "ws", "wg", "wd", "sea") if k in near}
                 out["now"]["m"] = round(near_m)
+        took = time.monotonic() - started
+        if took > 2:
+            _LOGGER.info("The card for station %s took %.1f s", key, took)
         return web.json_response(out, dumps=lambda o: json.dumps(o, separators=(",", ":")))
 
     # --- trip logbook (the Garmin plotter's tracks) -------------------------------------

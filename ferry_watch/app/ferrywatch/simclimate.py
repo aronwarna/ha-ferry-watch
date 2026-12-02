@@ -89,7 +89,7 @@ def _today() -> date:
 
 def _fmi_daily(p: dict[str, str]) -> str:
     start = date.fromisoformat(p["starttime"][:10])
-    end = min(date.fromisoformat(p["endtime"][:10]), _today())
+    end = min(date.fromisoformat(p["endtime"][:10]), _today() - timedelta(days=1))  # FMI's daily values come in the next day
     if (end - start).days > 100:
         raise ValueError("simulated: too long")
     names = p["parameters"].split(",")

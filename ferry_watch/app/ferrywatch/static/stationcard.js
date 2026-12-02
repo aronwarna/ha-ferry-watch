@@ -100,14 +100,16 @@
     const stats = [];
     if (d.snow) {
       const got = latest(d.snow.cm);
-      let big = "–", sub = "no reading";
+      let big = "–", sub = "no reading", label = "Snow";
       if (got) {
         const [i, v] = got, u = d.snow.usual[i];
         big = v > 0 ? `${v} cm` : "No snow";
         sub = u == null ? "" : v === u ? "as usual" : `${v > u ? "+" : "−"}${Math.abs(v - u)} vs usual`;
-        if (i < days.length - 1) sub = `${utc(days[i]).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })}${sub ? ` · ${sub}` : ""}`;
+        // an earlier day's reading (FMI's come the next day): the day goes in the label,
+        // where there is room, so the comparison below still fits
+        if (i < days.length - 1) label = `Snow, ${utc(days[i]).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })}`;
       }
-      stats.push(stat("snow", "k-snow", "Snow", big, sub, "Snow history"));
+      stats.push(stat("snow", "k-snow", label, big, sub, "Snow history"));
     }
     const t = d.temp;
     let from = "";

@@ -400,7 +400,7 @@
       hide() { layer?.remove(); layer = null; data = null; },
       valueAt(latlng, map) {
         const p = nearest(latlng, map);
-        if (p?.key) setTimeout(() => onStation(p.key), 0);
+        if (p?.key) setTimeout(() => onStation(p.key, [p.lat, p.lon]), 0);
         return null; // the station's climate opens instead of a popup
       },
       linesKey() {
@@ -1043,7 +1043,7 @@
 
     // A tap on a station opens its small card on the map (stationcard.js) when the app
     // gives one, else this view.
-    const renderer = mapRenderer((k) => (tap ? tap(k) : open(k)), api);
+    const renderer = mapRenderer((k, ll) => (tap ? tap(k, ll) : open(k)), api);
     if (globalThis.FerryOverlays) globalThis.FerryOverlays.renderers.climate = renderer;
     return { open, close, isOpen: () => !box.hidden, button, renderer };
   }
