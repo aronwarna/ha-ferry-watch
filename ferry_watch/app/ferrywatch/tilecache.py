@@ -32,7 +32,7 @@ _LOGGER = logging.getLogger(__name__)
 
 MAX_AGE = 30 * 86400
 MAX_BYTES = 300 * 1024 * 1024
-CONCURRENCY = 6
+CONCURRENCY = 6  # fetches at a time, per source: a slow or hanging service (30 s each) never holds up the others
 
 
 def _top(source: str) -> str:
@@ -54,7 +54,7 @@ class TileCache:
         self.max_ages: dict[str, float] = {}
         # Sources whose last fetch failed, with the error; cleared by the next success.
         self.failing: dict[str, str] = {}
-        self._limit = asyncio.Semaphore(CONCURRENCY)
+        self._limits: dict[str, asyncio.Semaphore] = {}  # by top folder (the source)
         self._pending: dict[Path, asyncio.Future] = {}
 
     def path(self, source: str, z: int, x: int, y: int) -> Path:
@@ -104,7 +104,7 @@ class TileCache:
 
     async def _fetch(self, source: str, path: Path, url: str, transform=None) -> Path | None:
         try:
-            async with self._limit, self.session.get(
+            async with self._limits.setdefault(_top(source), asyncio.Semaphore(CONCURRENCY)), self.session.get(
                 url, headers={"User-Agent": USER_AGENT}, timeout=aiohttp.ClientTimeout(total=30)
             ) as resp:
                 if resp.status in (400, 404):

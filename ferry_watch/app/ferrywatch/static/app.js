@@ -38,30 +38,52 @@
     // covered the controls at the bottom (ben, Dec 2026). Home Assistant's own page knows
     // them (its --safe-area-inset-*, set by the app), and the panel is served from the same
     // address, so they are measured there and only what covers this frame is kept.
+    // Settings › Display can set it by hand on a phone where this guesses wrong.
+    const pick = document.getElementById("safe-bottom");
+    const choice = () => store.get("fw-safe-b") || "auto";
+    let measured = 0;
     const measure = () => {
-      let host, frame;
+      const root = document.documentElement.style;
+      const set = () => {
+        const c = choice();
+        root.setProperty("--host-safe-b", `${c === "auto" ? measured : Number(c) || 0}px`);
+        const auto = pick?.querySelector('option[value="auto"]');
+        if (auto) auto.textContent = measured ? `Auto (${measured} px)` : "Auto (none found)";
+      };
       try {
-        host = window.parent;
-        frame = window.frameElement;
-        if (!frame || !host || host === window) return;
+        const host = window.parent;
+        const frame = window.frameElement;
+        if (!frame || !host || host === window) { set(); return; }
         const doc = host.document;
-        const probe = doc.createElement("div");
+        // Home Assistant may set its variables on its app element rather than the page:
+        // asked at the page, inside <home-assistant> and inside its main view.
+        const ha = doc.querySelector("home-assistant");
+        const main = ha?.shadowRoot?.querySelector("home-assistant-main");
+        const spots = [doc.body, ha?.shadowRoot, main?.shadowRoot].filter(Boolean);
         const inset = (side) => `max(var(--safe-area-inset-${side}, 0px), var(--app-safe-area-inset-${side}, 0px), env(safe-area-inset-${side}, 0px))`;
-        probe.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;"
-          + `padding-top:${inset("top")};padding-bottom:${inset("bottom")};`;
-        doc.body.append(probe);
-        const cs = host.getComputedStyle(probe);
-        const top = parseFloat(cs.paddingTop) || 0, bottom = parseFloat(cs.paddingBottom) || 0;
-        probe.remove();
+        let top = 0, bottom = 0;
+        for (const spot of spots) {
+          const probe = doc.createElement("div");
+          probe.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;"
+            + `padding-top:${inset("top")};padding-bottom:${inset("bottom")};`;
+          spot.append(probe);
+          const cs = host.getComputedStyle(probe);
+          top = Math.max(top, parseFloat(cs.paddingTop) || 0);
+          bottom = Math.max(bottom, parseFloat(cs.paddingBottom) || 0);
+          probe.remove();
+        }
+        // Only the part of the bars over this frame (Home Assistant may keep it clear already).
         const r = frame.getBoundingClientRect();
         const vh = host.visualViewport?.height || host.innerHeight;
-        const b = Math.max(0, Math.min(bottom, r.bottom - (vh - bottom)));
-        const t = Math.max(0, Math.min(top, top - r.top));
-        const root = document.documentElement.style;
-        root.setProperty("--host-safe-b", `${Math.round(b)}px`);
-        root.setProperty("--host-safe-t", `${Math.round(t)}px`);
+        measured = Math.round(Math.max(0, Math.min(bottom, r.bottom - (vh - bottom))));
+        root.setProperty("--host-safe-t", `${Math.round(Math.max(0, Math.min(top, top - r.top)))}px`);
       } catch { /* not inside Home Assistant's page (or another address): env() alone */ }
+      set();
     };
+    if (pick) {
+      pick.value = choice();
+      pick.addEventListener("change", () => { store.set("fw-safe-b", pick.value); measure(); });
+    }
     measure();
     window.addEventListener("resize", measure);
     window.addEventListener("orientationchange", () => setTimeout(measure, 300));

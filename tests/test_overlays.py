@@ -463,3 +463,24 @@ def test_history_endpoint(tmp_path):
             await client.close()
 
     asyncio.run(main())
+
+
+def test_warm_fetches_a_tiles_other_frames(tmp_path):
+    """The radar's tiles: one asked for has the same tile of the hour's other frames fetched
+    in the background, so playing doesn't wait at each frame; a failing service isn't."""
+    times = [T0 - 600, T0 - 300, T0]
+    overlays, _ = make(tmp_path, times, warm=True)
+    o = overlays.registry["test-rain"]
+
+    async def run():
+        assert await overlays.tile("test-rain", T0, 7, 72, 37)
+        await overlays._warm_task
+        assert all(overlays.cache.path(f"test-rain/{t}", 7, 72, 37).exists() for t in times)
+        overlays.cache.failing["test-rain"] = "down"
+        assert await overlays.tile("test-rain", T0 - 300, 7, 73, 37)  # this one is fetched (and the error cleared)
+        assert not overlays.cache.failing
+        overlays.cache.failing["test-rain"] = "down"
+        overlays._warm(o, 7, 74, 37)
+        await overlays._warm_task
+        assert not overlays.cache.path(f"test-rain/{T0}", 7, 74, 37).exists()
+    asyncio.run(run())

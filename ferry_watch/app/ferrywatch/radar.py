@@ -310,7 +310,7 @@ class Nowcast:
 def overlay(**changes: Any) -> Overlay:
     kw: dict[str, Any] = dict(
         id=ID, title="Rain radar", kind="tiles", url=tile_url(STYLE_WINTER), times=_fallback,
-        max_age=6 * 3600, refresh=STEP, frame_ms=500, opacity=0.7, color="#2563eb",
+        max_age=6 * 3600, refresh=STEP, frame_ms=500, opacity=0.7, color="#2563eb", warm=True,
         min_zoom=4, max_zoom=8, bounds=BOUNDS, valid_for=2 * STEP, attribution=ATTRIBUTION,
         note="FMI's radar for the last hour in 5-minute frames, then two hours ahead: the newest picture moved on "
              "the way the rain has been moving, fainter the further ahead. Showers that form or die aren't "

@@ -406,6 +406,18 @@
           </label>
           <p class="small muted note">A card for each of your ferries along the bottom of the map (speed, heading, the next pass of Porkkala). Off, the map stays clear: tap a ferry on the map or find it in the Ships tab.</p>
         </div>
+        <div class="fleet">
+          <label class="fleet-head">
+            <span class="grow strong">Room for the phone's buttons</span>
+            <select id="safe-bottom" class="small" aria-label="Room for the phone's buttons">
+              <option value="auto">Auto</option>
+              <option value="0">None</option>
+              <option value="24">Small</option>
+              <option value="48">Large</option>
+            </select>
+          </label>
+          <p class="small muted note" id="safe-bottom-note">Space kept free along the bottom so the phone's own buttons (back, home) don't cover the map's. Auto asks Home Assistant; pick Large if they still do. Kept for this phone only.</p>
+        </div>
       </section>
       <section class="group">
         <h3>Troubleshooting</h3>

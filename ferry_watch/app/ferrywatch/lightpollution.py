@@ -24,6 +24,7 @@ import math
 import mmap
 import os
 import struct
+import sys
 import time
 from array import array
 from itertools import accumulate
@@ -149,6 +150,20 @@ class Atlas:
                         f.write(a[N * r: N * r + N].tobytes())
                 del decoded
 
+    def window(self, rows: list[int], c0: int, step: int, count: int) -> bytes:
+        """The values of some rows (in that order), from column c0 every `step` columns,
+        `count` of them; past the grid's east edge its last column stands in."""
+        mv = memoryview(self._mm).cast("H")
+        out = bytearray()
+        last = c0 + step * (count - 1)
+        for r in rows:
+            row = mv[r * COLS: (r + 1) * COLS]
+            got = row[c0: min(last, COLS - 1) + 1: step].tobytes()
+            short = count - len(got) // 2
+            out += got + row[COLS - 1: COLS].tobytes() * short
+        mv.release()
+        return bytes(out)
+
     def raw(self, row: int, col: int) -> int:
         if not (0 <= row < ROWS and 0 <= col < COLS) or self._mm is None:
             return NONE
@@ -214,37 +229,70 @@ def palette() -> list[tuple[int, int, int, int]]:
 
 
 def draw_tile(atlas: Atlas, z: int, x: int, y: int, size: int = 256) -> bytes | None:
+    """One map tile: the grid read between its four values around each pixel and coloured by
+    palette(). Done with Pillow's own resampling and lookups: a pixel at a time in Python
+    took most of a second a tile (more on the NAS, holding up the app meanwhile).
+    Zoomed out, every so many grid values are read (one about every pixel)."""
     from PIL import Image  # lazy: Pillow only when tiles are made
 
     s, w, n, e = tile_bounds(z, x, y)
     if n < SOUTH or s > SOUTH + ROWS / RES or e < WEST or w > WEST + COLS / RES:
         return None
-    pal = palette()
-    last = len(pal) - 1
-    px = bytearray(size * size * 4)
     world = 2 ** z * size
-    cols = [((x * size + c + 0.5) / world * 360 - 180 - WEST) * RES - 0.5 for c in range(size)]
-    any_value = False
-    for r in range(size):
-        merc = math.pi * (1 - 2 * (y * size + r + 0.5) / world)
-        lat = math.degrees(math.atan(math.sinh(merc)))
-        gy = (lat - SOUTH) * RES - 0.5
-        r0 = math.floor(gy)
-        fy = gy - r0
-        o = r * size * 4
-        for c, gx in enumerate(cols):
-            c0 = math.floor(gx)
-            fx = gx - c0
-            a, b = atlas.raw(r0, c0), atlas.raw(r0, c0 + 1)
-            d, f = atlas.raw(r0 + 1, c0), atlas.raw(r0 + 1, c0 + 1)
-            if NONE in (a, b, d, f):
-                continue
-            v = (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + f * fx) * fy
-            px[o + 4 * c: o + 4 * c + 4] = bytes(pal[min(last, int(v + 0.5))])
-            any_value = True
-    if not any_value:
+
+    def gx(xe: float) -> float:  # grid column at a tile x (pixel edges at whole numbers)
+        return ((x * size + xe) / world * 360 - 180 - WEST) * RES - 0.5
+
+    def gy(ye: float) -> float:  # grid row (south first) at a tile y
+        merc = math.pi * (1 - 2 * (y * size + ye) / world)
+        return (math.degrees(math.atan(math.sinh(merc))) - SOUTH) * RES - 0.5
+
+    # The pixels with all four values around them (none past the grid's edge).
+    cols = [c for c in range(size) if 0 <= gx(c + 0.5) < COLS - 1]
+    rows = [r for r in range(size) if 0 <= gy(r + 0.5) < ROWS - 1]
+    if not cols or not rows:
         return None
-    img = Image.frombytes("RGBA", (size, size), bytes(px))
+    ca, cb, ra, rb = cols[0], cols[-1], rows[0], rows[-1]
+    # The grid's part under them, every `step` values, as a picture with north at the top.
+    span_c = gx(cb + 0.5) - gx(ca + 0.5)
+    span_r = gy(ra + 0.5) - gy(rb + 0.5)
+    step = max(1, int(min(span_c / max(1, cb - ca), span_r / max(1, rb - ra))))
+    g_c0 = math.floor(gx(ca + 0.5))
+    g_r0 = math.floor(gy(rb + 0.5))  # southmost row needed
+    n_c = int((math.floor(gx(cb + 0.5)) + 1 - g_c0) / step) + 2
+    n_r = int((math.floor(gy(ra + 0.5)) + 1 - g_r0) / step) + 2
+    grid_rows = [min(ROWS - 1, g_r0 + step * k) for k in range(n_r)][::-1]  # north first
+    raw = atlas.window(grid_rows, g_c0, step, n_c)
+    mode = "I;16" if sys.byteorder == "little" else "I;16B"
+    src = Image.frombuffer("I;16", (n_c, n_r), raw, "raw", mode, 0, 1).convert("F")
+    top = g_r0 + step * (n_r - 1)  # the grid row of the picture's first row
+
+    def u(xe: float) -> float:  # picture x (Pillow's: a value's middle at .5)
+        return (gx(xe) - g_c0) / step + 0.5
+
+    def v(ye: float) -> float:
+        return (top - gy(ye)) / step + 0.5
+
+    # Rows a few at a time: across, the map is straight on the grid; down, very nearly.
+    W, H = cb - ca + 1, rb - ra + 1
+    mesh = []
+    for r0 in range(0, H, 8):
+        r1 = min(H, r0 + 8)
+        y0, y1 = ra + r0, ra + r1
+        x0, x1 = u(ca), u(cb + 1)
+        mesh.append(((0, r0, W, r1), (x0, v(y0), x0, v(y1), x1, v(y1), x1, v(y0))))
+    val = src.transform((W, H), Image.MESH, mesh, resample=Image.BILINEAR)
+    val = val.point(lambda q: q + 0.5).convert("I")  # rounded
+    pal = palette()
+    flat = [bytes(c for rgba in part for c in rgba) for part in (pal[:256], pal[256:512])]
+    flat = [f + bytes(1024 - len(f)) for f in flat]
+    low = val.convert("L")  # 0-255 (more: 255)
+    high = val.point(lambda q: q - 256).convert("L")  # 256-511 (more: the last colour)
+    use_high = val.point(lambda q: (q - 255) * 255).convert("L")
+    low.putpalette(flat[0], "RGBA")
+    high.putpalette(flat[1], "RGBA")
+    img = Image.new("RGBA", (size, size))
+    img.paste(Image.composite(high.convert("RGBA"), low.convert("RGBA"), use_high), (ca, ra))
     out = io.BytesIO()
     img.save(out, "PNG", optimize=False, compress_level=6)
     return out.getvalue()

@@ -331,6 +331,7 @@ class Web:
         r.add_get("/api/mapcovers", self.mapcovers)
         r.add_get("/api/mapsave", self.mapsave_status)
         r.add_post("/api/mapsave/plan", self.mapsave_plan)
+        r.add_post("/api/mapsave/here", self.mapsave_here)
         r.add_post("/api/mapsave", self.mapsave_start)
         r.add_delete("/api/mapsave", self.mapsave_stop)
         r.add_post("/api/mapsave/limit", self.mapsave_limit)
@@ -744,6 +745,11 @@ class Web:
     async def mapsave_plan(self, request: web.Request) -> web.Response:
         box, layers, zmax, _ = await self._save_args(request)
         return web.json_response(await asyncio.to_thread(self.fw.maps.save_plan, box, layers, zmax))
+
+    async def mapsave_here(self, request: web.Request) -> web.Response:
+        """How much of the view the NAS keeps for the photos or maps shown (zmax: the map's zoom)."""
+        box, layers, zmax, _ = await self._save_args(request)
+        return web.json_response(await asyncio.to_thread(self.fw.maps.kept_here, box, layers, zmax))
 
     async def mapsave_start(self, request: web.Request) -> web.Response:
         box, layers, zmax, title = await self._save_args(request)
