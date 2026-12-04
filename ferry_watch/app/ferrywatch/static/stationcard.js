@@ -7,8 +7,9 @@
 (function () {
   "use strict";
 
-  const W = 268, H = 78; // the week's graph, in CSS px
-  const PAD_L = 2, PAD_R = 24, BASE = H - 13; // right: the last day's high and low; bottom: day letters
+  const W = 268, H = 100; // the week's graph, in CSS px
+  // left: the scale's values; right: the last day's high and low; bottom: day names
+  const PAD_L = 30, PAD_R = 26, BASE = H - 13, TOP = 8;
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const SRC = { fmi: "FMI", smhi: "SMHI", met: "MET Norway" };
   const DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
@@ -22,28 +23,50 @@
     return null;
   }
 
-  /* One graph for the week: the day's low to high temperature as a shaded band (warm
-     above 0 °C, cold below, 0 °C dotted, the last low and high written at the right), rain
-     (and snowfall as water) as bars, and snow depth as a line, the bars and the line each
-     on their own scale from the bottom. */
+  // Round values for a scale from a to b: about three, on a 1-2-5 step.
+  function ticks(a, b, want = 3) {
+    const raw = (b - a) / want, mag = 10 ** Math.floor(Math.log10(raw || 1));
+    const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) || 10 * mag;
+    const out = [];
+    for (let v = Math.ceil(a / step) * step; v <= b + 1e-9; v += step) out.push(Math.round(v * 1e6) / 1e6);
+    return out;
+  }
+
+  /* One graph for the week, with its scale written on it (ben, Dec 2026: "no markings on
+     the graph"): the day's low to high temperature as a shaded band (warm above 0 °C, cold
+     below, 0 °C dotted), its scale in degrees at the left with faint lines across, the last
+     low and high at the right; rain (and snowfall as water) as bars with their mm on top;
+     snow depth as a line, its cm at the first and last day and at its deepest (and as the
+     scale at the left when the station measures nothing else). */
   let clipN = 0;
   function graph(days, snow, t, today) {
     const n = days.length, cw = (W - PAD_L - PAD_R) / n, xc = (i) => PAD_L + i * cw + cw / 2;
-    const top = 5, room = BASE - top;
-    let out = `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${BASE + 0.5}" y2="${BASE + 0.5}" class="g-base"/>`;
+    const room = BASE - TOP;
+    let grid = "", out = `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${BASE + 0.5}" y2="${BASE + 0.5}" class="g-base"/>`;
     const cm = snow?.cm || [], rain = t?.r || [];
+    const hi = t?.tx || [], lo = t?.tn || [];
+    const all = [...hi, ...lo].filter((v) => v != null);
+    const snowVals = cm.filter((v) => v != null);
+    const axis = (v, y, text, zero = false) => {
+      grid += `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${f1(y)}" y2="${f1(y)}" class="g-grid${zero && v === 0 ? " g-grid0" : ""}"/>`
+        + `<text x="${PAD_L - 4}" y="${f1(y + 3.2)}" class="g-ax">${text}</text>`;
+    };
+    // rain: bars from the bottom, their mm written over them (not under the snow's own label)
+    const snowLast = latest(cm)?.[0] ?? -1;
+    let rainText = ""; // drawn last, over the band and the snow line
     const rainTop = Math.max(8, ...rain.filter((v) => v != null));
     rain.forEach((r, i) => {
       if (r == null || r <= 0) return;
       const h = Math.max(1.5, (r / rainTop) * room * 0.42), w = Math.max(4, cw * 0.34);
       out += `<rect x="${f1(xc(i) - w / 2)}" y="${f1(BASE - h)}" width="${f1(w)}" height="${f1(h)}" rx="1.5" class="g-rain"/>`;
+      if (r >= 0.5 && i !== snowLast) rainText += `<text x="${f1(xc(i))}" y="${f1(BASE - h - 2.5)}" class="g-val g-rain-t">${num(r, r < 10 ? 1 : 0)}</text>`;
     });
-    const hi = t?.tx || [], lo = t?.tn || [];
-    const all = [...hi, ...lo].filter((v) => v != null);
     if (all.length) {
       let a = Math.min(...all), b = Math.max(...all);
       if (b - a < 6) { const m = (a + b) / 2; a = m - 3; b = m + 3; }
-      const y = (v) => top + ((b - v) / (b - a)) * (room - 4);
+      const y = (v) => TOP + ((b - v) / (b - a)) * (room - 4);
+      const tk = ticks(a, b);
+      tk.forEach((v) => axis(v, y(v), `${num(v)}°`, true));
       // the band, in pieces where a day has both its low and its high
       let band = "", edgeHi = "", edgeLo = "", run = [];
       const flush = () => {
@@ -59,12 +82,12 @@
         else flush();
       }
       flush();
-      const z = Math.min(BASE, Math.max(top, y(0))), id = `scg${++clipN}`;
+      const z = Math.min(BASE, Math.max(TOP, y(0))), id = `scg${++clipN}`;
       out += `<defs><clipPath id="${id}w"><rect x="0" y="0" width="${W}" height="${f1(z)}"/></clipPath>` +
         `<clipPath id="${id}c"><rect x="0" y="${f1(z)}" width="${W}" height="${f1(H - z)}"/></clipPath></defs>`;
       out += `<g clip-path="url(#${id}w)"><path d="${band}" class="g-band g-warm"/><path d="${edgeHi}" class="g-edge g-warm-e"/><path d="${edgeLo}" class="g-edge g-warm-e"/></g>`;
       out += `<g clip-path="url(#${id}c)"><path d="${band}" class="g-band g-cold"/><path d="${edgeHi}" class="g-edge g-cold-e"/><path d="${edgeLo}" class="g-edge g-cold-e"/></g>`;
-      if (a < 0 && b > 0) out += `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${f1(y(0))}" y2="${f1(y(0))}" class="g-zero"/>`;
+      if (a < 0 && b > 0 && !tk.includes(0)) out += `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${f1(y(0))}" y2="${f1(y(0))}" class="g-zero"/>`;
       // the last measured high and low at the right edge
       const lh = latest(hi), ll = latest(lo);
       let yh = lh ? y(lh[1]) : null, yl = ll ? y(ll[1]) : null;
@@ -73,24 +96,48 @@
       if (lh) out += `<text x="${W - PAD_R + 4}" y="${f1(yh + 3.5)}" class="g-lbl ${cls(lh[1])}">${num(lh[1])}°</text>`;
       if (ll) out += `<text x="${W - PAD_R + 4}" y="${f1(yl + 3.5)}" class="g-lbl ${cls(ll[1])}">${num(ll[1])}°</text>`;
     }
-    if (cm.some((v) => v != null)) {
-      const snowTop = Math.max(10, ...cm.filter((v) => v != null));
-      const ys = (v) => BASE - 1 - (v / snowTop) * room * (all.length ? 0.72 : 0.85);
-      let d = "", dots = "";
+    if (snowVals.length) {
+      const alone = !all.length; // nothing else measured: the snow has the scale at the left
+      const snowTop = Math.max(10, ...snowVals);
+      const share = alone ? 0.85 : 0.72;
+      const ys = (v) => BASE - 1 - (v / snowTop) * room * share;
+      if (alone) {
+        const tk = ticks(0, snowTop / share, 4);
+        tk.filter((v) => ys(v) >= TOP - 1).forEach((v, k, list) => axis(v, ys(v), `${num(v)}${k === list.length - 1 ? " cm" : ""}`));
+      }
+      let d = "", dots = "", labels = "";
       cm.forEach((v, i) => {
         if (v == null) return;
         d += `${d && cm[i - 1] != null ? "L" : "M"}${f1(xc(i))},${f1(ys(v))}`;
         dots += `<circle cx="${f1(xc(i))}" cy="${f1(ys(v))}" r="2.1" class="g-snow-d"/>`;
       });
-      out += `<path d="${d}" class="g-snow"/>${dots}`;
+      // its cm at the first and last day and at its deepest (each once, kept apart); with
+      // the temperature and rain on the graph too, at the last day only (less to read)
+      const idx = cm.map((v, i) => (v == null ? -1 : i)).filter((i) => i >= 0);
+      const deepest = idx.reduce((m, i) => (cm[i] > cm[m] ? i : m), idx[0]);
+      const marks = alone ? [...new Set([idx[0], deepest, idx[idx.length - 1]])].sort((p, q) => p - q) : [idx[idx.length - 1]];
+      let lastX = -99;
+      for (const i of marks) {
+        const x = xc(i);
+        if (x - lastX < 22 || (!alone && !cm[i])) continue; // (no snow under the band: nothing to say)
+        lastX = x;
+        const anchor = i === idx[idx.length - 1] && (marks.length > 1 || !alone) ? "end" : i === idx[0] && marks.length > 1 ? "start" : "middle";
+        const dx = anchor === "end" ? 4 : anchor === "start" ? -4 : 0;
+        labels += `<text x="${f1(x + dx)}" y="${f1(ys(cm[i]) - 5)}" class="g-val g-snow-t" text-anchor="${anchor}">${num(cm[i])}${alone ? "" : " cm"}</text>`;
+      }
+      out += `<path d="${d}" class="g-snow"/>${dots}${labels}`;
+    } else if (!all.length && rain.some((v) => v != null)) {
+      // rain alone: its scale at the left
+      ticks(0, rainTop * 0.42 / 0.42).forEach((v, k, list) => axis(v, BASE - (v / rainTop) * room * 0.42, `${num(v)}${k === list.length - 1 ? " mm" : ""}`));
     }
-    // day letters under the graph; the last day (today) in bold
+    out += rainText;
+    // day names under the graph; the last day (today) in bold
     days.forEach((iso, i) => {
       const last = i === n - 1;
       const label = last && today ? "Today" : utc(iso).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" }).slice(0, 2);
       out += `<text x="${f1(xc(i))}" y="${H - 2}" class="g-day${last ? " g-last" : ""}">${label}</text>`;
     });
-    return `<svg class="sc-graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${out}</svg>`;
+    return `<svg class="sc-graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${grid}${out}</svg>`;
   }
 
   function html(d) {
@@ -169,18 +216,28 @@
      or null for today; openSnow(key) / openClimate(key): the big views. */
   function create({ api, map, day = () => null, openSnow, openClimate }) {
     let popup = null, asked = 0;
+    // Cards seen in the last few minutes open at once when tapped again.
+    const kept = new Map(); // "key|date" -> [ms, card]
+    const KEEP_MS = 5 * 60 * 1000;
 
-    async function show(key, latlng = null) {
+    async function show(key, latlng = null, name = "") {
       const mine = ++asked;
       const date = day();
-      if (latlng) {
+      const ck = `${key}|${date || ""}`;
+      const hit = kept.get(ck);
+      if (latlng && !(hit && Date.now() - hit[0] < KEEP_MS)) {
         popup?.remove();
         popup = L.popup({ className: "wx-popup station-card", maxWidth: 320, minWidth: 260, autoPanPadding: [16, 60] })
-          .setLatLng(latlng).setContent(`<div class="sc sc-wait">Loading…</div>`).openOn(map);
+          .setLatLng(latlng).setContent(`<div class="sc sc-wait">${name ? `<strong>${esc(name)}</strong>` : ""}<span class="sc-loading"><i></i>Loading the week…</span></div>`).openOn(map);
       }
       let d;
       try {
-        d = await api(`api/card/${encodeURIComponent(key)}${date ? `?date=${date}` : ""}`);
+        if (hit && Date.now() - hit[0] < KEEP_MS) d = structuredClone(hit[1]);
+        else {
+          d = await api(`api/card/${encodeURIComponent(key)}${date ? `?date=${date}` : ""}`);
+          kept.set(ck, [Date.now(), structuredClone(d)]);
+          if (kept.size > 40) kept.delete(kept.keys().next().value);
+        }
       } catch {
         if (mine !== asked) return;
         if (popup) popup.setContent(`<div class="sc sc-wait">Could not load this station.</div>`);

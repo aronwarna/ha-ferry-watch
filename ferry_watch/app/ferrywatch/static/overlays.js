@@ -317,6 +317,7 @@
   const ICON_OF = { "rain-radar": "radar", "sea-ice": "ice", "ice-chart": "ice", wind: "wind" };
 
   const LOAD_WAIT = 4000; // ms playing waits at most for the next frame's tiles
+  const AHEAD_FRAMES = 3; // frames loading out of sight while playing (a day drawn on the NAS: 1)
   const DAY_WAIT = 15000; // the same for a day layer drawn on the NAS
   const LAST_HOLD = 1200; // ms the last frame stays up before playing starts over
   const MIN_REFRESH = 60; // s between time list refreshes while an overlay is on
@@ -383,7 +384,7 @@
     let tucked = store.get("fw-tucked") === "1";
     function renderTuck() {
       document.body.classList.toggle("bottom-tucked", tucked);
-      const barOn = !bar.hidden, stripOn = Boolean(strip && !strip.hidden);
+      const barOn = !bar.hidden, stripOn = Boolean(strip && !strip.hidden && !document.body.classList.contains("no-strip"));
       stripTuck.hidden = tucked || barOn || !stripOn;
       peek.hidden = !tucked || !(barOn || stripOn);
       const label = barOn ? clockEl.textContent : "Ships";
@@ -400,6 +401,7 @@
     bar.querySelector(".tb-tuck").addEventListener("click", () => setTucked(true));
     stripTuck.addEventListener("click", () => setTucked(true));
     peek.addEventListener("click", () => setTucked(false));
+    window.addEventListener("fw-strip", renderTuck);  // the ferry cards switched on or off
     renderTuck();
     const toggle = bar.querySelector(".player-toggle");
     const range = bar.querySelector(".player-range");
@@ -752,7 +754,8 @@
       }
     }
 
-    function showTiles(e, ft, nextFt, held = false) {
+    // ahead: the frames coming next while playing, which load out of sight.
+    function showTiles(e, ft, ahead = [], held = false) {
       if (ft == null) { trim(e, []); e.current = e.visible = null; return; }
       const layer = frameLayer(e, ft);
       e.current = ft;
@@ -764,12 +767,12 @@
         layer.setOpacity(e.opacity);
         for (const [other, l] of e.frames) if (other !== ft) l.setOpacity(0);
         e.visible = ft;
-        trim(e, [ft, nextFt]);
+        trim(e, [ft, ...ahead]);
       };
       if (e.visible === ft || !layer.isLoading()) reveal();
       else layer.once("load", reveal);
-      if (nextFt != null && nextFt !== ft) frameLayer(e, nextFt); // loads out of sight
-      trim(e, [ft, nextFt, e.visible]);
+      for (const a of ahead) if (a !== ft) frameLayer(e, a); // loads out of sight
+      trim(e, [ft, ...ahead, e.visible]);
     }
 
     function pointsData(e, ft) {
@@ -1056,20 +1059,30 @@
       styles = shareGround(shown().filter((e) => e.ov.surface).map((e) => ({
         id: e.ov.id, surface: e.ov.surface, lines: e.ov.lines, want: e.want, order: e.order,
       })));
-      // The next frame loads out of sight only while playing: a paused bar (an algae
-      // summer shown at its last day) doesn't fetch and draw a second, unseen map.
+      // The next frames load out of sight only while playing: a paused bar (an algae
+      // summer shown at its last day) doesn't fetch and draw a second, unseen map. A few
+      // frames ahead, so one slow fetch (the radar's come from FMI through the NAS) doesn't
+      // halt the play at every frame of the first round.
       const next = playing && times.length ? nextTime(times) : null;
+      const ahead = [];
+      if (next != null) {
+        const i = indexAt(times, t);
+        for (let k = 1; k <= Math.min(AHEAD_FRAMES, times.length - 1); k++) ahead.push(times[(i + k) % times.length]);
+      }
       for (const e of entries.values()) {
         if (!e.on || !e.ov.times?.length) { hide(e); continue; }
         const f = frameOf(e, t);
         const nft = e.ov.static || next == null ? null : frameOf(e, next).ft;
+        // Tiles only: a points layer keeps one answer ahead (they come whole and quick).
+        const afts = e.ov.static || e.ov.kind === "points" ? [] : [...new Set(ahead.map((tt) => frameOf(e, tt).ft))]
+          .filter((x) => x != null && x !== f.ft).slice(0, e.ov.kind === "local" ? 1 : AHEAD_FRAMES);
         e.state = f.state;
         e.ft = f.ft;
         // A picker's day follows the bar.
         if (e.ov.pickable && !e.ov.static && f.ft != null && e.pick !== f.ft) { e.pick = f.ft; dayStatus(e); }
-        if ((styles[e.ov.id] || {}).mode === "hidden" && e.ov.kind !== "points") { showTiles(e, null, null); continue; }
+        if ((styles[e.ov.id] || {}).mode === "hidden" && e.ov.kind !== "points") { showTiles(e, null); continue; }
         if (e.ov.kind === "points") showPoints(e, f.ft, nft, f);
-        else showTiles(e, f.ft, nft, f.state === "held");
+        else showTiles(e, f.ft, afts, f.state === "held");
       }
       renderBar(times);
       renderLegend();

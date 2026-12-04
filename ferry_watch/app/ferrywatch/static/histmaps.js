@@ -64,6 +64,7 @@
     let entries = [];          // what there is here, oldest first: {key, year, to, rows}
     let others = { photo: 0, map: 0 };
     let current = null;
+    let keptTimer = 0, keptSeq = 0;  // the "On the NAS" note (checkKept)
     let swipeX = 0.5;
     let coversRev = -1;
     let coversWanted = -1;     // the newest coverage there is; fetched only once Historic is opened
@@ -136,6 +137,7 @@
           <button type="button" data-kind="map">Old maps<span class="hb-count"></span></button>
         </div>
         <span class="hb-busy small muted" hidden>Finding edges…</span>
+        <button type="button" class="hb-kept" hidden title="Whether this view's old pictures are kept on the NAS (they then show even if the service is slow or down)"></button>
       </div>
       <div class="hb-main">
         <div class="hb-head">
@@ -315,6 +317,7 @@
         p.textContent = st.error ? `Stopped: ${st.error}` : st.stopped ? `Stopped after ${fmtN(st.done)} tiles; what was saved stays.`
           : `Saved ${fmtN(st.done - st.failed)} tiles (${Math.round(st.bytes / 1e6)} MB)${st.failed ? `, ${fmtN(st.failed)} couldn't be fetched` : ""}. They now show even if the service is down.`;
         setTimeout(plan, 6000);
+        checkKept(0);
       } else {
         plan();
       }
@@ -758,7 +761,7 @@
       return [...entry.rows].sort((a, b) => area(b) - area(a)).map((r, i) => {
         const tone = enhance && r.group === "photo" ? tones.get(r.id) : null;
         const opts = {
-          zIndex: i + 1, pane: paneName, minZoom: 0, maxZoom: 20, minNativeZoom: r.min_zoom, maxNativeZoom: r.max_zoom,
+          zIndex: i + 1, pane: paneName, minZoom: 0, maxZoom: 20, minNativeZoom: r.min_zoom, maxNativeZoom: r.best_zoom ?? r.max_zoom,
           bounds: boxBounds(r.box), opacity: alpha, attribution: r.attribution, className: "hist-tile",
         };
         const url = `api/maptile/${encodeURIComponent(r.id)}/{z}/{x}/{y}.png`;
@@ -812,7 +815,44 @@
       }
       drawEdges();
       clip();
+      checkKept();
     }
+
+    // Whether the NAS keeps this view's pictures of the year shown, at the zoom they are
+    // seen at (ben, Dec 2026: "does it show if an area is stored on the NAS?"): kept ones
+    // show at once and even when the service is down; the rest come from the service.
+    function checkKept(delay = 700) {
+      clearTimeout(keptTimer);
+      keptTimer = setTimeout(async () => {
+        const el = $b(".hb-kept");
+        const rows = current ? current.rows.filter((r) => r.group === "photo" || r.group === "map") : [];
+        const z = Math.round(map.getZoom());
+        if (!active || !rows.length || z < 8) { el.hidden = true; return; }
+        const seq = ++keptSeq;
+        try {
+          const r = await post("api/mapsave/here", { box: saveBox(), layers: rows.map((x) => x.id), zmax: Math.min(19, z) });
+          if (seq !== keptSeq) return;
+          if (!r.tiles) { el.hidden = true; return; }
+          // Looking at a view keeps it at that zoom anyway: what tells is how far past it.
+          const pct = Math.round(100 * r.share);
+          const all = r.saved_to != null && r.saved_to >= r.sharpest;
+          const deeper = !all && r.saved_to != null && r.saved_to > r.zoom;
+          el.hidden = false;
+          el.className = `hb-kept ${all ? "all" : deeper || pct > 0 ? "some" : "none"}`;
+          const tick = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5 8 14.5 16 6"/></svg>`;
+          el.innerHTML = all ? `${tick}Saved on the NAS`
+            : deeper ? `${tick}Saved to zoom ${r.saved_to}`
+            : pct > 0 ? `Partly saved (${pct}%)` : "Not saved on the NAS";
+          el.title = all
+            ? "This view's old pictures are kept on the NAS down to the sharpest they have: zooming in is quick, and they show even if the service is down."
+            : deeper ? `Kept on the NAS down to zoom ${r.saved_to}; sharper than that comes from the service (slower). Tap to save more.`
+            : `${pct ? `${pct}% of the sharpest pictures here are` : "Only what you've looked at is"} kept on the NAS; the rest comes from the service (slower). Tap to save the area.`;
+        } catch { /* older add-on or a hiccup: the note just doesn't show */ }
+      }, delay);
+    }
+    $b(".hb-kept").addEventListener("click", () => {
+      if (save.hidden) $b(".hb-savebtn").click();
+    });
 
     // The outline of where the shown year has picture: a faint line, so it's clear where
     // the old picture ends and today's begins.
@@ -862,7 +902,7 @@
       sel.value = choice.key;
     }
 
-    map.on("moveend", () => update(false));
+    map.on("moveend", () => { update(false); checkKept(); });
 
     // --- overlays (Layers switches) --------------------------------------------------
     const overlayOn = new Map();

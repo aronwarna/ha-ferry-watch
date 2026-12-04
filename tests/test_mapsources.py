@@ -225,6 +225,23 @@ def test_kept_store_and_save_plan(tmp_path):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b"PNG")
     assert ms.save_plan(box, [row["id"]], 15)["have"] == 1
+    # The Historic bar's note: how far down the zooms a view is kept on the NAS.
+    small = (60.160, 24.720, 60.164, 24.728)
+    here = ms.kept_here(small, [row["id"]], 15)
+    assert here["saved_to"] is None and here["have"] == 0 and here["sharpest"] == min(row["max_zoom"], 19) > 17
+
+    def keep(zmax):
+        for t in ms._save_tiles(small, [row["id"]], zmax):
+            p = ms._kept_path(t)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"PNG")
+    keep(17)
+    here = ms.kept_here(small, [row["id"]], 15)
+    assert here["saved_to"] == 17 and here["share"] == 0 and here["tiles"] > 0
+    keep(19)
+    here = ms.kept_here(small, [row["id"]], 15)
+    assert here["saved_to"] == here["sharpest"] and here["share"] == 1
+    assert ms.kept_here(small, ["property"], 15)["tiles"] == 0
     assert ms.save_plan((59.0, 19.0, 61.0, 26.0), [row["id"]], 19)["too_big"] or row["max_zoom"] < 17
 
 

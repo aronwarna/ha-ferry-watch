@@ -4,6 +4,7 @@ sky map, and the sky map's astronomy (static/sky.js, under Node)."""
 
 import asyncio
 import gzip
+import io
 import json
 import math
 import shutil
@@ -15,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
 
 import ferrywatch.web as webmod
 from ferrywatch import aurora, forecast, lightning, lightpollution as lp, marine, sunset
@@ -186,6 +188,35 @@ def _encode(vals):
     return gzip.compress(d.tobytes())
 
 
+def _atlas_of(o):
+    """The Atlas behind a light pollution overlay's tile function."""
+    for cell in o.tile.__closure__ or ():
+        if isinstance(cell.cell_contents, lp.Atlas):
+            return cell.cell_contents
+    raise AssertionError("no atlas")
+
+
+def _reference_tile(atlas, z, x, y, size=256):
+    """A tile drawn a pixel at a time: each pixel's four grid values, blended, coloured."""
+    from ferrywatch.overlays import tile_bounds
+    img = Image.new("RGBA", (size, size))
+    pal, world = lp.palette(), 2 ** z * size
+    for r in range(size):
+        lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y * size + r + 0.5) / world))))
+        gy = (lat - lp.SOUTH) * lp.RES - 0.5
+        r0 = math.floor(gy)
+        fy = gy - r0
+        for c in range(size):
+            gx = ((x * size + c + 0.5) / world * 360 - 180 - lp.WEST) * lp.RES - 0.5
+            c0 = math.floor(gx)
+            fx = gx - c0
+            a, b, d, f = (atlas.raw(r0 + i, c0 + j) for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)))
+            if lp.NONE not in (a, b, d, f):
+                v = (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + f * fx) * fy
+                img.putpixel((c, r), pal[min(len(pal) - 1, int(v + 0.5))])
+    return img
+
+
 def test_light_pollution_atlas(tmp_path):
     # Brightness growing to the north and east in each tile, a bright spot in one.
     vals = [[(r // 6) + (c // 12) for c in range(lp.N)] for r in range(lp.N)]
@@ -215,6 +246,13 @@ def test_light_pollution_atlas(tmp_path):
         png = await o.tile(0, 7, 72, 35)
         assert png.startswith(b"\x89PNG")
         assert await o.tile(0, 7, 10, 35) is None  # nowhere near
+        # Drawn with Pillow, the same as reading each pixel's four values by hand (the way
+        # it was done until 0.84, a tenth of a second or more a tile): the town, zoomed in.
+        for z, x, y in ((9, 288, 139), (8, 144, 69), (9, 284, 150), (7, 69, 37)):  # the last: the atlas's west edge
+            got = Image.open(io.BytesIO(await o.tile(0, z, x, y))).convert("RGBA")
+            want = _reference_tile(_atlas_of(o), z, x, y)
+            assert max(abs(p - q) for p, q in zip(got.tobytes(), want.tobytes())) <= 6  # a hair off at a colour step
+        assert Image.open(io.BytesIO(await o.tile(0, 3, 4, 2))).getbbox()  # zoomed out: read sparser, still there
 
     asyncio.run(main())
     assert len(got) == 12 and (tmp_path / "grid2025.bin").stat().st_size == lp.ROWS * lp.COLS * 2

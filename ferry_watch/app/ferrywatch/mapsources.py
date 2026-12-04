@@ -88,6 +88,8 @@ SAVE_CONCURRENCY = 3           # gentle on the cities' servers
 SAVE_MIN_ZOOM = 8
 SAVE_TILE_BYTES = {"photo": 28_000, "map": 18_000}  # rough average of a kept tile, for estimates
 BEST_MAP_ZOOM = 17             # old map scans hold no more detail than this (photos: their max_zoom)
+KEPT_SAMPLE = 120              # the Historic bar's "saved on the NAS" note: tiles looked at a picture a zoom
+KEPT_ALL = 0.98                # ... and the share that counts as all there
 # Saved in the background without asking: pictures only one small service has (the most
 # at risk of going away), over its whole area, at the sharpest zoom (up to HOME_ZMAX) that
 # fits in the kept store's size with room to spare. Carries on deeper when the size grows.
@@ -726,6 +728,11 @@ class MapSources:
             if src.get("needs_key") and not key and not self.fake:
                 continue
             out = {**row, "daily": daily_date()} if row.get("daily") else dict(row)
+            if _historic(row):
+                # Old map scans hold no more detail past BEST_MAP_ZOOM: the panel enlarges
+                # those tiles from there (a quarter of the downloads a zoom, and the ones
+                # saved on the NAS are the ones shown).
+                out["best_zoom"] = self._best_zoom(row, row["max_zoom"])
             if _needs_cover(row):
                 out["cover"] = row["id"] in self.cover
                 pending += not out["cover"] and row["id"] not in self.cover_failed
@@ -1285,6 +1292,60 @@ class MapSources:
 
     def _kept_path(self, t) -> Path:
         return self.kept.path(kept_folder(t[0]), *t[1:])
+
+    def kept_here(self, box, layer_ids: list[str], z: int) -> dict:
+        """How far the NAS keeps a view's old photos or maps, for the Historic bar's note
+        (ben, Dec 2026: "does it show if an area is stored on the NAS?"). Looking at a view
+        keeps its tiles at that zoom anyway, so what tells is the zooms past it: the share
+        kept at each zoom from the one shown to the sharpest the pictures have (each a
+        sample of at most KEPT_SAMPLE tiles a picture: a few hundred file checks at most).
+        saved_to: the deepest zoom down to which the view is all there (None: not even at
+        the zoom shown)."""
+        rows = [(row, self._best_zoom(row, 19)) for row in self._save_rows(box, layer_ids)]
+        rows = [(row, best) for row, best in rows if best >= max(row["min_zoom"], SAVE_MIN_ZOOM)]
+        out = {"tiles": 0, "have": 0, "share": None, "saved_to": None, "zoom": z, "sharpest": None}
+        if not rows:
+            return out
+        s, w, n, e = box
+        counted: dict[tuple[str, int], tuple[int, int]] = {}
+
+        def count(row: dict, zz: int) -> tuple[int, int]:
+            key = (row["id"], zz)
+            if key not in counted:
+                rs, rw, rn, re_ = row["box"]
+                x0, y0 = _tile_xy(min(n, rn), max(w, rw), zz)
+                x1, y1 = _tile_xy(max(s, rs), min(e, re_), zz)
+                side = max(1, int(KEPT_SAMPLE ** 0.5))
+                sx, sy = max(1, -(-(x1 - x0 + 1) // side)), max(1, -(-(y1 - y0 + 1) // side))
+                cover = self.cover.get(row["id"])
+                total = have = 0
+                for x in range(x0 + sx // 2, x1 + 1, sx):
+                    for y in range(y0 + sy // 2, y1 + 1, sy):
+                        if cover is not None and not cover.any_in(tile_merc(zz, x, y)):
+                            continue
+                        total += 1
+                        have += self._kept_path((row, zz, x, y)).exists()
+                counted[key] = (total, have)
+            return counted[key]
+
+        top = max(best for _, best in rows)
+        shares = []
+        for zz in range(max(z, SAVE_MIN_ZOOM), top + 1):
+            total = have = 0
+            for row, best in rows:
+                rz = min(zz, best)
+                if rz >= max(row["min_zoom"], SAVE_MIN_ZOOM):
+                    t, h = count(row, rz)
+                    total += t
+                    have += h
+            shares.append((zz, total, have))
+        for zz, total, have in shares:
+            if not total or have < KEPT_ALL * total:
+                break
+            out["saved_to"] = zz
+        zz, total, have = shares[-1] if shares else (top, 0, 0)
+        out.update(tiles=total, have=have, share=round(have / total, 3) if total else None, sharpest=top)
+        return out
 
     def save_plan(self, box, layer_ids: list[str], zmax: int) -> dict:
         """What saving the area would take: tiles, how many are kept already, rough MB."""

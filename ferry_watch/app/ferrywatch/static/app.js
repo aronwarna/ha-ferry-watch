@@ -32,6 +32,81 @@
     }
   }
   {
+    // The phone's bars over this frame inside Home Assistant's app (--safe-b in app.css).
+    // Android's WebView says env(safe-area-inset-*) is 0 when the app draws edge to edge
+    // (Android 15 on), and a frame has no insets of its own, so the back and home buttons
+    // covered the controls at the bottom (ben, Dec 2026). Home Assistant's own page knows
+    // them (its --safe-area-inset-*, set by the app), and the panel is served from the same
+    // address, so they are measured there and only what covers this frame is kept.
+    // Settings › Display can set it by hand on a phone where this guesses wrong.
+    const pick = document.getElementById("safe-bottom");
+    const choice = () => store.get("fw-safe-b") || "auto";
+    let measured = 0;
+    const measure = () => {
+      const root = document.documentElement.style;
+      const set = () => {
+        const c = choice();
+        root.setProperty("--host-safe-b", `${c === "auto" ? measured : Number(c) || 0}px`);
+        const auto = pick?.querySelector('option[value="auto"]');
+        if (auto) auto.textContent = measured ? `Auto (${measured} px)` : "Auto (none found)";
+      };
+      try {
+        const host = window.parent;
+        const frame = window.frameElement;
+        if (!frame || !host || host === window) { set(); return; }
+        const doc = host.document;
+        // Home Assistant may set its variables on its app element rather than the page:
+        // asked at the page, inside <home-assistant> and inside its main view.
+        const ha = doc.querySelector("home-assistant");
+        const main = ha?.shadowRoot?.querySelector("home-assistant-main");
+        const spots = [doc.body, ha?.shadowRoot, main?.shadowRoot].filter(Boolean);
+        const inset = (side) => `max(var(--safe-area-inset-${side}, 0px), var(--app-safe-area-inset-${side}, 0px), env(safe-area-inset-${side}, 0px))`;
+        let top = 0, bottom = 0;
+        for (const spot of spots) {
+          const probe = doc.createElement("div");
+          probe.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;"
+            + `padding-top:${inset("top")};padding-bottom:${inset("bottom")};`;
+          spot.append(probe);
+          const cs = host.getComputedStyle(probe);
+          top = Math.max(top, parseFloat(cs.paddingTop) || 0);
+          bottom = Math.max(bottom, parseFloat(cs.paddingBottom) || 0);
+          probe.remove();
+        }
+        // Only the part of the bars over this frame (Home Assistant may keep it clear already).
+        const r = frame.getBoundingClientRect();
+        const vh = host.visualViewport?.height || host.innerHeight;
+        measured = Math.round(Math.max(0, Math.min(bottom, r.bottom - (vh - bottom))));
+        root.setProperty("--host-safe-t", `${Math.round(Math.max(0, Math.min(top, top - r.top)))}px`);
+      } catch { /* not inside Home Assistant's page (or another address): env() alone */ }
+      set();
+    };
+    if (pick) {
+      pick.value = choice();
+      pick.addEventListener("change", () => { store.set("fw-safe-b", pick.value); measure(); });
+    }
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("orientationchange", () => setTimeout(measure, 300));
+    // The app may tell Home Assistant's page its bars a moment after the panel loads.
+    setTimeout(measure, 1500);
+    setTimeout(measure, 5000);
+  }
+  {
+    // The ferry cards along the bottom: off unless asked for (ben, Dec 2026: "we don't need
+    // those ships as big tiles at the bottom"); the map and the Ships tab have them anyway.
+    const cards = document.getElementById("ship-cards");
+    const on = store.get("fw-ship-cards") === "1";
+    document.body.classList.toggle("no-strip", !on);
+    if (cards) {
+      cards.checked = on;
+      cards.addEventListener("change", () => {
+        store.set("fw-ship-cards", cards.checked ? "1" : "0");
+        document.body.classList.toggle("no-strip", !cards.checked);
+        window.dispatchEvent(new Event("fw-strip"));
+      });
+    }
+  }
+  {
     const fold = document.getElementById("map-key-fold");
     if (fold) {
       fold.open = store.get("fw-key-open") === "1";
@@ -4064,7 +4139,7 @@
   });
   const snowView = FerrySnow.create({
     api,
-    tap: (k, ll) => stationCard.show(k, ll),
+    tap: (k, ll, name) => stationCard.show(k, ll, name),
     // Distances from the device the panel is open on (its browser's location), else the
     // phone Home Assistant tracks when it was seen in the last 3 days, else the map's centre.
     locate: () => here.deviceFix(),
@@ -4076,7 +4151,7 @@
   // the climate layer, or the snow view's neighbour; "See it on the map" turns the layer on.
   const climateView = FerryClimate.create({
     api,
-    tap: (k, ll) => stationCard.show(k, ll),
+    tap: (k, ll, name) => stationCard.show(k, ll, name),
     locate: () => here.deviceFix(),
     center: () => snowCenter(),
     onShowMap: async () => {

@@ -250,6 +250,8 @@ class Grids:
         self.models: dict[str, str] = {}
         self.failed: dict[int, tuple[float, Exception]] = {}  # day -> (when, why) of the last failed read
         self._read: dict[str, list[float]] | None = None
+        self._loading: asyncio.Future | None = None
+        self._recent: dict[str, list[float]] = {}  # days read while the disk was being looked through
 
     async def _get(self, url: str) -> bytes:
         if self.session is None:
@@ -266,10 +268,34 @@ class Grids:
 
     def read_days(self) -> dict[str, list[float]]:
         """The days read so far: {ts: [share of the sea with ice, thickest cm]} (the disk is
-        looked through once, then kept up to date as days are read)."""
+        looked through once, then kept up to date as days are read). The app's own paths
+        await load() first: on the NAS the first look takes seconds (thousands of folders)
+        and must not hold up the main loop."""
         if self._read is None:
-            self._read = self._scan()
+            self._read = {**self._scan(), **self._recent}
         return self._read
+
+    async def load(self) -> dict[str, list[float]]:
+        """read_days(), the disk looked through in a thread the first time."""
+        if self._read is None:
+            if self._loading is None:
+                self._loading = asyncio.ensure_future(asyncio.to_thread(self._scan))
+            got = await asyncio.shield(self._loading)
+            if self._read is None:
+                self._read = {**got, **self._recent}
+        return self._read
+
+    def read_so_far(self) -> dict[str, list[float]]:
+        """The days read, for the panel: what is known now, without looking at the disk
+        (that is started in the background when it hasn't been yet)."""
+        if self._read is None:
+            if self._loading is None:
+                try:
+                    asyncio.get_running_loop().create_task(self.load())
+                except RuntimeError:  # no loop: look now
+                    return dict(self.read_days())
+            return dict(self._recent)
+        return dict(self._read)
 
     def kept(self, day: int) -> bool:
         return str(day) in self.read_days()
@@ -326,6 +352,7 @@ class Grids:
 
     async def store(self, day: int) -> bool:
         """Read a day to disk without opening it (the background fill): True when read now."""
+        await self.load()
         if self.kept(day) or day in self._open:
             return False
         lock = self._locks.setdefault(day, asyncio.Lock())
@@ -409,12 +436,14 @@ class Grids:
         path = self._path(day)
         tmp = path.with_name(path.name + ".tmp")
         await asyncio.to_thread(_write_day, tmp, path, out, meta)
-        self.read_days()[str(day)] = [meta.get("share", 0), meta.get("max_cm", 0)]
+        (self._read if self._read is not None else self._recent)[str(day)] = [meta.get("share", 0), meta.get("max_cm", 0)]
         await asyncio.to_thread(self.prune)
         _LOGGER.info("Ice chart for %s read: ice on %.1f%% of the sea, thickest %d cm",
                      meta["day"], 100 * meta["share"], meta["max_cm"])
 
     def prune(self) -> None:
+        if self._read is not None and len(self._read) <= KEEP_DAYS:
+            return  # well within (the folders, thousands on the NAS, are listed only when not)
         try:
             days = sorted(p for p in self.dir.iterdir() if p.is_dir() and not p.name.endswith(".tmp"))
         except OSError:
@@ -440,6 +469,13 @@ class OldDays:
         self.path = directory / "old_days.json"
         self.get = get
         self._known: dict[str, int] | None = None
+        # Worked out once and kept up to date as days are checked: the background fill asks
+        # what is left after every download, and going through the 7,800 days since 1980
+        # each time held up the app's main loop for seconds on the NAS (0.83).
+        self._winters: dict[int, list[tuple[int, str]]] | None = None  # winter -> [(day, "YYYY-MM-DD")]
+        self._left: dict[int, list[int]] | None = None  # winter -> days not checked yet
+        self._found: list[int] | None = None  # chart days, sorted
+        self._found_by_winter: dict[int, list[int]] | None = None
 
     def known(self) -> dict[str, int]:
         if self._known is None:
@@ -449,20 +485,61 @@ class OldDays:
                 self._known = {}
         return self._known
 
+    def winters(self) -> dict[int, list[tuple[int, str]]]:
+        """Every day the product could have, by winter (its 1 November): [(day, name)]."""
+        if self._winters is None:
+            out: dict[int, list[tuple[int, str]]] = {}
+            for d in self.all_days():
+                out.setdefault(season_start(d), []).append((d, iso(d)[:10]))
+            self._winters = out
+        return self._winters
+
     def days(self) -> list[int]:
-        return sorted(calendar.timegm(time.strptime(k, "%Y-%m-%d")) for k, v in self.known().items() if v)
+        """The days found to have a chart, oldest first."""
+        if self._found is None:
+            day_of = {name: d for days in self.winters().values() for d, name in days}
+            out = []
+            for k, v in self.known().items():
+                if v:
+                    d = day_of.get(k)
+                    if d is None:
+                        try:
+                            d = calendar.timegm(time.strptime(k, "%Y-%m-%d"))
+                        except ValueError:
+                            continue
+                    out.append(d)
+            self._found = sorted(out)
+        return self._found
+
+    def days_of(self, winter: int) -> list[int]:
+        """The chart days found in one winter."""
+        if self._found_by_winter is None:
+            by: dict[int, list[int]] = {}
+            for d in self.days():
+                by.setdefault(season_start(d), []).append(d)
+            self._found_by_winter = by
+        return self._found_by_winter.get(winter, [])
 
     @staticmethod
     def all_days() -> list[int]:
         """Every ice-season day (November to May) the product could have."""
         return [d for d in range(MY_FROM, MY_UNTIL, 86400) if in_season(d)]
 
+    def _unchecked(self) -> dict[int, list[int]]:
+        if self._left is None:
+            known = self.known()
+            self._left = {w: [d for d, name in days if name not in known] for w, days in self.winters().items()}
+        return self._left
+
     def to_check(self, winter: int | None = None) -> list[int]:
-        known = self.known()
-        days = [d for d in self.all_days() if iso(d)[:10] not in known]
+        left = self._unchecked()
         if winter is not None:
-            days = [d for d in days if season_start(d) == winter]
-        return days
+            return list(left.get(winter, ()))
+        return [d for w in sorted(left) for d in left[w]]
+
+    def left(self) -> int:
+        """How many days are still to be checked."""
+        return sum(len(v) for v in self._unchecked().values())
 
     async def check(self, days: list[int]) -> int:
         """Ask about some days (4 at a time); how many had a chart."""
@@ -481,9 +558,22 @@ class OldDays:
             return day, int(await asyncio.to_thread(_painted, body) > 0)
         got = await asyncio.gather(*(one(d) for d in days))
         known = self.known()
+        done: set[int] = set()
         for day, has in got:
             if has is not None:
                 known[iso(day)[:10]] = has
+                done.add(day)
+        if done and self._left is not None:
+            for w in {season_start(d) for d in done}:
+                if w in self._left:
+                    self._left[w] = [d for d in self._left[w] if d not in done]
+        if any(has for _, has in got):
+            self._found = self._found_by_winter = None
+        if done:
+            await asyncio.to_thread(self._save, dict(known))
+        return sum(1 for _, has in got if has)
+
+    def _save(self, known: dict[str, int]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
@@ -491,7 +581,6 @@ class OldDays:
             tmp.replace(self.path)
         except OSError as err:
             _LOGGER.warning("Old ice chart days not saved: %s", err)
-        return sum(1 for _, has in got if has)
 
 
 def _write_day(tmp: Path, path: Path, out: dict[str, bytes], meta: dict[str, Any]) -> None:
@@ -886,16 +975,22 @@ class IceChart:
         now = time.time()
         focus = self._focus if self._focus is not None else max(self.chart_days, default=0)
         # Every winter since 2017 (about 1,800 days, 1-1.5 GB), one at a time.
+        failed = maps.failed
         todo = [d for d in self.chart_days if not maps.kept(d)
-                and not (d in maps.failed and now - maps.failed[d][0] < FILL_RETRY)]
+                and not (d in failed and now - failed[d][0] < FILL_RETRY)]
         if not todo:
             return None
         # The days just after the one shown first (playing goes that way), then its winter,
         # then this winter and last, then older winters newest first.
         since = last_season(now)[0]
         shown = season_start(focus)
-        return min(todo, key=lambda d: (0 if 0 <= d - focus <= FILL_AHEAD else 1 if season_start(d) == shown
-                                        else 2 if d >= since else 3, abs(d - focus) if d >= since or season_start(d) == shown else -d))
+        shown_end = season_start(shown + 400 * 86400)  # the next winter's 1 November
+
+        def order(d: int) -> tuple[int, int]:
+            in_shown = shown <= d < shown_end
+            first = 0 if 0 <= d - focus <= FILL_AHEAD else 1 if in_shown else 2 if d >= since else 3
+            return first, abs(d - focus) if d >= since or in_shown else -d
+        return min(todo, key=order)
 
     def _old_focus(self) -> int | None:
         """The winter shown, when it is one from before SMHI's charts."""
@@ -906,11 +1001,12 @@ class IceChart:
     def _old_winters(self) -> list[int]:
         """The winters before 2017: the one shown first, then newest back to 1980."""
         winter = self._old_focus()
-        return ([winter] if winter is not None else []) + sorted(
-            {season_start(d) for d in OldDays.all_days()} - {winter}, reverse=True)
+        return ([winter] if winter is not None else []) + sorted(set(self.old.winters()) - {winter}, reverse=True)
 
     def _next_probe(self, winter: int | None = None) -> list[int] | None:
         """Old days still to be checked for a chart (one winter's, a batch at a time)."""
+        if winter is None and not self.old.left():
+            return None
         for w in [winter] if winter is not None else self._old_winters():
             unchecked = self.old.to_check(w)
             if unchecked:
@@ -920,10 +1016,10 @@ class IceChart:
     def _next_grid(self, winter: int | None = None) -> int | None:
         """An old chart day whose grids aren't read yet: the days after the one shown first."""
         now = time.time()
-        old_days = self.old.days()
+        failed = self.grids.failed
         for w in [winter] if winter is not None else self._old_winters():
-            todo = [d for d in old_days if season_start(d) == w and not self.grids.kept(d)
-                    and not (d in self.grids.failed and now - self.grids.failed[d][0] < FILL_RETRY)]
+            todo = [d for d in self.old.days_of(w) if not self.grids.kept(d)
+                    and not (d in failed and now - failed[d][0] < FILL_RETRY)]
             if todo:
                 focus = self._focus if self._focus is not None and season_start(self._focus) == w else w
                 return min(todo, key=lambda d: (0 if d >= focus else 1, abs(d - focus)))
@@ -961,6 +1057,10 @@ class IceChart:
         the bar opens from the NAS's own copy: SMHI's since 2017 first (the winter shown
         before them when it is an older one), then the reprocessed ones back to 1980."""
         got = old = 0
+        # What is on disk already, looked up in threads (thousands of files on the NAS).
+        await self.grids.load()
+        if self.maps is not None:
+            await self.maps.load_kept()
         while True:
             job = self._next_job()
             if job is None:
@@ -988,9 +1088,10 @@ class IceChart:
     def _listed_again(self, found: bool = False) -> None:
         """Newly found old days go on the bar soon: the day list is made again every few
         minutes while old days are being found, and once more when the last are found."""
+        left = self.old.left()
         if self.overlay is not None:
-            self.overlay.refresh = 300 if self.old.to_check() else LIST_REFRESH
-        if found and self.registry is not None and not self.old.to_check():
+            self.overlay.refresh = 300 if left else LIST_REFRESH
+        if found and self.registry is not None and not left:
             self.registry.forget_times(ID)
 
     async def _water(self, z: int, x: int, y: int) -> tuple[Any | None, bool]:
@@ -1086,13 +1187,14 @@ class IceChart:
         has_ice = None if summary is None else bool(summary[0] or summary[1])
         peak = peak_day(self.days, now)
         default = peak if has_ice is False and peak else latest
-        read: dict[str, list[Any]] = dict(self.grids.read_days())
+        grids_read = self.grids.read_so_far()
+        read: dict[str, list[Any]] = dict(grids_read)
         if self.maps is not None:
             read.update(self.maps.summaries())
         failed = {str(d): str(err) or type(err).__name__ for d, (_t, err) in self.grids.failed.items()}
         if self.maps is not None:
             for d, (_t, err) in self.maps.failed.items():
-                if self.grids.meta(d) is None:  # the raster didn't stand in for it either
+                if str(d) not in grids_read:  # the raster didn't stand in for it either
                     failed.setdefault(str(d), str(err) or type(err).__name__)
         return {"latest": latest, "latest_ice": has_ice, "latest_share": summary[0] if summary else None,
                 "max_cm": summary[1] if summary else None, "peak": peak, "default": default,

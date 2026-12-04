@@ -98,8 +98,12 @@ def ice_tile(ts: int, z: int, x: int, y: int) -> bytes:
 
 
 class _Response:
-    def __init__(self, body: bytes):
-        self.status, self.content_type, self.body = 200, "image/png", body
+    """A drawn tile as an aiohttp answer; drawn in a thread on read (as a real fetch, it
+    doesn't hold up the app's main loop: pure Python, a tile takes a tenth of a second)."""
+
+    def __init__(self, draw, *args):
+        self.status, self.content_type = 200, "image/png"
+        self._draw, self._args = draw, args
 
     async def __aenter__(self):
         return self
@@ -111,7 +115,8 @@ class _Response:
         pass
 
     async def read(self) -> bytes:
-        return self.body
+        import asyncio
+        return await asyncio.to_thread(self._draw, *self._args)
 
 
 class FakeTileSession:
@@ -123,7 +128,7 @@ class FakeTileSession:
             from .simalgae import algae_tile as draw
         else:
             draw = ice_tile if kind == "sea-ice" else rain_tile
-        return _Response(draw(int(ts), int(z), int(x), int(y)))
+        return _Response(draw, int(ts), int(z), int(x), int(y))
 
 
 def register(overlays: Overlays) -> None:

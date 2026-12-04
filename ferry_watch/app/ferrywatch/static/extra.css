@@ -334,7 +334,7 @@ body.ah-open .leaflet-overlay-pane { opacity: 0.5; }
     top: auto;
     left: 8px;
     right: 8px;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    bottom: max(12px, var(--safe-b));
     width: auto;
     max-height: 50vh;
   }
@@ -404,7 +404,7 @@ body.ah-open .leaflet-overlay-pane { opacity: 0.5; }
   z-index: 1000;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px);
+  bottom: calc(max(22px, var(--safe-b)) + var(--strip-room));
   width: min(460px, calc(100vw - 20px));
   padding: 6px 8px;
   gap: 4px;
@@ -516,7 +516,7 @@ details.sources ul { margin-top: 4px; }
     border-width: 0 0 0 1px;
     box-shadow: -6px 0 24px rgba(0, 0, 0, 0.12);
   }
-  #ships-dialog .dialog-head { padding-top: max(10px, env(safe-area-inset-top)); }
+  #ships-dialog .dialog-head { padding-top: max(10px, var(--safe-t)); }
   .tabs { flex: 1 1 auto; }
   .tabs button { flex: 1 1 0; padding: 6px 8px; }
   /* The map's own buttons move left of the panel. */
@@ -540,7 +540,7 @@ details.sources ul { margin-top: 4px; }
     max-height: none;
     border-radius: 16px 16px 0 0;
     border-bottom: 0;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: var(--safe-b);
     transition: transform 0.2s ease-out;
   }
   #ships-dialog[open] { animation: sheet-up 0.22s ease-out; }
@@ -668,7 +668,7 @@ body.menu-open .weather-sheet { right: calc(var(--panel-w) + 10px); }
 .weather-list .fleet-head .dot { width: 12px; height: 12px; }
 .weather-list .switch { transform: scale(1.15); transform-origin: right center; }
 @media (max-width: 560px) {
-  .weather-sheet { top: auto; bottom: max(12px, env(safe-area-inset-bottom)); left: 8px; right: 8px; width: auto; max-height: 72vh; }
+  .weather-sheet { top: auto; bottom: max(12px, var(--safe-b)); left: 8px; right: 8px; width: auto; max-height: 72vh; }
   body.weather-open .strip { visibility: hidden; }
 }
 
@@ -892,7 +892,7 @@ button.danger:hover { background: rgba(220, 38, 38, 0.08); }
 /* The colour scale, bottom left above the ship chips. */
 .wx-legend {
   position: fixed; z-index: 999; left: 10px;
-  bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px);
+  bottom: calc(max(22px, var(--safe-b)) + var(--strip-room));
   width: 250px; padding: 6px 9px 4px; border-radius: 10px;
   background: var(--wx-glass); color: var(--wx-text); box-shadow: var(--shadow);
   font: 11px/1.2 system-ui, -apple-system, sans-serif; pointer-events: none;
@@ -904,12 +904,12 @@ button.danger:hover { background: rgba(220, 38, 38, 0.08); }
 .wx-legend-ticks span { position: absolute; top: 2px; transform: translateX(-50%); }
 .wx-legend-ticks span:first-child { transform: none; }
 .wx-legend-ticks span:last-child { transform: translateX(-100%); }
-body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px + var(--tb-h, 62px) + 26px); }
+body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, var(--safe-b)) + var(--strip-room) + var(--tb-h, 62px) + 26px); }
 @media (min-width: 900px) {
   /* Beside the time bar on a wide screen, not over it (above it while the side panel
      narrows the map and pushes the bar to the left). */
-  body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px); }
-  body.menu-open:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px + var(--tb-h, 62px) + 26px); }
+  body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, var(--safe-b)) + var(--strip-room)); }
+  body.menu-open:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, var(--safe-b)) + var(--strip-room) + var(--tb-h, 62px) + 26px); }
 }
 body:has(#card:not([hidden])) .wx-legend, body:has(.strip[hidden]) .wx-legend { visibility: hidden; }
 @media (max-width: 560px) { body.weather-open .wx-legend { visibility: hidden; } }
@@ -961,7 +961,7 @@ body:has(#card:not([hidden])) .wx-legend, body:has(.strip[hidden]) .wx-legend { 
   --muted: #94a3b8;
   --border: rgba(148, 163, 184, 0.25);
   --accent: #6366f1;
-  padding: max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom));
+  padding: max(10px, var(--safe-t)) 12px max(10px, var(--safe-b));
   overflow-y: auto;
 }
 .sky-view[hidden] { display: none; }
@@ -1137,7 +1137,7 @@ body.menu-sheet .sky-note { display: none; }
 
 /* What's new after an update. */
 .whats-new {
-  position: fixed; z-index: 1600; left: 10px; bottom: calc(var(--strip-h, 84px) + 16px);
+  position: fixed; z-index: 1600; left: 10px; bottom: calc(max(22px, var(--safe-b)) + var(--strip-room) + 16px);
   width: min(420px, calc(100vw - 20px)); max-height: min(60vh, 520px);
   display: flex; flex-direction: column; padding: 10px 12px; border-radius: 14px;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3); font-size: 13px; line-height: 1.4;
@@ -1229,7 +1229,7 @@ table.numbers thead th { color: var(--muted); font-weight: 600; }
   z-index: 1000;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px);
+  bottom: calc(max(22px, var(--safe-b)) + var(--strip-room));
   width: min(560px, calc(100vw - 20px));
   padding: 8px 12px 7px;
   display: flex;
@@ -1240,6 +1240,15 @@ table.numbers thead th { color: var(--muted); font-weight: 600; }
 .histbar .hb-kind button { padding: 4px 11px; font-size: 13px; font-weight: 600; }
 .histbar .hb-count { font-weight: 500; opacity: 0.65; font-variant-numeric: tabular-nums; }
 .histbar .hb-busy { white-space: nowrap; font-size: 11px; }
+/* 0.84.0: whether the view is kept on the NAS */
+.histbar .hb-kept { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  font: 600 11.5px/1 system-ui, -apple-system, sans-serif; padding: 5px 9px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border); background: transparent; color: var(--muted); }
+.histbar .hb-kept[hidden] { display: none; }
+.histbar .hb-kept svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.histbar .hb-kept.all { color: #16a34a; border-color: color-mix(in srgb, #16a34a 45%, transparent); background: color-mix(in srgb, #16a34a 10%, transparent); }
+.histbar .hb-kept.some { color: #d97706; border-color: color-mix(in srgb, #d97706 45%, transparent); }
+@media (prefers-color-scheme: dark) { .histbar .hb-kept.all { color: #4ade80; } .histbar .hb-kept.some { color: #fbbf24; } }
 .histbar .hb-head { display: flex; align-items: center; gap: 8px; }
 .histbar .hb-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
 .histbar .hb-year { font-size: 22px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
@@ -1324,7 +1333,7 @@ table.numbers thead th { color: var(--muted); font-weight: 600; }
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .hb-jump button span { font-size: 11px; color: var(--muted); }
-body:has(.histbar:not([hidden])) .timebar { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px + 170px); }
+body:has(.histbar:not([hidden])) .timebar { bottom: calc(max(22px, var(--safe-b)) + var(--strip-room) + 170px); }
 @media (max-width: 560px) {
   .histbar { left: 8px; right: 8px; width: auto; transform: none; gap: 4px; padding: 7px 9px 5px; }
   .histbar .hb-kind button { padding: 4px 9px; }
@@ -1501,6 +1510,9 @@ body:has(.histbar:not([hidden])) .map-fabs { bottom: 200px; }
 }
 .route-room { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .route-room select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px; }
+/* 0.84.0: Settings › Display › Room for the phone's buttons */
+#safe-bottom { font: inherit; font-size: 13.5px; color: var(--text); background: var(--bg); border: 1px solid var(--border);
+  border-radius: 8px; padding: 5px 8px; max-width: 48%; flex: 0 1 auto; }
 .route-checks { border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--warn) 8%, transparent); font-size: 12px; }
 .route-checks summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
 .route-checks ul { list-style: none; margin: 0; padding: 0 6px 6px; max-height: 150px; overflow-y: auto; }
@@ -1682,7 +1694,7 @@ body:has(#fw-updated) .sky-note { display: none; }
   --muted: #94a3b8;
   --border: rgba(148, 163, 184, 0.22);
   --accent: #3b82f6;
-  padding: max(10px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  padding: max(10px, var(--safe-t)) 12px max(12px, var(--safe-b));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1818,7 +1830,11 @@ body.snow-open .leaflet-control-container { visibility: hidden; }
 .snow-today.far .name { display: grid; white-space: normal; }
 .snow-today .name small { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .snow-today .cm small { white-space: nowrap; }
-.snow-map-controls { display: grid; gap: 8px; margin-top: 8px; }
+/* minmax(0, 1fr): a row wider than the sheet (three date fields at once) widened the whole
+   column, and the buttons ran out of view (ben, Dec 2026). */
+.snow-map-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 8px; }
+.snow-map-controls > * { min-width: 0; }
+.snow-map-controls .segmented button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snow-map-controls .segmented { border: 1px solid var(--border); border-radius: 12px; }
 .snow-map-controls .segmented button { flex: 1; font-size: 13px; min-height: 30px; }
 .snow-map-day { display: flex; align-items: center; gap: 6px; }
@@ -1906,12 +1922,12 @@ body:has(.tb-periods:not([hidden])) .wx-legend { visibility: hidden; }
 .bottom-tab:hover { color: #fff; }
 .strip-tuck {
   position: fixed; z-index: 1000; top: auto; translate: -50% 0; border-radius: 10px;
-  bottom: calc(max(22px, env(safe-area-inset-bottom)) + 52px); height: 22px; box-shadow: var(--shadow);
+  bottom: calc(max(22px, var(--safe-b)) + 52px); height: 22px; box-shadow: var(--shadow);
 }
 .strip-tuck[hidden], .bottom-peek[hidden] { display: none; }
 .bottom-peek {
   position: fixed; z-index: 1000; left: 50%; translate: -50% 0;
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: max(16px, var(--safe-b));
   display: inline-flex; align-items: center; gap: 6px; max-width: calc(100vw - 150px);
   padding: 5px 14px 5px 10px; min-height: 34px; border-radius: 999px; cursor: pointer;
   font: 600 13px/1.2 system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums;
@@ -1926,7 +1942,7 @@ body.bottom-tucked .timebar, body.bottom-tucked .strip {
   transition: translate 0.25s ease, opacity 0.2s ease, visibility 0s 0.25s;
 }
 body.bottom-tucked .strip > * { pointer-events: none; }
-body.bottom-tucked .wx-legend { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 42px) !important; }
+body.bottom-tucked .wx-legend { bottom: calc(max(16px, var(--safe-b)) + 42px) !important; }
 @media (prefers-reduced-motion: reduce) {
   .timebar, .strip, body.bottom-tucked .timebar, body.bottom-tucked .strip { transition: none; }
   .bottom-peek { animation: none; }
@@ -1938,7 +1954,12 @@ body.bottom-tucked .wx-legend { bottom: calc(max(16px, env(safe-area-inset-botto
 .station-card .leaflet-popup-content-wrapper, .station-card .leaflet-popup-tip { background: #1f232b; }
 .station-card a.leaflet-popup-close-button { color: var(--wx-muted); width: 30px; height: 30px; font: 20px/28px system-ui, sans-serif; }
 .sc { display: grid; gap: 6px; width: min(280px, calc(100vw - 56px)); font: 12px/1.3 system-ui, -apple-system, sans-serif; color: var(--wx-text); }
-.sc-wait { padding: 6px 4px; color: var(--wx-muted); }
+.sc-wait { display: grid; gap: 6px; padding: 6px 4px; color: var(--wx-muted); }
+.sc-wait strong { color: var(--wx-text); font-size: 14px; }
+.sc-loading { display: inline-flex; align-items: center; gap: 8px; }
+.sc-loading i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); border-top-color: var(--wx-text); animation: sc-spin 0.8s linear infinite; }
+@keyframes sc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sc-loading i { animation: none; } }
 .sc-head { display: grid; gap: 1px; padding: 0 26px 4px 4px; }
 .sc-head strong { font-size: 14px; }
 .sc-head small, .sc-sub, .sc-note, .sc-now small { color: var(--wx-muted); font-size: 11px; }
@@ -1970,8 +1991,24 @@ body.bottom-tucked .wx-legend { bottom: calc(max(16px, env(safe-area-inset-botto
 .g-warm-t { fill: #fca5a5; }
 .g-cold-t { fill: #7dd3fc; }
 .g-day { font: 9.5px system-ui, -apple-system, sans-serif; fill: var(--wx-muted); text-anchor: middle; }
+/* 0.84.0: the scale and the values written on the graph */
+.g-grid { stroke: rgba(255, 255, 255, 0.09); stroke-width: 1; }
+.g-grid0 { stroke: rgba(255, 255, 255, 0.32); stroke-dasharray: 1.5 3; }
+.g-ax { font: 9px system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; fill: var(--wx-muted); text-anchor: end; }
+.g-val { font: 600 9px system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; text-anchor: middle;
+  paint-order: stroke; stroke: rgba(15, 23, 42, 0.85); stroke-width: 2.5px; stroke-linejoin: round; }
+.g-rain-t { fill: #93c5fd; }
+.g-snow-t { fill: #e0e7ff; }
 .g-last { font-weight: 700; fill: var(--wx-text); }
 .sc-now { padding: 4px 4px 0; font-variant-numeric: tabular-nums; }
 .sc-now > span { color: var(--wx-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 2px; }
 .sc-note { margin: 2px 4px 0; }
 .wx-legend-when { margin-top: 2px; color: var(--wx-muted); font-size: 10.5px; line-height: 1.3; }
+
+/* --- 0.84.0: the ferry cards along the bottom are off unless switched on (Settings › Display);
+   the player, the colour scale and the rest come down into the room they took. --- */
+body.no-strip { --strip-room: 0px; }
+body.no-strip .strip, body.no-strip .strip-tuck { display: none !important; }
+/* Leaflet's own corners (the scale, the credits) clear of the phone's bars too. */
+.leaflet-bottom { bottom: var(--safe-b); }
+.leaflet-top { top: var(--safe-t); }

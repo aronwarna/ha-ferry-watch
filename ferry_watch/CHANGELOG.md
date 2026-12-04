@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.84.0
+
+- **Everything is quicker again.** Filling in the ice chart's history in the background
+  held up the whole app for 0.4 to 3 seconds at a time, about 40% of the time on the NAS
+  (Diagnostics said "Held up 784 times, 874 s"): after every day it downloaded, it went
+  through all 7,800 days since 1980 again and looked through its folders on disk. That is
+  now worked out once and kept up to date (choosing the next day takes about a
+  millisecond), and the disk is looked through in the background. Counting the chart's
+  files and the ferry positions no longer holds the app up either. Taps, popups, the
+  Stats tab and every weather layer were waiting behind this.
+- **No grid in the zoomed-out chart.** Depth contours were judged one chart block at a
+  time, so a contour crossing a block edge could be kept on one side and dropped on the
+  other: its ends lined up along the block edges as a grid. Now each contour is judged
+  whole across the edges. The NAS redraws its chart pictures once after the update, so
+  the chart is slower to appear for a while the first time an area is seen.
+- **No ferry cards along the bottom.** The map is clear by default; tap a ferry on the
+  map or find it in the Ships tab. Settings › Display › "Ferry cards along the bottom"
+  brings them back.
+- **The phone's own buttons no longer cover the controls.** Home Assistant's app draws
+  under Android's back and home buttons, and the panel didn't know. It now asks Home
+  Assistant how much of the screen they take and keeps the time bar, the zoom buttons
+  and the route panel above them. If they are still covered, Settings › Display ›
+  "Room for the phone's buttons" sets it by hand (kept for that phone only).
+- **The station graph has a scale.** Temperature lines and values at the side, the
+  rain's amounts, and the snow depth written at its first, deepest and last day. The card
+  opens at once with the station's name while the week loads, and a station looked at in
+  the last five minutes opens straight away.
+- **Climate history stations can be tapped,** with a hand pointer over them, and open
+  the station's week. Its controls fit on a phone screen (nothing runs off the edge), and
+  only the date field for the step being shown is there.
+- **Historic maps say what's on the NAS.** A note in the bar: "Saved on the NAS" (down
+  to the sharpest pictures), "Saved to zoom 16", "Partly saved" or "Not saved on the
+  NAS"; tap it to save the area. Looking at a place keeps it at that zoom anyway, so the
+  note is about zooming in from there.
+- **Old maps load quicker zoomed in.** Scanned old maps hold no more detail past zoom 17,
+  so closer in their zoom-17 pictures are enlarged instead of downloading up to 16 times
+  as many (and the ones saved on the NAS are the ones shown).
+- **The rain radar plays without stopping.** As soon as it shows, the NAS fetches the
+  hour's other frames of what is on screen, and while playing, three frames ahead load
+  out of sight (it was one), so the first round no longer waits at every frame.
+- **Light pollution draws ten times quicker or more.** Its map pictures were worked out a
+  pixel at a time (most of a second each on the NAS, with the rest of the app waiting);
+  Pillow now does the same sums, in a few hundredths of a second, with the same colours.
+- **One slow service no longer holds up the rest.** Map and weather tiles are fetched up
+  to six at a time per service rather than six in all, so a service that hangs (the
+  chart server timing out, say) no longer delays the radar or the old photos.
+- An ice chart day's ice share could go missing from the sea ice day line when several
+  days were read at once (the background fill and the panel); each is now kept.
+
 ## 0.83.1
 
 - **Tapping a station is quick and looks tappable.** The pointer turns into a hand over a
