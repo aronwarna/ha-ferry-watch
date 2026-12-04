@@ -1879,6 +1879,56 @@ def test_zoomed_out_contours_leave_out_single_shoals():
     assert depths(13, key[0] * 4 + 1, key[1] * 4 + 3) == [3]
 
 
+def test_zoomed_out_contours_judged_whole_across_block_edges():
+    """A ring across the edge between two blocks comes as a piece in each (each block keeps
+    its own square and a margin). Judged piece by piece, the cut pieces were kept and drew a
+    dotted line along every block edge zoomed out (ben, Dec 2026). Joined across the edge,
+    a ring is judged as a whole in both blocks' tiles: a small one left out on both sides,
+    a large one kept on both, and a line going on past the blocks always kept."""
+    U, M = vchart.UNITS, vchart.LINE_MARGIN
+    key = blocks_for(11, *tile_at(60.0, 24.4, 11)[1:])[0]
+    bx, by = key[0] & ~1, key[1] & ~1
+    left, right = (bx, by), (bx + 1, by)
+
+    def ring(cx, cy, r, n=24):
+        return [(cx + r * math.cos(2 * math.pi * t / n), cy + r * math.sin(2 * math.pi * t / n)) for t in range(n + 1)]
+
+    lines = [(20, ring(U, 20000, 5000)),  # 10,000 units across: under zoom 10's least, cut by the edge
+             (20, ring(U, 45000, 11000)),  # 22,000 across: kept
+             (10, [(-M, 60000), (2 * U + M, 61000)])]  # goes on past both blocks
+
+    def block(dx):
+        rows = []
+        for depth, pts in lines:
+            own = [(round(x - dx), round(y)) for x, y in pts]
+            for part in vchart.clip_line(own, -M, -M, U + M, U + M):
+                rows.append([[depth], None, [(round(x), round(y)) for x, y in part]])
+        return vchart.layers_from_rows({"contour": rows})
+
+    blocks = {left: block(0), right: block(U)}
+    pieces = {k: vchart.contour_pieces(v["contour"]) for k, v in blocks.items()}
+    whole = vchart.judge_contours(pieces, vchart.JUDGE_TOL * vchart.LEVELS[0][1])
+    for k in blocks:  # (a ring starting in a block comes as two pieces there, joined at its start)
+        assert {s for s in whole[k] if s is not None} == {10000, 22000, -1}, (k, whole[k])
+
+    def depths(w):
+        return sorted(row[0] for row in vchart.make_tile(10, bx >> 1, by >> 1, blocks, None, w).get("contour", ()))
+
+    judged, alone = depths(whole), depths(None)
+    assert judged.count(10) == 2 and judged.count(20) == 3, judged  # the long line and the large ring, a piece a block (two where it starts)
+    assert alone.count(20) == 6, alone
+    assert alone.count(20) > judged.count(20)  # judged by pieces: the small ring's halves stayed
+    small = [i for i, s in enumerate(whole[left]) if s == 10000]
+    assert small and all(sz is not None and sz * 512 / (2 * U) < vchart.CONTOUR_MIN_AT[10] for sz in
+                         (whole[left][i] for i in small))
+    # A ring that reaches a block round the tile that isn't there is kept rather than cut.
+    only_left = vchart.judge_contours({left: pieces[left]}, vchart.JUDGE_TOL * vchart.LEVELS[0][1])
+    assert {s for s in only_left[left] if s is not None} == {-1}
+    # The blocks round a zoom-10 tile, one deep: 4 x 4 less its own 2 x 2.
+    ring_keys = vchart.ring_of(10, bx >> 1, by >> 1, 1)
+    assert len(ring_keys) == 12 and left not in ring_keys and (bx - 1, by - 1) in ring_keys
+
+
 def test_crowded_lit_marks_thinned_zoomed_out():
     # Lit spar buoys every 6 units along a fairway, a sector light among them, and a lone
     # lit buoy out at sea (what one looks for).

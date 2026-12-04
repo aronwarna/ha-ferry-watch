@@ -383,7 +383,7 @@
     let tucked = store.get("fw-tucked") === "1";
     function renderTuck() {
       document.body.classList.toggle("bottom-tucked", tucked);
-      const barOn = !bar.hidden, stripOn = Boolean(strip && !strip.hidden);
+      const barOn = !bar.hidden, stripOn = Boolean(strip && !strip.hidden && !document.body.classList.contains("no-strip"));
       stripTuck.hidden = tucked || barOn || !stripOn;
       peek.hidden = !tucked || !(barOn || stripOn);
       const label = barOn ? clockEl.textContent : "Ships";
@@ -400,6 +400,7 @@
     bar.querySelector(".tb-tuck").addEventListener("click", () => setTucked(true));
     stripTuck.addEventListener("click", () => setTucked(true));
     peek.addEventListener("click", () => setTucked(false));
+    window.addEventListener("fw-strip", renderTuck);  // the ferry cards switched on or off
     renderTuck();
     const toggle = bar.querySelector(".player-toggle");
     const range = bar.querySelector(".player-range");

@@ -565,7 +565,7 @@
           ctx.moveTo(ax - 3, y + (up ? 2 : -2)); ctx.lineTo(ax + 3, y + (up ? 2 : -2)); ctx.lineTo(ax, y + (up ? -3 : 3));
           ctx.fill();
         }
-        if (p.key) hits.push({ x: p.x, y: p.y, hw: tw / 2 + 3, key: p.key, lat: p.lat, lon: p.lon });
+        if (p.key) hits.push({ x: p.x, y: p.y, hw: tw / 2 + 3, key: p.key, lat: p.lat, lon: p.lon, name: p.name });
       }
     }
 
@@ -589,7 +589,7 @@
         if (!b) return;
         ev.stopPropagation();
         ev.preventDefault();
-        onStation(b.key, [b.lat, b.lon]);
+        onStation(b.key, [b.lat, b.lon], b.name);
       }, true);
       // A hand over a badge, so it reads as something to tap (the badges are drawn on a
       // canvas, which has no cursor of its own).
@@ -1476,7 +1476,7 @@
 
     // A tap on a station opens its small card on the map (stationcard.js) when the app
     // gives one, else this view.
-    const renderer = mapRenderer((k, ll) => (tap ? tap(k, ll) : open(k)), api);
+    const renderer = mapRenderer((k, ll, name) => (tap ? tap(k, ll, name) : open(k)), api);
     if (globalThis.FerryOverlays) globalThis.FerryOverlays.renderers.snow = renderer;
     return { open, close, isOpen: () => !box.hidden, button, renderer };
   }

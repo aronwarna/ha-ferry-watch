@@ -534,6 +534,9 @@ class IceMaps:
         self._locks: dict[int, asyncio.Lock] = {}
         self.failed: dict[int, tuple[float, Exception]] = {}
         self.listing_error: str | None = None
+        # The days on disk, once looked up (load_kept): the background fill asks about every
+        # day after each download, a file check each, seconds on the NAS (0.83).
+        self._kept: set[int] | None = None
 
     async def _get(self, url: str) -> bytes:
         if self.session is None:
@@ -616,7 +619,28 @@ class IceMaps:
         return self.dir / f"{time.strftime('%Y-%m-%d', time.gmtime(day))}.json.gz"
 
     def kept(self, day: int) -> bool:
+        if self._kept is not None:
+            return day in self._kept
         return self._path(day).exists()
+
+    async def load_kept(self) -> None:
+        """Which days are on disk, looked up once in a thread (then kept up to date)."""
+        if self._kept is None:
+            self._kept = await asyncio.to_thread(self._scan_kept)
+
+    def _scan_kept(self) -> set[int]:
+        out: set[int] = set()
+        try:
+            names = os.listdir(self.dir)
+        except OSError:
+            return out
+        for n in names:
+            if len(n) == 18 and n.endswith(".json.gz"):
+                try:
+                    out.add(calendar.timegm((int(n[:4]), int(n[5:7]), int(n[8:10]), 0, 0, 0, 0, 0, 0)))
+                except ValueError:
+                    continue
+        return out
 
     def summary(self, day: int) -> list[float] | None:
         """[share of the Baltic with ice, thickest cm, ice km²] of a day read before."""
@@ -706,17 +730,26 @@ class IceMaps:
             raise ValueError(f"the ice chart for {time.strftime('%Y-%m-%d', t)} came back empty")
         data = await asyncio.to_thread(parse_zip, body)
         await asyncio.to_thread(_write_kept, self._path(day), data)
+        if self._kept is not None:
+            self._kept.add(day)
         await asyncio.to_thread(self.prune)
         _LOGGER.info("SMHI ice chart for %s read: %d areas", data.get("day"), len(data["areas"]))
         return data
 
     def prune(self) -> None:
+        if self._kept is not None and len(self._kept) <= KEEP_DAYS:
+            return  # well within (the files, thousands on the NAS, are listed only when not)
         try:
             files = sorted(self.dir.glob("*.json.gz"), key=lambda p: p.stat().st_mtime)
         except OSError:
             return
         for old in files[:-KEEP_DAYS]:
             old.unlink(missing_ok=True)
+            if self._kept is not None:
+                try:
+                    self._kept.discard(calendar.timegm(time.strptime(old.name[:10], "%Y-%m-%d")))
+                except ValueError:
+                    pass
 
 
 BALTIC_KM2 = 422_000  # the Baltic Sea with the Kattegat, as the ice services count it

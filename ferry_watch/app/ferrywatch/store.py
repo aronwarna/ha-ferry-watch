@@ -301,11 +301,12 @@ class Store:
         return cur.rowcount
 
     def position_count(self) -> int:
-        """Counting means reading the whole table (a million rows after 60 days), so the
-        count is kept for a few minutes: Settings shows it on every refresh."""
+        """Counting means reading the whole table (a million rows after 60 days, a second or
+        more on the NAS, on the main loop), so it is counted once and then kept up to date as
+        rows come and go (counted again once a day): Settings shows it on every refresh."""
         now = time.monotonic()
         kept = getattr(self, "_count_kept", None)
-        if kept and now - kept[0] < 600:
+        if kept and now - kept[0] < 86400:
             return kept[1]
         n = self.db.execute("SELECT COUNT(*) FROM positions").fetchone()[0]
         self._count_kept = [now, n]
