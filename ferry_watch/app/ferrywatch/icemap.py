@@ -29,6 +29,7 @@ import logging
 import math
 import os
 import struct
+import threading
 import time
 import zipfile
 from array import array
@@ -530,6 +531,7 @@ class IceMaps:
         self._months: dict[str, tuple[float, list[int]]] = {}  # "YYYY/M" -> (read at, days)
         self._months_file: dict[str, list[int]] | None = None
         self._summaries: dict[str, list[float]] | None = None
+        self._summary_lock = threading.Lock()
         self._open: dict[int, Day] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self.failed: dict[int, tuple[float, Exception]] = {}
@@ -656,15 +658,19 @@ class IceMaps:
 
     def _note_summary(self, day: int, d: Day) -> None:
         path = self.dir / "summary.json"
-        # A new dict swapped in whole: the listing may be reading the old one meanwhile.
-        meta = dict(self.summaries())
-        path.parent.mkdir(parents=True, exist_ok=True)
         km2 = ice_km2(d)
-        meta[str(day)] = [round(km2 / BALTIC_KM2, 4), d.thickest(), round(km2, -2)]
-        self._summaries = meta
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(meta, separators=(",", ":")))
-        tmp.replace(path)
+        row = [round(km2 / BALTIC_KM2, 4), d.thickest(), round(km2, -2)]
+        # One at a time (these run in threads: the background fill, the newest day and the
+        # panel's days at once could each add theirs to the same old copy, and lose one).
+        with self._summary_lock:
+            # A new dict swapped in whole: the listing may be reading the old one meanwhile.
+            meta = dict(self.summaries())
+            meta[str(day)] = row
+            self._summaries = meta
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(meta, separators=(",", ":")))
+            tmp.replace(path)
 
     async def ready(self, day: int) -> Day | None:
         """The day, read from SMHI the first time; raises when it can't be read."""

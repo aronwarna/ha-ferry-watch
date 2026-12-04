@@ -46,6 +46,8 @@
 - **One slow service no longer holds up the rest.** Map and weather tiles are fetched up
   to six at a time per service rather than six in all, so a service that hangs (the
   chart server timing out, say) no longer delays the radar or the old photos.
+- An ice chart day's ice share could go missing from the sea ice day line when several
+  days were read at once (the background fill and the panel); each is now kept.
 
 ## 0.83.1
 

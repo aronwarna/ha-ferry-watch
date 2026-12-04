@@ -212,3 +212,26 @@ def test_grids_looked_through_off_the_main_loop(tmp_path):
         assert len(got) == 3 and got["1"] == [0.1, 5]
         assert g.kept(parse_instant("2011-02-04")) and g.read_so_far() == got
     asyncio.run(run())
+
+
+def test_day_summaries_kept_when_noted_at_once(tmp_path):
+    """Days noted from several threads at once (the background fill, the newest day, the
+    panel's days) all stay in the summary: none lost to another's older copy."""
+    import threading
+
+    maps = im.IceMaps(tmp_path, None, fake_icemap_get)
+    d = _day()
+    days = [DAY + i * 86400 for i in range(40)]
+    start = threading.Barrier(len(days))
+
+    def note(day):
+        start.wait()
+        maps._note_summary(day, d)
+    threads = [threading.Thread(target=note, args=(day,)) for day in days]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert all(str(day) in maps.summaries() for day in days)
+    again = im.IceMaps(tmp_path, None, fake_icemap_get)  # and on disk
+    assert len(again.summaries()) == len(days)

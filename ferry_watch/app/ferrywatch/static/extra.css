@@ -1510,6 +1510,9 @@ body:has(.histbar:not([hidden])) .map-fabs { bottom: 200px; }
 }
 .route-room { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .route-room select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px; }
+/* 0.84.0: Settings › Display › Room for the phone's buttons */
+#safe-bottom { font: inherit; font-size: 13.5px; color: var(--text); background: var(--bg); border: 1px solid var(--border);
+  border-radius: 8px; padding: 5px 8px; max-width: 48%; flex: 0 1 auto; }
 .route-checks { border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--warn) 8%, transparent); font-size: 12px; }
 .route-checks summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
 .route-checks ul { list-style: none; margin: 0; padding: 0 6px 6px; max-height: 150px; overflow-y: auto; }
