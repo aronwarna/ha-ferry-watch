@@ -45,6 +45,8 @@ MAX_BYTES = 80 * 1024 * 1024  # overlay tiles on disk, apart from the chart's 30
 MAX_TIMES = 500  # times listed per overlay (the newest)
 RETRY = 120  # s before a failed time list or points run is asked for again
 PRUNE_EVERY = 1800  # s between removals of expired frames while overlays are in use
+WARM_MAX = 120  # tiles waiting to have their other frames fetched (Overlay.warm), at most
+WARM_PARALLEL = 2  # of those fetches at a time (the tile cache allows 6 a source)
 LIST_WAIT = 1.5  # s the list waits for a slow source before answering without its new times
 RUN_KEPT = 60  # s a points run stays parsed in memory after it was last asked for
 MISSING = -32768  # no value, in a binary run
@@ -112,6 +114,9 @@ class Overlay:
     future: Callable[[int, int, int, int], Awaitable[Path | None]] | None = None
     future_from: Callable[[], int | None] | None = None
     sparse: bool = False  # points: a time sends only the points with a value then
+    # Tiles: a tile asked for has the same tile of the source's other frames fetched in the
+    # background, so playing the time bar (the radar's last hour) doesn't wait at each frame.
+    warm: bool = False
     # Points overlays with a history (snow, climate): any day, week, month or year on
     # demand, for the shared playback through a past winter or the years.
     # `history(days, step)` gives the run for those days (UTC day numbers since 1970):
@@ -243,6 +248,8 @@ class Overlays:
         self._pruned = time.time()  # housekeeping prunes at start; this is for in between
         self._prune_task: asyncio.Task | None = None
         self._loads: dict[str, asyncio.Task] = {}  # time lists being fetched for the list
+        self._warm_q: dict[tuple[str, int, int, int], None] = {}  # tiles whose other frames to fetch (Overlay.warm)
+        self._warm_task: asyncio.Task | None = None
 
     def register(self, overlay: Overlay) -> None:
         if overlay.kind == "tiles" and (not overlay.url or not overlay.times):
@@ -442,7 +449,42 @@ class Overlays:
         path = await self.cache.get(f"{o.id}/{ts}", z, x, y, o.tile_url(ts, z, x, y))
         self._note(o)
         self._maybe_prune()
+        if o.warm and path is not None:
+            self._warm(o, z, x, y)
         return path
+
+    def _warm(self, o: Overlay, z: int, x: int, y: int) -> None:
+        """Have the tile's other frames fetched in the background (Overlay.warm)."""
+        key = (o.id, z, x, y)
+        if key in self._warm_q:
+            return
+        self._warm_q[key] = None
+        while len(self._warm_q) > WARM_MAX:  # the oldest wishes go: the view has moved on
+            self._warm_q.pop(next(iter(self._warm_q)))
+        if self._warm_task is None or self._warm_task.done():
+            self._warm_task = asyncio.create_task(self._warm_run())
+
+    async def _warm_run(self) -> None:
+        limit = asyncio.Semaphore(WARM_PARALLEL)  # most of the fetches stay free for what's on screen
+
+        async def one(o: Overlay, ts: int, z: int, x: int, y: int) -> None:
+            async with limit:
+                await self.cache.get(f"{o.id}/{ts}", z, x, y, o.tile_url(ts, z, x, y))
+        while self._warm_q:
+            key = next(reversed(self._warm_q))  # the newest wish first: what is on screen now
+            del self._warm_q[key]
+            o = self.registry.get(key[0])
+            if o is None or self.cache.failing.get(o.id):
+                continue  # a service that fails isn't asked for more
+            _, z, x, y = key
+            base = o.future_from() if o.future_from else None
+            times = [t for t in await self.times(o) if base is None or t <= base]  # forecast frames are made here
+            todo = await asyncio.to_thread(
+                lambda: [t for t in times if not self.cache.path(f"{o.id}/{t}", z, x, y).exists()])
+            try:
+                await asyncio.gather(*(one(o, t, z, x, y) for t in todo))
+            except Exception as err:  # noqa: BLE001 - only a head start: the panel asks again
+                _LOGGER.debug("%s: frames not fetched ahead: %s", o.id, err)
 
     async def _local_tile(self, o: Overlay, ts: int, z: int, x: int, y: int) -> Path | None:
         """A tile made here, kept on disk like a fetched one (and pruned with them)."""

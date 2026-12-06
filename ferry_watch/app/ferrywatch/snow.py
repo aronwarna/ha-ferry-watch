@@ -75,6 +75,8 @@ MAX_BYTES = 16 * 1024 * 1024
 KEPT = 10  # station records kept in memory
 NORMAL = (1991, 2020)  # the climate normal period, as WMO uses now
 NORMAL_MIN = 15  # complete winters needed in it; else all winters are used
+HOLD_DAYS = 2  # days a station's last reading stands in on the map while today's isn't in
+WEEK_DAYS = 8  # days on a station's card (a week and today)
 MAP_DAYS = 21  # days on the map's time bar
 CHANGE_THEN = (1961, 1990)  # "then" on the Over the decades map (winters starting these years)
 CHANGE_NOW = 15  # "now": the last this many full winters
@@ -977,8 +979,14 @@ class SnowHistory:
     def _median(self, key: str) -> array | None:
         """A station's usual depth by day of the winter (for the map's "against normal"),
         worked out once a day."""
-        # Made again each day, and whenever more of the history has come in.
-        stamp = f"{self.today()}|{sorted(self._backs().items())}|{len(self.state.get('se_done', []))}|{len(self.state.get('no_done', []))}"
+        # Made again each day, and when this station's own file changed (not whenever any
+        # station's history grew: during the first downloads that remade all of them on
+        # every look at the map, which made the latest day slow).
+        try:
+            st = self._path(key).stat()
+            stamp = f"{self.today()}|{st.st_mtime_ns}|{st.st_size}"
+        except OSError:
+            stamp = f"{self.today()}|-"
         got = self._medians.get(key)
         if got and got[0] == stamp:
             return got[1]
@@ -1084,21 +1092,49 @@ class SnowHistory:
         idx = [day_index(d) for d in days]
         times = [int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp()) for d in days]
         points, keys, names, rows = [], [], [], []
+        latest: dict[str, int] = {}  # source -> its newest day with readings
+        newest = end >= self.today()
         for m in self.cat.values():
             if m.get("last", -1) < idx[0] or m.get("first", 10 ** 9) > idx[-1]:
                 continue
             vals = [None if v == MISSING else v for v in self._slice(m["k"], idx[0], idx[-1] + 1)]
             if all(v is None for v in vals):
                 continue
+            last = max(j for j, v in enumerate(vals) if v is not None)
+            latest[m["src"]] = max(latest.get(m["src"], -1), last)
+            # FMI's daily readings come in the next day: on the newest days a station shows
+            # its last reading (up to HOLD_DAYS old), marked with its age, rather than nothing.
+            ages = [0] * count
+            if newest:
+                for j in range(max(1, count - HOLD_DAYS), count):
+                    if vals[j] is None and j - last <= HOLD_DAYS and last < j:
+                        vals[j], ages[j] = vals[last], j - last
             med = self._median(m["k"])
             meds = [None if med is None or med[dos_of(d)] == MISSING else med[dos_of(d)] for d in days]
             points.append([m["lat"], m["lon"]])
             keys.append(m["k"])
             names.append(m["n"])
-            rows.append(list(zip(vals, meds)))
-        values = {str(t): [[r[j][0], r[j][1]] for r in rows] for j, t in enumerate(times)}
-        return {"times": times, "fields": ["cm", "normal"], "points": points, "values": values,
-                "info": {"keys": keys, "names": names}}
+            rows.append(list(zip(vals, meds, ages)))
+        values = {str(t): [[r[j][0], r[j][1], r[j][2]] for r in rows] for j, t in enumerate(times)}
+        return {"times": times, "fields": ["cm", "normal", "age"], "points": points, "values": values,
+                "info": {"keys": keys, "names": names,
+                         "latest": {src: days[j].isoformat() for src, j in latest.items()}}}
+
+    def week(self, key: str, end: date | None = None, count: int = WEEK_DAYS) -> dict[str, Any] | None:
+        """A station's `count` days up to `end` (today) with the usual depth on each, for the
+        small card a tap on the map opens."""
+        meta = self.cat.get(key)
+        if not meta or "first" not in meta:
+            return None
+        end = min(end or self.today(), self.today())
+        days = [end - timedelta(days=k) for k in range(count - 1, -1, -1)]
+        i0 = day_index(days[0])
+        vals = self._slice(key, i0, i0 + count)
+        med = self._median(key)
+        return {"k": key, "n": meta["n"], "lat": meta["lat"], "lon": meta["lon"], "src": meta["src"],
+                "days": [d.isoformat() for d in days],
+                "cm": [None if v == MISSING else v for v in vals],
+                "usual": [None if med is None or med[dos_of(d)] == MISSING else med[dos_of(d)] for d in days]}
 
     def _pick(self, key: str, idx: list[int]) -> list[int]:
         """Days idx of a station's file, each read alone (days years apart)."""

@@ -1879,6 +1879,56 @@ def test_zoomed_out_contours_leave_out_single_shoals():
     assert depths(13, key[0] * 4 + 1, key[1] * 4 + 3) == [3]
 
 
+def test_zoomed_out_contours_judged_whole_across_block_edges():
+    """A ring across the edge between two blocks comes as a piece in each (each block keeps
+    its own square and a margin). Judged piece by piece, the cut pieces were kept and drew a
+    dotted line along every block edge zoomed out (ben, Dec 2026). Joined across the edge,
+    a ring is judged as a whole in both blocks' tiles: a small one left out on both sides,
+    a large one kept on both, and a line going on past the blocks always kept."""
+    U, M = vchart.UNITS, vchart.LINE_MARGIN
+    key = blocks_for(11, *tile_at(60.0, 24.4, 11)[1:])[0]
+    bx, by = key[0] & ~1, key[1] & ~1
+    left, right = (bx, by), (bx + 1, by)
+
+    def ring(cx, cy, r, n=24):
+        return [(cx + r * math.cos(2 * math.pi * t / n), cy + r * math.sin(2 * math.pi * t / n)) for t in range(n + 1)]
+
+    lines = [(20, ring(U, 20000, 5000)),  # 10,000 units across: under zoom 10's least, cut by the edge
+             (20, ring(U, 45000, 11000)),  # 22,000 across: kept
+             (10, [(-M, 60000), (2 * U + M, 61000)])]  # goes on past both blocks
+
+    def block(dx):
+        rows = []
+        for depth, pts in lines:
+            own = [(round(x - dx), round(y)) for x, y in pts]
+            for part in vchart.clip_line(own, -M, -M, U + M, U + M):
+                rows.append([[depth], None, [(round(x), round(y)) for x, y in part]])
+        return vchart.layers_from_rows({"contour": rows})
+
+    blocks = {left: block(0), right: block(U)}
+    pieces = {k: vchart.contour_pieces(v["contour"]) for k, v in blocks.items()}
+    whole = vchart.judge_contours(pieces, vchart.JUDGE_TOL * vchart.LEVELS[0][1])
+    for k in blocks:  # (a ring starting in a block comes as two pieces there, joined at its start)
+        assert {s for s in whole[k] if s is not None} == {10000, 22000, -1}, (k, whole[k])
+
+    def depths(w):
+        return sorted(row[0] for row in vchart.make_tile(10, bx >> 1, by >> 1, blocks, None, w).get("contour", ()))
+
+    judged, alone = depths(whole), depths(None)
+    assert judged.count(10) == 2 and judged.count(20) == 3, judged  # the long line and the large ring, a piece a block (two where it starts)
+    assert alone.count(20) == 6, alone
+    assert alone.count(20) > judged.count(20)  # judged by pieces: the small ring's halves stayed
+    small = [i for i, s in enumerate(whole[left]) if s == 10000]
+    assert small and all(sz is not None and sz * 512 / (2 * U) < vchart.CONTOUR_MIN_AT[10] for sz in
+                         (whole[left][i] for i in small))
+    # A ring that reaches a block round the tile that isn't there is kept rather than cut.
+    only_left = vchart.judge_contours({left: pieces[left]}, vchart.JUDGE_TOL * vchart.LEVELS[0][1])
+    assert {s for s in only_left[left] if s is not None} == {-1}
+    # The blocks round a zoom-10 tile, one deep: 4 x 4 less its own 2 x 2.
+    ring_keys = vchart.ring_of(10, bx >> 1, by >> 1, 1)
+    assert len(ring_keys) == 12 and left not in ring_keys and (bx - 1, by - 1) in ring_keys
+
+
 def test_crowded_lit_marks_thinned_zoomed_out():
     # Lit spar buoys every 6 units along a fairway, a sector light among them, and a lone
     # lit buoy out at sea (what one looks for).
@@ -1962,3 +2012,60 @@ def test_land_abroad_turns_the_same_way_as_the_base_map():
             assert all(_signed(ring) <= 0 for ring in land)
     assert vchart.land_ring([0, 0, 0, 10, 10, 10, 10, 0]) == [0, 0, 0, 10, 10, 10, 10, 0]
     assert _signed(vchart.land_ring([0, 0, 10, 0, 10, 10, 0, 10])) < 0
+
+
+def test_zoomed_out_bothnian_bay_maze_of_20m_lines_thinned():
+    # The open Bay of Bothnia (ben, Dec 2026): 20 m rings a few km across all over a flat
+    # 10-30 m seabed made zooms 8-9 a maze; zoomed out only the bigger shapes stay.
+    loop = [(10000, 10000), (40000, 10000), (40000, 30000), (10000, 30000), (10000, 10000)]
+    big = [(5000, 5000), (60000, 5000), (60000, 60000), (5000, 60000), (5000, 5000)]
+    key = blocks_for(11, *tile_at(65.0, 24.4, 11)[1:])[0]
+    layers = vchart.layers_from_rows({"contour": [[[20], None, loop], [[20], None, big]]})
+
+    def count(z):
+        s = 11 - z
+        return len(vchart.make_tile(z, key[0] >> s, key[1] >> s, {key: layers}).get("contour", ()))
+
+    assert count(9) == 1 and count(10) == 2 and count(11) == 2
+
+
+def test_bay_of_bothnia_border_follows_the_real_one():
+    # ben, Dec 2026: a white strip between Finland's and Sweden's depths that never filled.
+    # FINNISH_WATERS ran up to 10 km west of the real border there, so the Swedish depths
+    # stopped short and Traficom has none past the border.
+    from ferrywatch.charts import _inside
+    assert not _inside(23.95, 65.40) and not _inside(22.5, 64.5) and not _inside(21.6, 63.85)
+    assert _inside(24.10, 65.40) and _inside(22.9, 64.5) and _inside(21.95, 63.85)
+    # Foreign parts built before it moved are made again up there, not elsewhere.
+    hap = tile_at(65.4, 23.9, vchart.BLOCK_Z)[1:]
+    tal = tile_at(59.45, 24.5, vchart.BLOCK_Z)[1:]
+    assert vchart.part_rev("fx", hap) == 2 and vchart.part_rev("fx", tal) == 1
+    assert vchart._fetch_again({"rev": 1}, f"{hap[0]}_{hap[1]}.fx.fwc")
+    assert not vchart._fetch_again({"rev": 1}, f"{tal[0]}_{tal[1]}.fx.fwc")
+    assert vchart.part_rev("", hap) == 0
+
+
+def test_swedish_depths_reach_the_real_border_in_the_bay_of_bothnia():
+    from ferrywatch import foreign
+
+    class Flat:
+        def depth_m(self, mx, my, lon, lat):
+            return 15.0
+
+    _, bx, by = tile_at(65.40, 24.0, vchart.BLOCK_Z)
+    built = foreign.BlockBuilder(bx, by, Flat()).finish(True)
+    tile = vchart.make_tile(11, bx, by, {(bx, by): built})
+    to_b = vchart.to_block(bx, by)
+
+    def wet(lon, lat):
+        x, y = to_b(*vchart.lonlat_to_mercator(lon, lat))
+        k = vchart.EXTENT / vchart.UNITS
+        return vchart._in_water({"depth": [[4, *rings] for _, *rings in tile["xdepth"]]}, x * k, y * k)
+
+    minx, miny, maxx, maxy = vchart.block_bounds(bx, by)
+    (w, s), (e, n) = vchart.mercator_to_lonlat(minx, miny), vchart.mercator_to_lonlat(maxx, maxy)
+    lat = (s + n) / 2
+    border = 24.137 + (lat - 65.515) * (24.137 - 21.5) / (65.515 - 63.667)
+    assert w < border < e
+    assert wet(border - 0.02, lat)  # Sweden's side, right up to the border
+    assert not wet(border + 0.05, lat)  # Finland's, from Traficom

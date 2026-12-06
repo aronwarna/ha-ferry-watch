@@ -133,6 +133,7 @@
     }
 
     function draw(ctx, w, h, mp, mask) {
+      hits = [];
       const pts = [];
       for (const p of rows()) {
         const v = valueOf(p);
@@ -217,6 +218,11 @@
           ctx.beginPath();
           ctx.roundRect(p.x - tw / 2, y - 8, tw, 16, 8);
           ctx.fill();
+          // a light rim, so the tag reads as something to tap (ben: they didn't look it)
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.32)";
+          ctx.stroke();
+          if (p.key) hits.push({ x: p.x, y, hw: tw / 2 + 3, hh: 11, key: p.key, lat: p.lat, lon: p.lon, name: p.name });
           if (show === "actual") ctx.fillStyle = rgb(colourOf(p.v));
           else {
             const hot = mode === "rain" ? p.v >= 110 : p.v >= 0.3, cold = mode === "rain" ? p.v <= 90 : p.v <= -0.3;
@@ -231,7 +237,44 @@
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = "rgba(8, 13, 26, 0.85)";
         ctx.stroke();
+        if (p.key) hits.push({ x: p.x, y: p.y, hw: 10, hh: 10, key: p.key, lat: p.lat, lon: p.lon, name: p.name });
       }
+    }
+
+    // A tap on a station's tag or dot opens its card, even where another marker sits on the
+    // same spot; a hand over it, as the tags are drawn on a canvas, which has no cursor of
+    // its own (the snow layer's badges do the same).
+    let hits = [], hitMap = null;
+    function stationAt(ev) {
+      if (!layer || !mapRef || !hits.length) return null;
+      const r = mapRef.getContainer().getBoundingClientRect();
+      const x = ev.clientX - r.left, y = ev.clientY - r.top;
+      let best = null, bd = Infinity;
+      for (const b of hits) {
+        const dx = Math.abs(b.x - x), dy = Math.abs(b.y - y);
+        if (dx > b.hw || dy > b.hh) continue;
+        const d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = b; }
+      }
+      return best;
+    }
+    function listenForStations(map) {
+      if (hitMap === map) return;
+      hitMap = map;
+      const box = map.getContainer();
+      box.addEventListener("click", (ev) => {
+        if (ev.target.closest?.(".leaflet-control, .leaflet-popup")) return;
+        const b = stationAt(ev);
+        if (!b) return;
+        ev.stopPropagation();
+        ev.preventDefault();
+        onStation(b.key, [b.lat, b.lon], b.name);
+      }, true);
+      let over = false;
+      box.addEventListener("mousemove", (ev) => {
+        const on = Boolean(!ev.buttons && !ev.target.closest?.(".leaflet-control, .leaflet-popup") && stationAt(ev));
+        if (on !== over) { over = on; box.style.cursor = on ? "pointer" : ""; }
+      }, { passive: true });
     }
 
     // The land to keep (snow.js's: Natural Earth, the drawn chart's coast zoomed in).
@@ -362,18 +405,20 @@
     // The player moved: the step, the fields and "Back to now" follow it.
     function sync(c) {
       ctl = c || ctl;
-      if (!box || !box.isConnected || !ctl) return;
-      const step = ctl.period ? ctl.stepOf() : "month";
+      // (also before the box is in the sheet: with all three date fields showing, the row
+      // was wider than the sheet)
+      if (!box) return;
+      const step = ctl?.period ? ctl.stepOf() : "month";
       const kind = step === "year" ? "year" : step === "month" ? "month" : "day";
       box.querySelectorAll("[data-p]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.p === kind)));
       box.querySelectorAll("[data-in]").forEach((input) => {
         input.hidden = input.dataset.in !== kind;
-        if (ctl.time != null && document.activeElement !== input) {
+        if (ctl?.time != null && document.activeElement !== input) {
           const iso = isoDay(ctl.time);
           input.value = kind === "year" ? iso.slice(0, 4) : kind === "month" ? iso.slice(0, 7) : iso;
         }
       });
-      box.querySelector(".snow-map-now").hidden = !ctl.period;
+      box.querySelector(".snow-map-now").hidden = !ctl?.period;
       if (summaryEl) summaryEl.textContent = summaryText();
     }
 
@@ -391,16 +436,17 @@
           layer = F.canvasLayer(function (ctx, w, h, mp, ready) { draw(ctx, w, h, mp, ready); }, prepare);
           layer.setOpacity(opacity);
           layer.addTo(map);
+          listenForStations(map);
         } else {
           layer.setOpacity(opacity);
           layer.redraw();
         }
         if (summaryEl) summaryEl.textContent = summaryText();
       },
-      hide() { layer?.remove(); layer = null; data = null; },
+      hide() { layer?.remove(); layer = null; data = null; hits = []; },
       valueAt(latlng, map) {
         const p = nearest(latlng, map);
-        if (p?.key) setTimeout(() => onStation(p.key), 0);
+        if (p?.key) setTimeout(() => onStation(p.key, [p.lat, p.lon], p.name), 0);
         return null; // the station's climate opens instead of a popup
       },
       linesKey() {
@@ -450,7 +496,7 @@
     sun: { label: "Sunshine", short: "Sunshine", unit: "h", digits: 0, note: "Hours of sunshine in the year (ERA5)", colour: "#facc15", era: true },
   };
 
-  function create({ api, center, locate, onShowMap }) {
+  function create({ api, center, locate, onShowMap, tap = null }) {
     let stations = null, progress = null, report = null, key = store.get("fw-climate-station");
     let tab = "station", loading = 0;
     let metric = store.get("fw-climate-metric") || "t";
@@ -1041,7 +1087,9 @@
       return b;
     }
 
-    const renderer = mapRenderer((k) => open(k), api);
+    // A tap on a station opens its small card on the map (stationcard.js) when the app
+    // gives one, else this view.
+    const renderer = mapRenderer((k, ll, name) => (tap ? tap(k, ll, name) : open(k)), api);
     if (globalThis.FerryOverlays) globalThis.FerryOverlays.renderers.climate = renderer;
     return { open, close, isOpen: () => !box.hidden, button, renderer };
   }

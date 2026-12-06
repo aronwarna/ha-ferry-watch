@@ -215,3 +215,42 @@ def test_smartroute_and_boats_endpoints(tmp_path):
             assert (await client.post("/api/smartroute", json=bad)).status == 400, bad
 
     run_with_client(tmp_path, body)
+
+
+def test_station_card(tmp_path):
+    """A tap on a snow station: its week of snow with the usual, temperature and rain from
+    the nearest thermometer when the post has none, and the weather station on the spot."""
+    from datetime import date
+
+    from ferrywatch import climate, simclimate, simsnow, snow
+
+    async def body(client, fw):
+        today = date(2026, 2, 12)
+        st = next(r for r in await fw.stations.latest() if "t" in r)
+        fw.snow = snow.SnowHistory(tmp_path / "snow", None, simsnow.fake_get, today=lambda: today)
+        fw.snow.cat["fi1"] = {"k": "fi1", "src": "fmi", "id": 1, "n": "Post", "lat": st["lat"], "lon": st["lon"]}
+        days = {snow.day_index(date(2026, 2, d)): d for d in range(1, 13)}
+        fw.snow.put("fi1", days)
+        fw.snow._note("fi1", days)
+        fw.climate = climate.ClimateHistory(tmp_path / "climate", None, simclimate.fake_get, today=lambda: today, pace=0)
+        fw.climate._station("fi2", "fmi", 2, "Thermometer", st["lat"] + 0.045, st["lon"])
+        fw.climate.put("fi2", "tn", {climate.day_index(date(2026, 2, d)): -50 - d for d in range(1, 12)})
+        fw.climate.put("fi2", "tx", {climate.day_index(date(2026, 2, d)): 10 + d for d in range(1, 12)})
+
+        card = await (await client.get("/api/card/fi1")).json()
+        assert card["n"] == "Post" and card["live"] is True
+        assert card["snow"]["days"][0] == "2026-02-05" and card["snow"]["cm"] == list(range(5, 13))
+        temp = card["temp"]
+        assert temp["k"] == "fi2" and 4.5 < temp["km"] < 5.5  # the post has no thermometer
+        assert temp["tn"][0] == -5.5 and temp["tx"][0] == 1.5 and temp["tn"][-1] is None  # today not in yet
+        assert card["now"]["id"] == st["id"] and card["now"]["m"] == 0
+
+        past = await (await client.get("/api/card/fi1?date=2026-02-08")).json()
+        assert past["snow"]["days"][-1] == "2026-02-08" and past["live"] is False and "now" not in past
+        assert (await client.get("/api/card/fi1?date=08.02.2026")).status == 400
+        assert (await client.get("/api/card/nothing")).status == 404
+
+        only = await (await client.get("/api/card/fi2")).json()  # a climate station without snow
+        assert "snow" not in only and only["temp"]["k"] == "fi2" and only["temp"]["km"] == 0
+
+    run_with_client(tmp_path, body)

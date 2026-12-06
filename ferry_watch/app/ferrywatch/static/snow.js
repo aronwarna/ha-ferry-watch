@@ -101,7 +101,7 @@
   // The field between stations: a smooth weighted mean (Gaussian, SIGMA_KM wide) of the
   // stations within REACH_KM, fully coloured up to FULL_KM from the nearest station and
   // fading out by REACH_KM; then cut to land (Finland, Sweden and Norway's side of the sea).
-  const SIGMA_KM = 55, FULL_KM = 100, REACH_KM = 180;
+  const SIGMA_KM = 55, FULL_KM = 100, REACH_KM = 180, MAP_CORE = 30;
   const PIC_SIGMA = 170, PIC_CORE = 35, PIC_FULL = 170, PIC_REACH = 320; // Decades pictures (km)
   const CELL = 6; // CSS px per field cell
 
@@ -374,16 +374,18 @@
     const pastDay = () => (data?.time != null && isoDay(data.time) < todayIso() ? data.time : null);
 
     function draw(ctx, w, h, mp, masks) {
+      hits = [];
       if (!data) return;
       const ic = at("cm"), keys = data.info?.keys || [], names = data.info?.names || [];
+      const ia = data.fields.includes("age") ? at("age") : -1; // days old: today's not in yet
       const diff = mode === "diff";
       const pts = [];
       data.points.forEach((p, i) => {
         if (p[ic] == null) return;
         if (diff && p[ic + 1] == null) return;
         const s = mp.latLngToContainerPoint([p[0], p[1]]);
-        pts.push({ x: s.x, y: s.y, kmPx: Math.cos(p[0] * Math.PI / 180) / (256 * 2 ** mp.getZoom() / 40075.016),
-          cm: p[ic], normal: p[ic + 1], key: keys[i], name: names[i],
+        pts.push({ x: s.x, y: s.y, lat: p[0], lon: p[1], kmPx: Math.cos(p[0] * Math.PI / 180) / (256 * 2 ** mp.getZoom() / 40075.016),
+          cm: p[ic], normal: p[ic + 1], key: keys[i], name: names[i], age: ia >= 0 ? p[ia] || 0 : 0,
           v: diff ? p[ic] - p[ic + 1] : p[ic] });
       });
       if (!pts.length) return;
@@ -396,11 +398,7 @@
       const north = mp.containerPointToLatLng([0, 0]).lat;
       const pxKmMax = pxKmEq / Math.cos(Math.min(85, Math.abs(north)) * Math.PI / 180);
       const Rpx = REACH_KM * pxKmMax;
-      // A whole-country picture: a much wider, softer blend than the map's, so the stations
-    // melt into one spread instead of a blob each. Inverse-distance weights (no flat top
-    // round a station) under a wide Gaussian (far stations count little); land more than
-    // PIC_FULL km from every station fades out by PIC_REACH km.
-    const inv2s2 = 1 / (2 * PIC_SIGMA * PIC_SIGMA), R2 = PIC_REACH * PIC_REACH;
+      const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
       const lines = style.mode === "lines";
       if (REACH_KM * pxKmEq * 2 > CELL * 1.5) {
         const gw = Math.ceil(w / CELL) + 2, gh = Math.ceil(h / CELL) + 2;
@@ -430,30 +428,38 @@
                 if (got) near = near.concat(got);
               }
             }
-            let sw = 0, sv = 0, best = Infinity;
+            let sw = 0, sv = 0, sb = 0, best = Infinity;
             for (const p of near) {
               // km between the cell and the station, at the latitude between them
               const kx = (p.x - x) * (kmPx + p.kmPx) / 2, ky = (p.y - y) * (kmPx + p.kmPx) / 2;
               const d2 = kx * kx + ky * ky;
               if (d2 >= R2) continue;
               if (d2 < best) best = d2;
-              const wgt = Math.exp(-d2 * inv2s2) / (d2 + PIC_CORE * PIC_CORE);
+              // Gaussian, sharpened near a station so its own reading wins there (a
+              // bare station isn't tinted by the snow 100 km away).
+              const wgt = Math.exp(-d2 * inv2s2) / (d2 + MAP_CORE * MAP_CORE);
               sw += wgt;
               sv += wgt * p.v;
+              if (p.cm >= 1) sb += wgt;
             }
             if (!sw) continue;
             const v = sv / sw;
+            // How much of the blend comes from stations with snow: where the nearby stations
+            // read 0, the snow 30-50 km away doesn't tint the ground around them.
+            const share = sb / sw;
             const dist = Math.sqrt(best);
-            const f = Math.max(0, Math.min(1, (dist - PIC_FULL) / (PIC_REACH - PIC_FULL)));
-        const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
+            const f = Math.max(0, Math.min(1, (dist - FULL_KM) / (REACH_KM - FULL_KM)));
+            const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
             if (lines) { if (cover >= 0.35) vals[gy * gw + gx] = v; continue; }
             let alpha;
             if (diff) {
               if (Math.abs(v) < 1) continue;
               alpha = Math.min(0.85, 0.3 + Math.abs(v) / 25);
             } else {
-              if (v < 0.5) continue;
-              alpha = Math.min(1, v * 2 - 1) * (0.58 + 0.3 * Math.min(1, v / 40));
+              if (v < 1) continue; // under 1 cm counts as bare: no colour
+              const g = Math.max(0, Math.min(1, (share - 0.25) / 0.5));
+              alpha = Math.min(1, (v - 0.5) / 3) * (0.52 + 0.36 * Math.min(1, v / 40)) * g * g * (3 - 2 * g);
+              if (alpha < 0.03) continue;
             }
             const [r, g, bl] = diff ? diffRgb(v) : mapRgb(v);
             const j = 4 * (gy * gw + gx);
@@ -543,7 +549,9 @@
           ctx.fill();
           ctx.lineWidth = badge === "c" ? 2 : 1.6;
           ctx.strokeStyle = badge === "a" ? ring(p) : badge === "b" ? "rgba(8, 13, 26, 0.9)" : "#ffffff";
+          if (p.age) ctx.setLineDash([3, 2.5]); // an earlier day's reading (today's not in yet)
           ctx.stroke();
+          ctx.setLineDash([]);
           ctx.fillStyle = badge === "a"
             ? (diff ? (dv >= 1 ? "#93c5fd" : dv <= -1 ? "#fdba74" : "#cbd5e1") : p.cm > 0 ? "#ffffff" : "#94a3b8")
             : inkOn(col);
@@ -557,7 +565,39 @@
           ctx.moveTo(ax - 3, y + (up ? 2 : -2)); ctx.lineTo(ax + 3, y + (up ? 2 : -2)); ctx.lineTo(ax, y + (up ? -3 : 3));
           ctx.fill();
         }
+        if (p.key) hits.push({ x: p.x, y: p.y, hw: tw / 2 + 3, key: p.key, lat: p.lat, lon: p.lon, name: p.name });
       }
+    }
+
+    // A tap on a badge opens that station's winters, even where a weather station's or a
+    // ship's marker sits on the same spot (they would take the tap otherwise: the
+    // FMI stations measure snow and weather at the same place).
+    let hits = [], hitMap = null;
+    function badgeAt(ev) {
+      if (!layer || !mapRef || !hits.length) return null;
+      const r = mapRef.getContainer().getBoundingClientRect();
+      const x = ev.clientX - r.left, y = ev.clientY - r.top;
+      return hits.find((b) => Math.abs(b.x - x) <= b.hw && Math.abs(b.y - y) <= 11) || null;
+    }
+    function listenForBadges(map) {
+      if (hitMap === map) return;
+      hitMap = map;
+      const box = map.getContainer();
+      box.addEventListener("click", (ev) => {
+        if (ev.target.closest?.(".leaflet-control, .leaflet-popup")) return;
+        const b = badgeAt(ev);
+        if (!b) return;
+        ev.stopPropagation();
+        ev.preventDefault();
+        onStation(b.key, [b.lat, b.lon], b.name);
+      }, true);
+      // A hand over a badge, so it reads as something to tap (the badges are drawn on a
+      // canvas, which has no cursor of its own).
+      let over = false;
+      box.addEventListener("mousemove", (ev) => {
+        const on = Boolean(!ev.buttons && !ev.target.closest?.(".leaflet-control, .leaflet-popup") && badgeAt(ev));
+        if (on !== over) { over = on; box.style.cursor = on ? "pointer" : ""; }
+      }, { passive: true });
     }
 
     const prepare = async (mp, w, h) => (data ? { land: await landMask(api, mp, w, h) } : null);
@@ -655,6 +695,7 @@
       draw(group, d, { opacity, map, style: st }) {
         data = d;
         mapRef = map;
+        listenForBadges(map);
         style = st || { mode: "colour" };
         if (!layer) {
           const F = globalThis.FerryFields;
@@ -666,23 +707,36 @@
           layer.redraw();
         }
       },
-      hide() { layer?.remove(); layer = null; data = null; },
+      hide() { layer?.remove(); layer = null; data = null; hits = []; },
       valueAt(latlng, map) {
         const i = nearest(latlng, map);
         if (i == null) return null;
         const key = data.info?.keys?.[i];
-        if (key) setTimeout(() => onStation(key), 0);
+        const p = data.points[i];
+        if (key) setTimeout(() => onStation(key, [p[0], p[1]]), 0);
         return null; // the history opens instead of a popup
       },
       linesKey() { return mode === "diff" ? "cm against the usual, dashed where less" : "depth lines, the snow edge bold"; },
       legend() {
         const past = pastDay();
         const note = past != null ? `on ${longDay(past)}` : "tap a station for its winters";
+        // How fresh each country's readings are, on the newest day (FMI's come in a day later).
+        let fresh = "";
+        const latest = data?.info?.latest;
+        if (latest && data.time != null) {
+          const day = isoDay(data.time), order = [["fmi", "Finland"], ["smhi", "Sweden"], ["met", "Norway"]];
+          const got = order.filter(([k]) => latest[k]);
+          if (got.length && got.every(([k]) => latest[k] <= day) && got.some(([k]) => latest[k] === day || latest[k] >= todayIso())) {
+            const label = (iso) => (iso === todayIso() ? "today" : new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }));
+            fresh = `Latest readings: ${got.map(([k, name]) => `${name} ${label(latest[k])}`).join(" · ")}`;
+            if (got.some(([k]) => latest[k] < day)) fresh += " · dashed badges show an earlier day";
+          }
+        }
         if (mode === "diff") {
-          return { unit: "cm against the usual", gradient: DIFF_GRADIENT, note,
+          return { unit: "cm against the usual", gradient: DIFF_GRADIENT, note, fresh,
             ticks: [[0, "−40"], [33.3, "−5"], [50, "0"], [66.7, "+5"], [100, "+40"]] };
         }
-        return { unit: "cm", gradient: MAP_GRADIENT, note,
+        return { unit: "cm", gradient: MAP_GRADIENT, note, fresh,
           ticks: [[0, 0], [33.3, 15], [50, 30], [66.7, 60], [100, "150+"]] };
       },
       summary() { return data ? summaryText() : null; },
@@ -692,7 +746,7 @@
 
   // --- the view ---------------------------------------------------------------------------
 
-  function create({ api, center, locate }) {
+  function create({ api, center, locate, tap = null }) {
     let stations = null, progress = null, report = null, key = store.get("fw-snow-station");
     let compare = [], metric = store.get("fw-snow-metric") || "days", tab = "station", loading = 0;
 
@@ -1420,7 +1474,9 @@
       return b;
     }
 
-    const renderer = mapRenderer((k) => open(k), api);
+    // A tap on a station opens its small card on the map (stationcard.js) when the app
+    // gives one, else this view.
+    const renderer = mapRenderer((k, ll, name) => (tap ? tap(k, ll, name) : open(k)), api);
     if (globalThis.FerryOverlays) globalThis.FerryOverlays.renderers.snow = renderer;
     return { open, close, isOpen: () => !box.hidden, button, renderer };
   }

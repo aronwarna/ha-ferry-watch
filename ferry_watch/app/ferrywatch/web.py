@@ -31,12 +31,15 @@ from aiohttp import WSMsgType, web
 from . import __version__, boats, config, dayscore, diagnostics, notices, satellite, stats
 from .airhistory import PERIODS
 from .charts import in_finnish_waters
+from .geo import distance_m
 from .config import DEV
 from .notify import sun_place
 from .fleets import FLEET_IDS
 from .tracker import STOP_SPEED
 from .vchart import MIN_Z, WATER_MAX_Z
 
+CARD_LIVE_WAIT = 2.5  # s a card waits for FMI's weather stations before showing without them
+CARD_LIVE_M = 3000  # m: a weather station this close to a snow station counts as the same place
 SAMPLES_KEPT = 10  # chart samples kept in the media folder (newest)
 SAMPLE_NAME = re.compile(r"chart-[0-9.-]+N-[0-9.-]+E-[0-9-]+\.json")
 TILE_WAIT = 0.3  # s a drawn-chart tile request may wait for its data before answering "pending"
@@ -280,6 +283,7 @@ class Web:
         self._fleet_pushed: dict[int, float] = {}  # mmsi -> when its last position went out
         self._fleet_pending: set[int] = set()
         self._finder = None  # search (find.py), made on first use
+        self._card_live: asyncio.Future | None = None  # the weather stations' refresh a card waits on
         self.app = web.Application(middlewares=[ingress_only, compress_answers], client_max_size=10 * 1024 * 1024)
         r = self.app.router
         r.add_get("/", self.index)
@@ -316,6 +320,7 @@ class Web:
         r.add_get("/api/climate", self.climate_stations)
         r.add_get("/api/climate/map", self.climate_map)
         r.add_get("/api/climate/{key}", self.climate_station)
+        r.add_get("/api/card/{key}", self.station_card)
         r.add_post("/api/notify/test", self.test_notification)
         r.add_get("/api/notify/picture/{name}", self.notify_picture)
         r.add_post("/api/fleets/{fleet_id}", self.set_fleet)
@@ -326,6 +331,7 @@ class Web:
         r.add_get("/api/mapcovers", self.mapcovers)
         r.add_get("/api/mapsave", self.mapsave_status)
         r.add_post("/api/mapsave/plan", self.mapsave_plan)
+        r.add_post("/api/mapsave/here", self.mapsave_here)
         r.add_post("/api/mapsave", self.mapsave_start)
         r.add_delete("/api/mapsave", self.mapsave_stop)
         r.add_post("/api/mapsave/limit", self.mapsave_limit)
@@ -739,6 +745,11 @@ class Web:
     async def mapsave_plan(self, request: web.Request) -> web.Response:
         box, layers, zmax, _ = await self._save_args(request)
         return web.json_response(await asyncio.to_thread(self.fw.maps.save_plan, box, layers, zmax))
+
+    async def mapsave_here(self, request: web.Request) -> web.Response:
+        """How much of the view the NAS keeps for the photos or maps shown (zmax: the map's zoom)."""
+        box, layers, zmax, _ = await self._save_args(request)
+        return web.json_response(await asyncio.to_thread(self.fw.maps.kept_here, box, layers, zmax))
 
     async def mapsave_start(self, request: web.Request) -> web.Response:
         box, layers, zmax, title = await self._save_args(request)
@@ -1615,6 +1626,67 @@ class Web:
         if data is None:
             raise web.HTTPNotFound()
         return web.json_response(data, dumps=lambda o: json.dumps(o, separators=(",", ":")))
+
+    async def station_card(self, request: web.Request) -> web.Response:
+        """The small card a tap on a snow or climate station opens on the map: its last week
+        of snow, temperature and rain (from the nearest thermometer when the snow post has
+        none) and, where an FMI weather station stands within 3 km, what it measures now."""
+        from datetime import date as _date, timedelta as _timedelta
+        key = request.match_info["key"]
+        if not key.isalnum():
+            raise web.HTTPNotFound()
+        started = time.monotonic()
+        end = None
+        if request.query.get("date"):
+            try:
+                end = _date.fromisoformat(request.query["date"])
+            except ValueError:
+                raise web.HTTPBadRequest(text="date=YYYY-MM-DD") from None
+        snow, climate = self.fw.snow, self.fw.climate
+        out: dict[str, Any] = {"k": key}
+        place = None
+        if snow:
+            week = await asyncio.to_thread(snow.week, key, end)
+            if week:
+                out["snow"] = week
+                place = week
+        if climate:
+            meta = climate.cat.get(key)
+            if place is None and meta:
+                place = {"k": key, "n": meta["n"], "lat": meta["lat"], "lon": meta["lon"], "src": meta["src"]}
+            if place:
+                temp = await asyncio.to_thread(climate.week, key, place["lat"], place["lon"], end)
+                if temp:
+                    out["temp"] = temp
+        if place is None:
+            raise web.HTTPNotFound()
+        out.update({"n": place["n"], "lat": place["lat"], "lon": place["lon"], "src": place["src"]})
+        st = getattr(self.fw, "stations", None)
+        live = end is None or (snow or climate).today() - end <= _timedelta(days=1)
+        out["live"] = live
+        if st and place["src"] == "fmi" and live:
+            # The weather stations' latest values are kept 10 minutes; when they're older the
+            # card doesn't wait long for FMI (the refresh carries on for the next tap).
+            if self._card_live is None or self._card_live.done():
+                self._card_live = asyncio.ensure_future(st.latest())
+            try:
+                rows = await asyncio.wait_for(asyncio.shield(self._card_live), CARD_LIVE_WAIT)
+            except Exception:  # noqa: BLE001 - the card shows without the weather now
+                rows = list(st.stations.values())
+            near, near_m = None, CARD_LIVE_M
+            for row in rows:
+                if "t" not in row and "ws" not in row:
+                    continue
+                d = distance_m(place["lat"], place["lon"], row["lat"], row["lon"])
+                if d <= near_m:
+                    near, near_m = row, d
+            if near and time.time() - near.get("ts", 0) < 3 * 3600:
+                out["now"] = {k: near[k] for k in ("id", "name", "ts", "t", "ws", "wg", "wd", "sea") if k in near}
+                out["now"]["m"] = round(near_m)
+        took = time.monotonic() - started
+        if took > 2:
+            _LOGGER.info("The card for station %s took %.1f s", key, took)
+        return web.json_response(out, dumps=lambda o: json.dumps(o, separators=(",", ":")))
 
     # --- trip logbook (the Garmin plotter's tracks) -------------------------------------
 

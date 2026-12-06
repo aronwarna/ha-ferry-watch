@@ -8,6 +8,8 @@ FMI's snow depth comes from the snow simulator, so both views tell the same wint
 
 from __future__ import annotations
 
+import asyncio
+
 import json
 import math
 import random
@@ -89,7 +91,7 @@ def _today() -> date:
 
 def _fmi_daily(p: dict[str, str]) -> str:
     start = date.fromisoformat(p["starttime"][:10])
-    end = min(date.fromisoformat(p["endtime"][:10]), _today())
+    end = min(date.fromisoformat(p["endtime"][:10]), _today() - timedelta(days=1))  # FMI's daily values come in the next day
     if (end - start).days > 100:
         raise ValueError("simulated: too long")
     names = p["parameters"].split(",")
@@ -250,6 +252,12 @@ def _era(p: dict[str, str]) -> str:
 
 
 async def fake_get(url: str, params: Any = None, auth: str | None = None) -> str:
+    # Made up in a thread, as a real answer comes over the network: years of synthetic days
+    # take a while, and on the main loop they showed up as the sim's own stalls.
+    return await asyncio.to_thread(_fake_answer, url, params)
+
+
+def _fake_answer(url: str, params: Any = None) -> str:
     p = dict(params or [])
     if url == FMI_WFS:
         if p.get("storedquery_id") == FMI_DAILY:

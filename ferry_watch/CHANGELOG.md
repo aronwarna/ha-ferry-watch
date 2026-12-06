@@ -1,5 +1,150 @@
 # Changelog
 
+## 0.84.0
+
+- **Everything is quicker again.** Filling in the ice chart's history in the background
+  held up the whole app for 0.4 to 3 seconds at a time, about 40% of the time on the NAS
+  (Diagnostics said "Held up 784 times, 874 s"): after every day it downloaded, it went
+  through all 7,800 days since 1980 again and looked through its folders on disk. That is
+  now worked out once and kept up to date (choosing the next day takes about a
+  millisecond), and the disk is looked through in the background. Counting the chart's
+  files and the ferry positions no longer holds the app up either. Taps, popups, the
+  Stats tab and every weather layer were waiting behind this.
+- **No grid in the zoomed-out chart.** Depth contours were judged one chart block at a
+  time, so a contour crossing a block edge could be kept on one side and dropped on the
+  other: its ends lined up along the block edges as a grid. Now each contour is judged
+  whole across the edges. The NAS redraws its chart pictures once after the update, so
+  the chart is slower to appear for a while the first time an area is seen.
+- **No ferry cards along the bottom.** The map is clear by default; tap a ferry on the
+  map or find it in the Ships tab. Settings › Display › "Ferry cards along the bottom"
+  brings them back.
+- **The phone's own buttons no longer cover the controls.** Home Assistant's app draws
+  under Android's back and home buttons, and the panel didn't know. It now asks Home
+  Assistant how much of the screen they take and keeps the time bar, the zoom buttons
+  and the route panel above them. If they are still covered, Settings › Display ›
+  "Room for the phone's buttons" sets it by hand (kept for that phone only).
+- **The station graph has a scale.** Temperature lines and values at the side, the
+  rain's amounts, and the snow depth written at its first, deepest and last day. The card
+  opens at once with the station's name while the week loads, and a station looked at in
+  the last five minutes opens straight away.
+- **Climate history stations can be tapped,** with a hand pointer over them, and open
+  the station's week. Its controls fit on a phone screen (nothing runs off the edge), and
+  only the date field for the step being shown is there.
+- **Historic maps say what's on the NAS.** A note in the bar: "Saved on the NAS" (down
+  to the sharpest pictures), "Saved to zoom 16", "Partly saved" or "Not saved on the
+  NAS"; tap it to save the area. Looking at a place keeps it at that zoom anyway, so the
+  note is about zooming in from there.
+- **Old maps load quicker zoomed in.** Scanned old maps hold no more detail past zoom 17,
+  so closer in their zoom-17 pictures are enlarged instead of downloading up to 16 times
+  as many (and the ones saved on the NAS are the ones shown).
+- **The rain radar plays without stopping.** As soon as it shows, the NAS fetches the
+  hour's other frames of what is on screen, and while playing, three frames ahead load
+  out of sight (it was one), so the first round no longer waits at every frame.
+- **Light pollution draws ten times quicker or more.** Its map pictures were worked out a
+  pixel at a time (most of a second each on the NAS, with the rest of the app waiting);
+  Pillow now does the same sums, in a few hundredths of a second, with the same colours.
+- **One slow service no longer holds up the rest.** Map and weather tiles are fetched up
+  to six at a time per service rather than six in all, so a service that hangs (the
+  chart server timing out, say) no longer delays the radar or the old photos.
+- An ice chart day's ice share could go missing from the sea ice day line when several
+  days were read at once (the background fill and the panel); each is now kept.
+
+## 0.83.1
+
+- **Tapping a station is quick and looks tappable.** The pointer turns into a hand over a
+  snow or climate badge, and the card opens at once ("Loading…") instead of after the
+  answer. The live reading from the FMI weather station on the spot is waited on for at
+  most 2.5 s (it could hold the card up to 10 s before); a card that still takes over 2 s
+  is written to the log.
+- **No colour around bare ground.** The snow colour now fades out where most nearby
+  stations read 0 cm, so a lone snowy station no longer tints a whole region of bare ones,
+  and thin snow is drawn lighter. A single deep station stands out less as a dark blob.
+- **The newest day is no longer empty in Finland.** FMI publishes each day's snow depth
+  the next day, so on today (and yesterday) a station shows its last reading, up to 2 days
+  old, with a dashed badge, rather than nothing.
+- **Each country's latest reading in the legend.** The legend says the newest day with
+  readings for Finland, Sweden and Norway, and the sea ice's "held from an earlier day"
+  note moved from the player into the legend too.
+- The station card puts an earlier day's snow reading in its label ("Snow, Tue"), so the
+  comparison with the usual fits.
+
+## 0.83.0
+
+- **A station's week on the map.** Tapping a snow station (or a climate station) now opens
+  a small card right on the map instead of jumping to the Snow view:
+  - **Three key figures:** today's snow depth against the usual, the latest day's low and
+    high temperature (and how much warmer or colder the week ran than usual), and the
+    week's rain and snowfall (as water) against the usual.
+  - **One graph for the week:** the day's low to high temperature as a shaded band (red
+    above 0 °C, blue below, 0 °C dotted), rain as blue bars and snow depth as a line.
+  - **Now:** temperature and wind from an FMI weather station on the same spot.
+  - Where the snow post has no thermometer (common in Sweden), the nearest one within
+    15 km is used and named.
+  Tap the snow figure (or the graph) to open Snow history, the temperature or rain figure
+  to open Climate history. The card shows the week up to the day on the time bar, so a
+  past winter's week can be looked at too.
+
+## 0.82.0
+
+- **A calmer map.** The ordinary map is an overview again, and the sea detail lives on
+  the chart:
+  - **No trails behind ships.** Tap a ship and its whole trip since port shows, as
+    before. Layers › Traffic › **Trails behind ships** brings back the last hour behind
+    every ship.
+  - **Every ship the same small mark.** Your ferries and fleet ships now get the small
+    triangle other ships always had (a dot when lying still), the same size, a little
+    smaller zoomed out. Your ferries keep their colour and name tag.
+  - **Sea detail on the chart only.** Harbours, faulty lights and buoys, nautical
+    warnings, sea weather warning areas, bridges and locks and speed limit areas now
+    show only on the Chart. Map, Satellite, Terrain, Recent and Historic show ships,
+    places and the weather you switch on. A sea weather warning for your own waters
+    still shows in the weather pill. Layers › **Sea details on every map** brings them
+    back everywhere. Speed limit areas still show on any map while you plan a route.
+- **A calmer chart zoomed out.**
+  - **Faulty lights and buoys** show from zoom 11, where the chart draws its buoys and
+    lights, as a smaller see-through ring. There were dozens along the coast at zoom 8.
+  - **Nautical warnings** are smaller and see-through. Zoomed out, diamonds that would
+    overlap merge into one with their number; tap it to zoom in to them.
+  - **Bridges and locks** show from zoom 10 (was 9), a little smaller.
+- **Layers is tidier.** Everything that shows only on the chart is in one group, with the
+  new **Sea details on every map** switch at its end. Nature reserves moved to **On every
+  map**, where they already showed. The map key explains the ship marks and the merged
+  warning signs.
+- Fixed: after a fleet ship was tapped and closed it no longer sits on top of your own
+  ships, and the 24-hour trails while editing areas no longer shrink to an hour as new
+  positions come in.
+
+## 0.81.6
+
+- **The empty strip in the Bay of Bothnia is filled.** Between Finland's and Sweden's
+  depths a strip up to 10 km wide, from Tornio down towards the Kvarken, never got any
+  depths at any zoom and stayed plain white. The add-on's outline of Finnish waters ran
+  west of the real border there, so the Swedish depths stopped at that line while
+  Traficom's stop at the border itself. The outline now follows the real border (the
+  territorial sea round Kataja and the 1972 Finland-Sweden continental shelf line), and
+  the Swedish side up there is built again by itself after the update.
+- **A calmer Bay of Bothnia zoomed out.** Out there the sea is a flat 10-30 m, and the
+  20 m line wanders round every rise of the seabed, so zooms 8-10 were a maze of small
+  blue rings and scraps. Zoomed out, only depth lines a few km across or more are drawn
+  now (closer in, every one as before).
+
+## 0.81.5
+
+- **No snow colour where there is no snow.** Since 0.79.2 the live snow map had borrowed
+  the much wider blend meant for the Decades pictures, so a deep-snow station 150 km away
+  tinted places that had 0 cm (Åland, for example). The map uses its own narrow blend
+  again, leans on the nearest station, and leaves anything under 1 cm uncoloured.
+- **The latest day loads faster.** The usual depth for each station was worked out again
+  on every map request while old winters were still downloading. Each station's usual is
+  now kept until that station's own file changes.
+- **Snow stations can be tapped where a weather station sits on top.** At Mariehamn (and
+  other places with an FMI weather station at the same spot) the weather marker took the
+  tap. A tap on a snow badge now always opens that snow station.
+- **The player and the ship cards tuck away.** A small arrow tab on top of the time bar
+  (or above the ship cards when no player is shown) slides them down out of sight. A pill
+  at the bottom brings them back and keeps showing the day or time while hidden. The
+  choice is remembered in this browser.
+
 ## 0.81.4
 
 - **The sea ice chart covers the same water at every zoom.** Zoomed out (zoom 8 and

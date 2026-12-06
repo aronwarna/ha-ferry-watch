@@ -42,6 +42,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
 import zlib
 from array import array
@@ -142,7 +143,7 @@ OVERVIEW_RECUT = 60
 # s a zoomed-far-out tile (made from its children, see merge_tiles) is shown as made before
 # it's made again, in the background.
 PYRAMID_RECUT = 600
-TILE_REV = 36  # bump when tiles change, so browsers don't keep drawing cached old ones
+TILE_REV = 38  # bump when tiles change, so browsers don't keep drawing cached old ones
 # Complete tiles from zoom BLOCK_MIN_Z are kept on disk (gzipped JSON, a few kB each) while
 # the blocks they're cut from don't change: a view seen before then needs neither those
 # blocks in RAM nor a cut. The oldest go once the cache passes this size.
@@ -277,6 +278,10 @@ FOREIGN_PART = "fx"
 # fx 1: smoothed, nested depths; mark 1: every building's outline and true size; fw 1: the
 # routes' navigable depth; cbl 1: OpenStreetMap's cables).
 PART_REV = {"tss": 1, "fx": 1, "mark": 1, "fw": 1, "cbl": 1}
+# A part's newer revision only in some blocks: (part, revision, lon/lat box). fx 2: the Bay
+# of Bothnia's foreign depths, made again where FINNISH_WATERS's border moved east to the
+# real one (Dec 2026); built before that, they stopped at the old line, leaving a white strip.
+PART_REV_AREAS = (("fx", 2, (19.0, 63.0, 25.0, 66.2)),)
 
 MML_PARTS = ("mml", "lake", "land", "mark")  # only with a Land Survey key
 # Parts only needed from some zoom: the dense land detail isn't downloaded for blocks only
@@ -400,9 +405,20 @@ CONTOUR_MIN = 16
 # Zoomed further out, bigger (8: when made from zoom 9's tiles). Zooms 10-12 leave out the
 # smallest rings too, unsmoothed (ben, Nov 2026: "make the zooms less messy"; the light blue
 # still shows each shoal under 10 m), and from zoom 13 every contour is drawn.
-CONTOUR_MIN_AT = {12: 10, 11: 14, 10: 24, 9: 20, 8: 32}
+# In the open Bay of Bothnia (10-30 m deep, flat) the 20 m line wanders round every rise of
+# the seabed, and with the old sizes zooms 8-10 were a maze of blue scraps (ben, Dec 2026:
+# "the north still looks like this"): there only the lines a few km across stay.
+CONTOUR_MIN_AT = {12: 10, 11: 14, 10: 48, 9: 64, 8: 96}
 HOLE_MIN = 1.5  # tile units: zoomed out, a hole in a depth area smaller than this (an islet) is filled
 LINE_MARGIN = UNITS * TILE_BUFFER // EXTENT  # block units lines are kept past a block's edge (see build_into)
+# A contour piece cut where a block's data (or a smaller tile's buffer) ends is judged by this
+# share of the size: it goes on beyond, but most cut pieces are the ends of small rings.
+CUT_CONTOUR_SHARE = 0.5
+
+
+def _at_margin(x0: float, y0: float, x1: float, y1: float) -> bool:
+    """Whether a line's box (block units) reaches where the block's data ends (build_into)."""
+    return x0 <= -LINE_MARGIN + 1 or y0 <= -LINE_MARGIN + 1 or x1 >= UNITS + LINE_MARGIN - 1 or y1 >= UNITS + LINE_MARGIN - 1
 
 
 CHART_THREADS = 2  # worker threads for the chart's parsing, building and cutting
@@ -510,8 +526,10 @@ def clip_line(pts: list[tuple[float, float]], x0: float, y0: float, x1: float, y
                 parts.append(cur)
             cur = []
             continue
-        start = (ax + t0 * dx, ay + t0 * dy)
-        end = (ax + t1 * dx, ay + t1 * dy)
+        # The vertices themselves where the segment isn't cut: worked out (a + 1.0 * (b - a)),
+        # a vertex may come out a hair off, and the line was then split there in two.
+        start = (ax, ay) if t0 == 0.0 else (ax + t0 * dx, ay + t0 * dy)
+        end = (bx, by) if t1 == 1.0 else (ax + t1 * dx, ay + t1 * dy)
         if not cur or cur[-1] != start:
             if len(cur) > 1:
                 parts.append(cur)
@@ -950,13 +968,37 @@ def read_block(path: Path, level: int, only: Iterable[str] | None = None) -> tup
             lvl += 1
 
 
-def read_overview(path: Path) -> dict[str, Layer]:
-    """A block file's overview level; made from its first level for files older than overviews."""
+def read_overview(path: Path, only: Iterable[str] | None = None) -> dict[str, Layer]:
+    """A block file's overview level; made from its first level for files older than overviews.
+    ``only``: just those layers."""
     with gzip.open(path, "rb") as f:
         if f.read(len(MAGIC)) != MAGIC:
             raise ValueError(f"{path.name} is not a chart block")
-        head, layers = _read_section(f, True)
+        head, layers = _read_section(f, True, only)
     return layers if head.get("ov") else make_overview(layers)
+
+
+def block_contours(paths: list[Path], level: int | None) -> Layer | None:
+    """A block's contour layer as make_tile gets it (its foreign rows added to Traficom's) from
+    its part files in PARTS order: ``level`` a stored level, or None for the overview level."""
+    from .foreign import merge_into
+    layers: dict[str, Layer] = {}
+    for path in paths:
+        try:
+            got = read_overview(path, ("contour",)) if level is None else read_block(path, level, ("contour",))[1]
+        except (OSError, ValueError, EOFError, KeyError):
+            continue
+        if _part_of(path) == FOREIGN_PART:
+            merge_into(layers, got)
+        else:
+            layers.update(got)
+    return layers.get("contour")
+
+
+def _part_of(path: Path) -> str:
+    """A block part file's part ("" for the base part)."""
+    bits = path.name.split(".")
+    return bits[1] if len(bits) == 3 else ""
 
 
 def read_meta(path: Path) -> dict:
@@ -2284,12 +2326,167 @@ def _run_pts(layer: Layer, v0: int, v1: int, x0: float, y0: float, x1: float, y1
     return out
 
 
+# --- zoomed-out contours judged across blocks -------------------------------------------
+# Zoomed out, contours smaller than a size are left out (CONTOUR_MIN_AT): the rings round
+# single shoals. A block holds only its own square of a contour and a thin margin past it, so
+# a ring across a block's edge comes as two pieces, each smaller than the whole. Judged block
+# by block, the cut pieces were kept (they "go on") and drew a dotted line along every block's
+# edge, the grid ben kept seeing zoomed out (Dec 2026); judged by their own size, rings across
+# an edge were drawn by halves. So a zoomed-out tile joins each piece to its continuation in
+# the next block (where they cross the side they share), over its own blocks and a ring of
+# blocks round them, and judges the whole line.
+JUDGE_RING = {10: 1, 9: 2}  # blocks round a tile looked at; zoom 9's sizes serve zooms 5-8 too
+JUDGE_TOL = 4  # crossings of a shared side this many simplifying tolerances apart are one line
+JUDGE_KEEP = 256  # blocks' pieces kept in RAM (a few kB each)
+
+
+def contour_pieces(layer: Layer | None) -> list:
+    """Each contour of a block level, for judge_contours: None if none of it lies in the
+    block's own square, else (depth, x0, y0, x1, y1, crossings, ends): its box within the
+    square, where it crosses the square's sides as (side, at) (sides 0 left, 1 right, 2 top,
+    3 bottom; ``at`` along the side), and its first and last vertex; all in block units."""
+    out: list = []
+    if layer is None:
+        return out
+    co, vo, bb = layer.co, layer.vo, layer.bb
+    for i in range(layer.n):
+        b = 4 * i
+        x0, y0, x1, y1 = bb[b], bb[b + 1], bb[b + 2], bb[b + 3]
+        p = layer.props[layer.pi[i]]
+        depth = _num(p[0]) if p else None
+        if depth is None or x1 < 0 or y1 < 0 or x0 > UNITS or y0 > UNITS:
+            out.append(None)
+            continue
+        v0, v1 = vo[i], vo[i + 1]
+        ends = ((co[2 * v0], co[2 * v0 + 1]), (co[2 * v1 - 2], co[2 * v1 - 1]))
+        if x0 >= 0 and y0 >= 0 and x1 <= UNITS and y1 <= UNITS:
+            out.append((depth, x0, y0, x1, y1, (), ends))  # wholly in its own square
+            continue
+        pts = [(co[2 * v], co[2 * v + 1]) for v in range(v0, v1)]
+        parts = clip_line(pts, 0, 0, UNITS, UNITS)
+        if not parts:
+            out.append(None)
+            continue
+        xs = [q[0] for part in parts for q in part]
+        ys = [q[1] for part in parts for q in part]
+        cross = []
+        for part in parts:
+            for q in (part[0], part[-1]):
+                if q in ends:
+                    continue  # the line itself ends there
+                qx, qy = q
+                # where it was cut: on the nearest side (a cut point can come out a hair off)
+                side = min(((abs(qx), 0), (abs(UNITS - qx), 1), (abs(qy), 2), (abs(UNITS - qy), 3)))[1]
+                cross.append((side, qy if side < 2 else qx))
+        out.append((depth, min(xs), min(ys), max(xs), max(ys), tuple(cross), ends))
+    return out
+
+
+def judge_contours(pieces: dict[tuple[int, int], list], tol: float) -> dict[tuple[int, int], list]:
+    """How big each contour is as a whole, over some blocks (block -> contour_pieces): every
+    piece joined to its continuation in the neighbouring block where both cross the side
+    they share. Block -> per piece the larger side of the whole line's box (block units),
+    None for a piece with nothing in its own square, or -1 where the line goes on past these
+    blocks (or a crossing found no match: it is kept rather than cut)."""
+    node: dict[tuple[int, int, int], int] = {}
+    parent: list[int] = []
+    box: list[list[float]] = []
+    gone: list[bool] = []  # goes on past these blocks
+
+    def find(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for (bx, by), rows in pieces.items():
+        gx, gy = bx * UNITS, by * UNITS
+        # Pieces of one block meeting end to end are one line: a ring's first vertex lies
+        # inside, or (before 0.84.0) a line was split at a vertex by a rounding slip.
+        at_end: dict[tuple, int] = {}
+        for i, row in enumerate(rows):
+            if row is None:
+                continue
+            a = node[(bx, by, i)] = len(parent)
+            parent.append(a)
+            box.append([gx + row[1], gy + row[2], gx + row[3], gy + row[4]])
+            gone.append(False)
+            for end in row[6]:
+                other = at_end.setdefault((row[0], *end), a)
+                if other != a:
+                    union(other, a)
+
+    def crossings(key: tuple[int, int], side: int) -> list[tuple[float, float, int]]:
+        rows = pieces.get(key) or ()
+        return [(row[0], at, node[(*key, i)]) for i, row in enumerate(rows) if row for s, at in row[5] if s == side]
+
+    for (bx, by) in pieces:
+        for side, other, facing in ((1, (bx + 1, by), 0), (3, (bx, by + 1), 2)):
+            mine = crossings((bx, by), side)
+            theirs = crossings(other, facing) if other in pieces else []
+            taken = [False] * len(theirs)
+            for depth, at, a in mine:
+                best, best_d = -1, tol
+                for j, (d2, at2, _) in enumerate(theirs):
+                    if not taken[j] and d2 == depth and abs(at2 - at) <= best_d:
+                        best, best_d = j, abs(at2 - at)
+                if best < 0:
+                    gone[a] = True
+                    continue
+                taken[best] = True
+                union(a, theirs[best][2])
+            for j, (_, _, b) in enumerate(theirs):
+                if not taken[j]:
+                    gone[b] = True
+        # Sides with no neighbour among these blocks: crossings there go on beyond.
+        for side, other in ((0, (bx - 1, by)), (2, (bx, by - 1))):
+            if other not in pieces:
+                for _, _, a in crossings((bx, by), side):
+                    gone[a] = True
+
+    whole: dict[int, list] = {}
+    for a in range(len(parent)):
+        r = find(a)
+        w = whole.get(r)
+        if w is None:
+            whole[r] = [*box[a], gone[a]]
+        else:
+            b = box[a]
+            w[0], w[1], w[2], w[3] = min(w[0], b[0]), min(w[1], b[1]), max(w[2], b[2]), max(w[3], b[3])
+            w[4] = w[4] or gone[a]
+    out: dict[tuple[int, int], list] = {}
+    for key, rows in pieces.items():
+        sizes: list = []
+        for i, row in enumerate(rows):
+            if row is None:
+                sizes.append(None)
+                continue
+            w = whole[find(node[(*key, i)])]
+            sizes.append(-1 if w[4] else max(w[2] - w[0], w[3] - w[1]))
+        out[key] = sizes
+    return out
+
+
+def ring_of(z: int, x: int, y: int, ring: int) -> list[tuple[int, int]]:
+    """The blocks round a zoomed-out tile's own, ``ring`` blocks deep."""
+    n = 2 ** (BLOCK_Z - z)
+    own = set(blocks_for(z, x, y))
+    return [(x * n + i, y * n + j) for j in range(-ring, n + ring) for i in range(-ring, n + ring)
+            if (x * n + i, y * n + j) not in own]
+
+
 def make_tile(z: int, x: int, y: int, blocks: dict[tuple[int, int], dict | None] | Iterable[tuple],
-              base: str | None = None) -> dict[str, Any]:
+              base: str | None = None, whole: dict[tuple[int, int], list] | None = None) -> dict[str, Any]:
     """The chart features for one map tile, in tile units (0..EXTENT, y down). ``blocks``
     may also be (key, data) pairs made as they're needed, so that overview tiles never
     hold more than one block's data at a time. ``base``: BASE_ALL or BASE_FINNISH for the
-    base map where blocks have no depths (see add_base)."""
+    base map where blocks have no depths (see add_base). ``whole``: zoomed out, the size of
+    each block's contours as whole lines (judge_contours), to leave the small ones out."""
     tile: dict[str, Any] = {"e": EXTENT}
     covered: set[tuple[int, int]] = set()  # blocks with depth areas
     own_lakes: set[tuple[int, int]] = set()  # blocks with the Land Survey's lakes
@@ -2308,6 +2505,7 @@ def make_tile(z: int, x: int, y: int, blocks: dict[tuple[int, int], dict | None]
     for (bx, by), data in blocks.items() if isinstance(blocks, dict) else blocks:
         if not data:
             continue
+        sizes = whole.get((bx, by)) if whole is not None else None
         route = data.get("route")
         for props in route.props if route else ():
             jnro, vl = _int(props[1]), _int(props[0])
@@ -2494,6 +2692,7 @@ def make_tile(z: int, x: int, y: int, blocks: dict[tuple[int, int], dict | None]
                     continue
                 smooth = False
                 target = out
+                extra = None
                 if key == "contour":
                     d = _num(p[0])
                     if d not in CONTOURS or (z < 12 and d < 10):
@@ -2504,11 +2703,23 @@ def make_tile(z: int, x: int, y: int, blocks: dict[tuple[int, int], dict | None]
                         target = rows.setdefault("contourx", [])
                     small = CONTOUR_MIN_AT.get(z, CONTOUR_MIN if z < BLOCK_Z else 0)
                     # Zoomed out, only contours that make a shape: no rings round single
-                    # shoals (a piece reaching the block's margin is part of a longer one).
-                    if max(fx1 - fx0, fy1 - fy0) * k < small and fx0 > -LINE_MARGIN + 1 \
-                            and fy0 > -LINE_MARGIN + 1 and fx1 < UNITS + LINE_MARGIN - 1 and fy1 < UNITS + LINE_MARGIN - 1:
+                    # shoals. Judged as whole lines across blocks where that was worked out
+                    # (see judge_contours); else a piece cut where the block's data ends goes on
+                    # beyond, and is judged by a share of the size (zoomed out; keeping every
+                    # such piece drew the cut ends of small rings as dotted lines along the
+                    # blocks' edges).
+                    size = sizes[i] if sizes is not None and i < len(sizes) else None
+                    if size is not None:
+                        if 0 <= size and size * k < small:
+                            continue
+                    elif small and max(fx1 - fx0, fy1 - fy0) * k < small * (
+                            (CUT_CONTOUR_SHARE if z < BLOCK_Z else 0) if _at_margin(fx0, fy0, fx1, fy1) else 1):
                         continue
                     smooth = z < BLOCK_Z
+                    if size is not None and key == "contour" and target is out:
+                        # The whole line's size goes with it (tile units, -1: bigger than seen),
+                        # for the tiles further out made from this one (merge_tiles).
+                        extra = round(size * k, 1) if size >= 0 else -1
                 if key == "fline" and z < 11 and p[0] is None:
                     continue  # boat routes only once zoomed in
                 if key == "height" and z < 15 and not _multiple(_height_m(p[0]), HEIGHT_STEP.get(z, 20)):
@@ -2522,11 +2733,14 @@ def make_tile(z: int, x: int, y: int, blocks: dict[tuple[int, int], dict | None]
                     # Its solid stretches go with the line's first part in the tile.
                     solid = [_flat(simplify(piece, tol)) for stretch in solids[i]
                              for piece in clip_line(conv(stretch), lo, lo, hi, hi) if len(piece) >= 2]
-                for part in clip_line(conv(pts), lo, lo, hi, hi):
+                # Zoomed out, each block draws its lines only in its own part of the tile, as
+                # its water areas: the margins blocks share would draw them twice, and two
+                # smoothed copies of a contour there don't quite match.
+                for part in clip_line(conv(pts), *(own if z < BLOCK_Z else (lo, lo, hi, hi))):
                     flat = _flat(chaikin(simplify(part, tol), tol) if smooth else simplify(part, tol))
                     if len(flat) >= 4:
                         if solid is None:
-                            target.append([p, flat])
+                            target.append([p, flat] if extra is None else [p, flat, extra])
                         else:
                             target.append([p, flat, solid])
                             solid = []
@@ -2729,7 +2943,8 @@ def _format(tile: dict, rows: dict[str, list], z: int, classes: dict[int, int],
         tile["xdepth"] = sorted(([xdepth_band(p[0]), *rings] for p, *rings in rows["xdepth"]),
                                 key=lambda row: row[0])  # shallow first
     if "contour" in rows:
-        tile["contour"] = [[_num(p[0]), line] for p, line in rows["contour"]]
+        # [depth, line] or, zoomed out, [depth, line, the whole line's size] (see make_tile)
+        tile["contour"] = [[_num(row[0][0]), *row[1:]] for row in rows["contour"]]
     if "contourx" in rows:
         tile["contourx"] = [[_num(p[0]), line] for p, line in rows["contourx"]]
     if "farea" in rows:
@@ -3487,13 +3702,26 @@ def merge_tiles(z: int, children: Iterable[tuple[int, int, dict]]) -> dict[str, 
             elif key == "tss":
                 target += [[row[0], row[1], *r] for row in value if (r := rings_of(row[2:]))]
             elif key == "contour":
-                for depth, flat in value:
+                small = CONTOUR_MIN_AT.get(z, CONTOUR_MIN)
+                for row in value:
+                    depth, flat = row[0], row[1]
                     if depth not in contours:
                         continue
+                    whole = row[2] if len(row) > 2 else None
+                    if whole is not None:
+                        # The whole line's size, judged across blocks (see judge_contours): the
+                        # same in every tile it crosses, so no tile keeps half of a small ring.
+                        if 0 <= whole and whole / 2 < small:
+                            continue
+                        size = whole / 2 if whole >= 0 else -1
+                        target += [[depth, f, size] for f in lines_of(flat, True)]
+                        continue
                     xs, ys = flat[0::2], flat[1::2]
-                    # A small one wholly inside the child (not cut at its edge) is left out.
-                    if max(max(xs) - min(xs), max(ys) - min(ys)) / 2 < CONTOUR_MIN_AT.get(z, CONTOUR_MIN) \
-                            and min(xs) > clo and min(ys) > clo and max(xs) < chi and max(ys) < chi:
+                    # A small one is left out; one cut at the child's edge goes on beyond it,
+                    # so it's judged by half the size (see make_tile).
+                    cut_off = min(xs) <= clo or min(ys) <= clo or max(xs) >= chi or max(ys) >= chi
+                    if max(max(xs) - min(xs), max(ys) - min(ys)) / 2 \
+                            < small * (CUT_CONTOUR_SHARE if cut_off else 1):
                         continue
                     target += [[depth, f] for f in lines_of(flat, True)]
             elif key in ("fline", "tssline"):
@@ -3550,6 +3778,8 @@ class VectorChart:
         self._regions: OrderedDict[tuple[int, int], Layer] = OrderedDict()  # heritage, mercator metres
         self._coast: OrderedDict[tuple[int, int], tuple] = OrderedDict()  # block -> (region, coastal sites)
         self._sea: dict[tuple[int, int], list] = {}  # block -> sea_gaps, from its zoomed-out level
+        self._judge_kept: OrderedDict[tuple[int, int, int], tuple[list, list]] = OrderedDict()  # see _ring_pieces
+        self._judge_lock = threading.Lock()
         self._caps: dict[str, set[str]] = {}  # service -> type names (collection ids) it has
         self._caps_at: dict[str, float] = {}  # service -> when they were read
         self._caps_loaded = False
@@ -3642,14 +3872,74 @@ class VectorChart:
     def _path(self, bx: int, by: int, part: str = "", suffix: str = SUFFIX) -> Path:
         return self.dir / "blocks" / f"{bx}_{by}{'.' + part if part else ''}{suffix}"
 
+    def _contour_parts(self) -> list[str]:
+        """The parts a block's contours come in (Traficom's, and the foreign side's)."""
+        return [part for part in self._parts() if part in ("", FOREIGN_PART)]
+
+    def _judge(self, z: int, x: int, y: int, blocks: dict, level: int) -> dict[tuple[int, int], list]:
+        """judge_contours for a tile cut from blocks' levels (in a chart thread): its own blocks'
+        contours as cut, those round it from RAM or disk (never downloaded for this)."""
+        pieces = {key: contour_pieces(data.get("contour")) for key, data in blocks.items() if data}
+        for key in ring_of(z, x, y, JUDGE_RING[z]):
+            got = self._ring_pieces(key, level)
+            if got is not None:
+                pieces[key] = got
+        return judge_contours(pieces, JUDGE_TOL * LEVELS[level][1])
+
+    def _ring_pieces(self, key: tuple[int, int], level: int) -> list | None:
+        """contour_pieces of a block round a tile: kept a while (JUDGE_KEEP blocks), read again
+        when its files change; None when it isn't on disk."""
+        paths = [self._path(*key, part) for part in self._contour_parts()]
+        stamp = []
+        for path in paths:
+            try:
+                stamp.append(path.stat().st_mtime)
+            except FileNotFoundError:
+                stamp.append(0.0)
+        if not any(stamp):
+            return None
+        mkey = (*key, level)
+        with self._judge_lock:
+            got = self._judge_kept.get(mkey)
+            if got is not None and got[0] == stamp:
+                self._judge_kept.move_to_end(mkey)
+                return got[1]
+        held = self._memory.get(mkey)
+        layer = held[0].get("contour") if held is not None else \
+            block_contours([p for p, t in zip(paths, stamp) if t], level)
+        pieces = contour_pieces(layer)
+        with self._judge_lock:
+            self._judge_kept[mkey] = (stamp, pieces)
+            while len(self._judge_kept) > JUDGE_KEEP:
+                self._judge_kept.popitem(last=False)
+        return pieces
+
     def _disk_use(self) -> tuple[int, float]:
-        """(blocks on disk, MB), counted at most once every DISK_COUNT_S: with all of Finland
-        that is tens of thousands of files, too slow to list on every refresh of the panel."""
+        """(blocks on disk, MB): the last count, made again at most once every DISK_COUNT_S
+        (20 s while blocks are kept fresh). With all of Finland that is tens of thousands of
+        files, seconds on the NAS, so it is counted in a thread, never on the main loop
+        (Settings and the state the panel asks for every 30 s show it)."""
         now = time.monotonic()
         kept = getattr(self, "_disk_count", None)
         busy = bool(self.keep_status and self.keep_status.get("running"))
         if kept and now - kept[0] < (20 if busy else DISK_COUNT_S):
             return kept[1]
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # not served (tests, tools): counted now
+            self._disk_count = (now, self._count_disk())
+            return self._disk_count[1]
+        if not getattr(self, "_disk_counting", False):
+            self._disk_counting = True
+
+            def counted(fut: asyncio.Future) -> None:
+                self._disk_counting = False
+                if not fut.cancelled() and fut.exception() is None:
+                    self._disk_count = (time.monotonic(), fut.result())
+            loop.run_in_executor(None, self._count_disk).add_done_callback(counted)
+        return kept[1] if kept else (0, 0.0)
+
+    def _count_disk(self) -> tuple[int, float]:
         root = self.dir / "blocks"
         n, size, names = 0, 0, set()
         try:
@@ -3665,8 +3955,7 @@ class VectorChart:
             n = len(names)
         except OSError:
             pass
-        self._disk_count = (now, (n, round(size / 1e6, 1)))
-        return self._disk_count[1]
+        return n, round(size / 1e6, 1)
 
     def status(self) -> dict[str, Any]:
         blocks, mb = self._disk_use()
@@ -3974,7 +4263,8 @@ class VectorChart:
             blocks[key] = data
         read_at = time.time()  # each part written since was dropped from RAM (see _written)
         async with self._cutting:  # one tile cut at a time keeps the web server responsive
-            tile = await in_thread(make_tile, z, x, y, blocks, self._base())
+            whole = await in_thread(self._judge, z, x, y, blocks, level) if z in JUDGE_RING else None
+            tile = await in_thread(make_tile, z, x, y, blocks, self._base(), whole)
         return tile, regions_ok and all(b is not None and b["_complete"] for b in loaded), read_at
 
     async def tile_gz(self, z: int, x: int, y: int,
@@ -4041,12 +4331,17 @@ class VectorChart:
         return self.dir / "tiles" / self._rev() / str(z) / f"{x}_{y}.json.gz"
 
     def _tile_sources(self, z: int, x: int, y: int) -> list[Path]:
-        """The files a tile is cut from: its blocks' parts, and their heritage regions."""
+        """The files a tile is cut from: its blocks' parts, and their heritage regions; zoomed
+        out also the contours of the blocks round it (judge_contours), so the tile is cut
+        again when one of those comes or changes."""
         level = level_for(z)
         keys = blocks_for(z, x, y)
         paths = [self._path(*key, part) for key in keys for part in self._parts(level)]
         if z >= LAYER_MIN_Z["heritage"]:
             paths += [self._heritage_path(*r) for r in {self._region(*key) for key in keys}]
+        if z in JUDGE_RING:
+            parts = self._contour_parts()
+            paths += [self._path(*key, part) for key in ring_of(z, x, y, JUDGE_RING[z]) for part in parts]
         return paths
 
     async def sample(self, lon: float, lat: float, zooms: Iterable[int] = DEBUG_ZOOMS) -> dict[str, Any]:
@@ -4427,7 +4722,7 @@ class VectorChart:
         path = self._path(bx, by, part)
 
         def write() -> None:
-            meta = {"v": 2, "missing": missing, "absent": absent, "rev": PART_REV.get(part, 0), "lit": LIT_LEVEL}
+            meta = {"v": 2, "missing": missing, "absent": absent, "rev": part_rev(part, (bx, by)), "lit": LIT_LEVEL}
             write_block(path, meta, make_levels(built), make_overview(built))
 
         await in_thread(write)
@@ -4728,8 +5023,9 @@ class VectorChart:
         """The tile stored on disk while none of its blocks changed (or it was cut less
         than OVERVIEW_RECUT ago), else cut again from the blocks' overview levels."""
         parts = [p for p in self._parts() if p in OVERVIEW_PARTS]
+        ring = JUDGE_RING.get(z, 0)
 
-        def scan() -> tuple[dict[tuple[int, int], list[Path]], float]:
+        def scan() -> tuple[dict[tuple[int, int], list[Path]], float, dict[tuple[int, int], list[Path]]]:
             files: dict[tuple[int, int], list[Path]] = {}
             newest = 0.0
             for bx, by in blocks_for(z, x, y):
@@ -4745,14 +5041,30 @@ class VectorChart:
                     paths.append(path)
                 if paths:
                     files[(bx, by)] = paths
-            return files, newest
+            # The blocks round it, for their contours (see judge_contours): a tile is cut again
+            # when one of those comes or changes too.
+            around: dict[tuple[int, int], list[Path]] = {}
+            for key in ring_of(z, x, y, ring) if ring else ():
+                paths = []
+                for part in self._contour_parts():
+                    path = self._path(*key, part)
+                    try:
+                        newest = max(newest, path.stat().st_mtime)
+                    except FileNotFoundError:
+                        continue
+                    paths.append(path)
+                if paths:
+                    around[key] = paths
+            return files, newest, around
 
-        files, newest = await in_io(scan)
+        files, newest, around = await in_io(scan)
         have = [list(k) for k in files]
+        near_have = sorted([list(k) for k in around])
         kept = await self._overview_kept(z, x, y)
         if kept is not None:
             body, meta = kept
             fresh = meta.get("newest", 0) >= newest and meta.get("have") == have \
+                and meta.get("ring", near_have) == near_have \
                 and meta.get("foreign", True)  # a depth model that couldn't be had is asked for again
             if fresh or time.time() - meta.get("made", 0) < OVERVIEW_RECUT:
                 return body, meta.get("complete", False) and fresh
@@ -4765,8 +5077,16 @@ class VectorChart:
                     layers["_sea"] = self._sea[key]  # finer than the overview level's own
                 yield key, layers
 
+        def judged() -> dict[tuple[int, int], list]:
+            contour_parts = set(self._contour_parts())
+            pieces = {key: contour_pieces(block_contours([p for p in paths if _part_of(p) in contour_parts], None))
+                      for key, paths in {**around, **files}.items()}
+            return judge_contours(pieces, JUDGE_TOL * OVERVIEW_LEVEL[1])
+
         async with self._cutting:
-            tile = await in_thread(make_tile, z, x, y, with_sea(overview_blocks(files)), self._base())
+            whole = await in_thread(judged) if ring else None
+            tile = await in_thread(make_tile, z, x, y, with_sea(overview_blocks(files)), self._base(), whole)
+        del whole
         if near:
             tile["cover"] = round(got / len(near), 2)
         complete = got == len(near)
@@ -4777,8 +5097,8 @@ class VectorChart:
         complete = complete and foreign_ok
         body = await in_thread(_gzip_json, tile)
         del tile
-        await self._keep_overview(z, x, y, body, {"newest": newest, "have": have, "made": time.time(),
-                                                  "complete": complete, "foreign": foreign_ok})
+        await self._keep_overview(z, x, y, body, {"newest": newest, "have": have, "ring": near_have,
+                                                  "made": time.time(), "complete": complete, "foreign": foreign_ok})
         return body, complete
 
     async def _make_pyramid_tile(self, z: int, x: int, y: int) -> tuple[bytes, bool]:
@@ -5044,7 +5364,27 @@ def _fetch_again(meta: dict, name: str) -> bool:
     fetched, the file is older than its part's PART_REV, or it has 0.16.5's drawn contours."""
     bits = name.split(".")
     part = bits[1] if len(bits) == 3 else ""
-    return bool(meta.get("missing")) or meta.get("rev", 0) < PART_REV.get(part, 0) or bool(meta.get("fill"))
+    return bool(meta.get("missing")) or meta.get("rev", 0) < part_rev(part, bits[0]) or bool(meta.get("fill"))
+
+
+def part_rev(part: str, block: str | tuple[int, int] | None = None) -> int:
+    """The revision a block's part file must have (PART_REV, or PART_REV_AREAS's where the
+    block lies in one of its boxes); ``block`` as (bx, by) or its file name's "bx_by"."""
+    rev = PART_REV.get(part, 0)
+    if block is None:
+        return rev
+    try:
+        bx, by = (int(v) for v in block.split("_")) if isinstance(block, str) else block
+    except ValueError:
+        return rev
+    for p, r, (lon0, lat0, lon1, lat1) in PART_REV_AREAS:
+        if p != part or r <= rev:
+            continue
+        minx, miny, maxx, maxy = block_bounds(bx, by)
+        (w, s_), (e, n) = mercator_to_lonlat(minx, miny), mercator_to_lonlat(maxx, maxy)
+        if w < lon1 and e > lon0 and s_ < lat1 and n > lat0:
+            rev = r
+    return rev
 
 
 def _age(path: Path) -> float | None:

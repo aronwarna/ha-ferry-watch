@@ -399,6 +399,25 @@
           </label>
           <p class="small muted note">When the phone or computer is in dark mode (at night, say), the map and chart are shown darker so they don't glare. Ships, labels and buttons stay as they are.</p>
         </div>
+        <div class="fleet">
+          <label class="fleet-head">
+            <span class="grow strong">Ferry cards along the bottom</span>
+            <input type="checkbox" class="switch" id="ship-cards">
+          </label>
+          <p class="small muted note">A card for each of your ferries along the bottom of the map (speed, heading, the next pass of Porkkala). Off, the map stays clear: tap a ferry on the map or find it in the Ships tab.</p>
+        </div>
+        <div class="fleet">
+          <label class="fleet-head">
+            <span class="grow strong">Room for the phone's buttons</span>
+            <select id="safe-bottom" class="small" aria-label="Room for the phone's buttons">
+              <option value="auto">Auto</option>
+              <option value="0">None</option>
+              <option value="24">Small</option>
+              <option value="48">Large</option>
+            </select>
+          </label>
+          <p class="small muted note" id="safe-bottom-note">Space kept free along the bottom so the phone's own buttons (back, home) don't cover the map's. Auto asks Home Assistant; pick Large if they still do. Kept for this phone only.</p>
+        </div>
       </section>
       <section class="group">
         <h3>Troubleshooting</h3>
@@ -514,6 +533,7 @@
   <script src="static/fields.js"></script>
   <script src="static/snow.js"></script>
   <script src="static/climate.js"></script>
+  <script src="static/stationcard.js"></script>
   <script src="static/icechart.js"></script>
   <script src="static/algae.js"></script>
   <script src="static/sky.js"></script>

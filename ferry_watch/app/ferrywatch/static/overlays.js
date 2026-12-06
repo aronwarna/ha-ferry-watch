@@ -289,6 +289,8 @@
     pause: icon('<path class="fill" d="M7 5.5h3.5v13H7zM13.5 5.5H17v13h-3.5z"/>'),
     back: icon('<path d="M15 6l-6 6 6 6"/>'),
     next: icon('<path d="M9 6l6 6-6 6"/>'),
+    down: icon('<path d="M6 9l6 6 6-6"/>'),
+    up: icon('<path d="M6 15l6-6 6 6"/>'),
   };
   // Layer icons for the Windy-style chips (24 x 24, stroked).
   const LAYER_ICONS = {
@@ -315,6 +317,7 @@
   const ICON_OF = { "rain-radar": "radar", "sea-ice": "ice", "ice-chart": "ice", wind: "wind" };
 
   const LOAD_WAIT = 4000; // ms playing waits at most for the next frame's tiles
+  const AHEAD_FRAMES = 3; // frames loading out of sight while playing (a day drawn on the NAS: 1)
   const DAY_WAIT = 15000; // the same for a day layer drawn on the NAS
   const LAST_HOLD = 1200; // ms the last frame stays up before playing starts over
   const MIN_REFRESH = 60; // s between time list refreshes while an overlay is on
@@ -360,8 +363,46 @@
         <div class="tb-status" hidden></div>
       </div>
       <button type="button" class="player-btn tb-step" data-step="1" aria-label="Later">${ICONS.next}</button>
-      <div class="tb-periods" role="dialog" aria-label="Play through" hidden></div>`;
+      <div class="tb-periods" role="dialog" aria-label="Play through" hidden></div>
+      <button type="button" class="bottom-tab tb-tuck" aria-label="Hide the player and ship cards" title="Hide">${ICONS.down}</button>`;
     document.body.append(bar);
+    // The player and the ship chips slide down out of the way on a tap and come back from
+    // a small pill at the bottom (which keeps showing the time while something plays).
+    const stripTuck = document.createElement("button");
+    stripTuck.type = "button";
+    stripTuck.className = "bottom-tab strip-tuck";
+    stripTuck.setAttribute("aria-label", "Hide the ship cards");
+    stripTuck.title = "Hide";
+    stripTuck.innerHTML = ICONS.down;
+    const peek = document.createElement("button");
+    peek.type = "button";
+    peek.className = "bottom-peek panel";
+    peek.hidden = true;
+    peek.innerHTML = `${ICONS.up}<span></span>`;
+    document.body.append(stripTuck, peek);
+    const peekText = peek.querySelector("span");
+    let tucked = store.get("fw-tucked") === "1";
+    function renderTuck() {
+      document.body.classList.toggle("bottom-tucked", tucked);
+      const barOn = !bar.hidden, stripOn = Boolean(strip && !strip.hidden && !document.body.classList.contains("no-strip"));
+      stripTuck.hidden = tucked || barOn || !stripOn;
+      peek.hidden = !tucked || !(barOn || stripOn);
+      const label = barOn ? clockEl.textContent : "Ships";
+      peekText.textContent = label;
+      peek.setAttribute("aria-label", barOn ? `Show the player (${label})` : "Show the ship cards");
+    }
+    function setTucked(on) {
+      tucked = on;
+      store.set("fw-tucked", on ? "1" : "0");
+      if (on) closePeriods();
+      renderTuck();
+      (on ? peek : (bar.hidden ? null : bar.querySelector(".tb-tuck")))?.focus({ preventScroll: true });
+    }
+    bar.querySelector(".tb-tuck").addEventListener("click", () => setTucked(true));
+    stripTuck.addEventListener("click", () => setTucked(true));
+    peek.addEventListener("click", () => setTucked(false));
+    window.addEventListener("fw-strip", renderTuck);  // the ferry cards switched on or off
+    renderTuck();
     const toggle = bar.querySelector(".player-toggle");
     const range = bar.querySelector(".player-range");
     const clockEl = bar.querySelector(".player-clock");
@@ -713,7 +754,8 @@
       }
     }
 
-    function showTiles(e, ft, nextFt, held = false) {
+    // ahead: the frames coming next while playing, which load out of sight.
+    function showTiles(e, ft, ahead = [], held = false) {
       if (ft == null) { trim(e, []); e.current = e.visible = null; return; }
       const layer = frameLayer(e, ft);
       e.current = ft;
@@ -725,12 +767,12 @@
         layer.setOpacity(e.opacity);
         for (const [other, l] of e.frames) if (other !== ft) l.setOpacity(0);
         e.visible = ft;
-        trim(e, [ft, nextFt]);
+        trim(e, [ft, ...ahead]);
       };
       if (e.visible === ft || !layer.isLoading()) reveal();
       else layer.once("load", reveal);
-      if (nextFt != null && nextFt !== ft) frameLayer(e, nextFt); // loads out of sight
-      trim(e, [ft, nextFt, e.visible]);
+      for (const a of ahead) if (a !== ft) frameLayer(e, a); // loads out of sight
+      trim(e, [ft, ...ahead, e.visible]);
     }
 
     function pointsData(e, ft) {
@@ -1017,20 +1059,30 @@
       styles = shareGround(shown().filter((e) => e.ov.surface).map((e) => ({
         id: e.ov.id, surface: e.ov.surface, lines: e.ov.lines, want: e.want, order: e.order,
       })));
-      // The next frame loads out of sight only while playing: a paused bar (an algae
-      // summer shown at its last day) doesn't fetch and draw a second, unseen map.
+      // The next frames load out of sight only while playing: a paused bar (an algae
+      // summer shown at its last day) doesn't fetch and draw a second, unseen map. A few
+      // frames ahead, so one slow fetch (the radar's come from FMI through the NAS) doesn't
+      // halt the play at every frame of the first round.
       const next = playing && times.length ? nextTime(times) : null;
+      const ahead = [];
+      if (next != null) {
+        const i = indexAt(times, t);
+        for (let k = 1; k <= Math.min(AHEAD_FRAMES, times.length - 1); k++) ahead.push(times[(i + k) % times.length]);
+      }
       for (const e of entries.values()) {
         if (!e.on || !e.ov.times?.length) { hide(e); continue; }
         const f = frameOf(e, t);
         const nft = e.ov.static || next == null ? null : frameOf(e, next).ft;
+        // Tiles only: a points layer keeps one answer ahead (they come whole and quick).
+        const afts = e.ov.static || e.ov.kind === "points" ? [] : [...new Set(ahead.map((tt) => frameOf(e, tt).ft))]
+          .filter((x) => x != null && x !== f.ft).slice(0, e.ov.kind === "local" ? 1 : AHEAD_FRAMES);
         e.state = f.state;
         e.ft = f.ft;
         // A picker's day follows the bar.
         if (e.ov.pickable && !e.ov.static && f.ft != null && e.pick !== f.ft) { e.pick = f.ft; dayStatus(e); }
-        if ((styles[e.ov.id] || {}).mode === "hidden" && e.ov.kind !== "points") { showTiles(e, null, null); continue; }
+        if ((styles[e.ov.id] || {}).mode === "hidden" && e.ov.kind !== "points") { showTiles(e, null); continue; }
         if (e.ov.kind === "points") showPoints(e, f.ft, nft, f);
-        else showTiles(e, f.ft, nft, f.state === "held");
+        else showTiles(e, f.ft, afts, f.state === "held");
       }
       renderBar(times);
       renderLegend();
@@ -1043,6 +1095,7 @@
       const cal = active().some(isCal);
       const show = (times.length > 1 || (period && times.length > 0)) && free;
       bar.hidden = !show;
+      renderTuck();
       if (!show) { pause(); closePeriods(); return; }
       const i = indexAt(times, t);
       const n = Math.max(1, times.length - 1);
@@ -1062,6 +1115,7 @@
         relEl.textContent = forecast ? `${label.rel} · forecast` : label.rel;
         bar.classList.toggle("is-forecast", forecast);
       }
+      renderTuck();
       periodBtn.hidden = !cal;
       periodBtn.textContent = `${period ? periodLabel(period) : "Latest"} ▾`;
       speedBtn.textContent = `${speed === 0.5 ? "½" : speed}×`;
@@ -1122,14 +1176,26 @@
     function renderStatus() {
       const out = [];
       for (const e of active()) {
-        if (!e.ov.times?.length) continue;
+        const text = statusText(e);
+        // A layer with its scale on the map says it there, by its scale (ben's ask).
+        if (text && !inLegend(e)) out.push(`<span><i style="background:${esc(e.ov.color || "#94a3b8")}"></i>${esc(e.ov.title)}: ${esc(text)}</span>`);
+      }
+      const html = out.join("");
+      statusEl.hidden = !html;
+      if (statusEl.innerHTML !== html) statusEl.innerHTML = html;
+      renderLegend();
+    }
+
+    // Why a layer isn't showing its own frame for this moment ("" when it is).
+    function statusText(e) {
+        if (!e.ov.times?.length) return "";
         const st = e.state, ft = e.ft;
         const style = styles[e.ov.id];
         let text = "";
         if (style?.mode === "hidden") {
           const by = entries.get(style.by)?.ov.title;
           text = `hidden: ${by || "another layer"} colours the same ${e.ov.surface === "land" ? "land" : "sea"}`;
-        } else if (st === "held") text = `${dayLabel(ft)} (held: none for this day)`;
+        } else if (st === "held") text = `from ${dayLabel(ft)} (none for this day)`;
         else if (st === "near") text = `nearest, ${dayLabel(ft)}`;
         else if (st === "latest" && dayStart(ft) !== dayStart(t)) text = `latest, ${dayLabel(ft, { year: false })}`;
         else if (st === "none") {
@@ -1139,11 +1205,7 @@
           else if (histMode(e) && !inHistory(e, t)) text = "no records this far back";
           else text = "nothing for this time";
         }
-        if (text) out.push(`<span><i style="background:${esc(e.ov.color || "#94a3b8")}"></i>${esc(e.ov.title)}: ${esc(text)}</span>`);
-      }
-      const html = out.join("");
-      statusEl.hidden = !html;
-      if (statusEl.innerHTML !== html) statusEl.innerHTML = html;
+        return text;
     }
 
     // Day names under the slider where each day starts, like Windy's timeline; months over
@@ -1646,24 +1708,35 @@
 
     // The colour scale of each layer colouring the map (the field first; two when land and
     // sea each have their own), and one line each for those drawn as lines.
-    function renderLegend() {
+    // The layers the scale box on the map shows: two colour scales at most, and a line key
+    // for each layer drawn as lines.
+    function legendSets() {
       const withLegend = shown().filter((e) => renderers[e.ov.id]?.legend && (styles[e.ov.id]?.mode || "colour") !== "hidden"
         && e.state !== "none");
       withLegend.sort((a, b) => (a.ov.group === "field" ? -1 : 0) - (b.ov.group === "field" ? -1 : 0));
       const coloured = withLegend.filter((e) => (styles[e.ov.id]?.mode || "colour") !== "lines").slice(0, 2);
       const lined = withLegend.filter((e) => styles[e.ov.id]?.mode === "lines" || styles[e.ov.id]?.mode === "both");
+      return { coloured, lined };
+    }
+    const inLegend = (e) => { const { coloured, lined } = legendSets(); return coloured.includes(e) || lined.includes(e); };
+
+    function renderLegend() {
+      const { coloured, lined } = legendSets();
       const parts = [];
       for (const e of coloured) {
         const lg = renderers[e.ov.id].legend(styles[e.ov.id]);
         if (!lg) continue;
         const cut = styles[e.ov.id]?.cut;
         const ticks = lg.ticks.map(([p, v]) => `<span style="left:${p}%">${esc(String(v))}</span>`).join("");
+        const when = [statusText(e), lg.fresh].filter(Boolean).join(" · ");
         parts.push(`<div class="wx-legend-block"><div class="wx-legend-head"><strong>${esc(e.ov.title)}${cut ? ` <em>(${cut})</em>` : ""}</strong><span>${esc(lg.unit)}${lg.note ? ` · ${esc(lg.note)}` : ""}</span></div>`
-          + `<div class="wx-legend-bar" style="background:${lg.gradient}"></div><div class="wx-legend-ticks">${ticks}</div></div>`);
+          + `<div class="wx-legend-bar" style="background:${lg.gradient}"></div><div class="wx-legend-ticks">${ticks}</div>`
+          + `${when ? `<div class="wx-legend-when">${esc(when)}</div>` : ""}</div>`);
       }
       for (const e of lined) {
         const text = renderers[e.ov.id].linesKey?.() || "lines";
-        parts.push(`<div class="wx-legend-lines"><i style="border-color:${esc(e.ov.color || "#fff")}"></i><strong>${esc(e.ov.title)}</strong> <span>${esc(text)}</span></div>`);
+        const when = coloured.includes(e) ? "" : statusText(e);
+        parts.push(`<div class="wx-legend-lines"><i style="border-color:${esc(e.ov.color || "#fff")}"></i><strong>${esc(e.ov.title)}</strong> <span>${esc(text)}${when ? ` · ${esc(when)}` : ""}</span></div>`);
       }
       legendEl.hidden = !parts.length;
       const html = parts.join("");

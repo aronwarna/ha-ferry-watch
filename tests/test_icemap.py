@@ -171,3 +171,67 @@ def test_small_islands_stay_clear_at_every_zoom():
         ox, oy = im._world(21.3, 63.3, z)
         if int(ox // 256) == x and int(oy // 256) == y:
             assert img.getpixel((int((ox - x * 256) * 2), int((oy - y * 256) * 2)))[3] > 200, z  # ice round it
+
+
+def test_old_days_worked_out_once(tmp_path, monkeypatch):
+    """The background fill asks what is left after every download: the ~7,800 days since 1980
+    are gone through once and then kept up to date, not again each time (that held up the
+    app's main loop for seconds on the NAS in 0.83)."""
+    from ferrywatch.simoverlays import fake_icechart_get
+
+    calls = []
+    real = ic.OldDays.all_days
+    monkeypatch.setattr(ic.OldDays, "all_days", staticmethod(lambda: calls.append(1) or real()))
+    old = ic.OldDays(tmp_path, fake_icechart_get)
+    n = old.left()
+    assert n == len(real()) > 7000
+    first = old.to_check()[:8]
+    winter = ic.season_start(first[0])
+    for _ in range(50):
+        old.to_check(), old.left(), old.to_check(winter), old.days_of(winter)
+    assert len(calls) == 1
+    found = asyncio.run(old.check(first))
+    assert old.left() == n - 8 and not set(first) & set(old.to_check()) and not set(first) & set(old.to_check(winter))
+    assert len(old.days()) == found == len(old.days_of(winter)) and found
+    again = ic.OldDays(tmp_path, fake_icechart_get)  # read back from disk
+    assert again.left() == n - 8 and again.days() == old.days()
+
+
+def test_grids_looked_through_off_the_main_loop(tmp_path):
+    """The disk of day grids is looked through in a thread; the panel meanwhile gets the days
+    read so far, and a day read while it runs isn't lost."""
+    g = ic.Grids(tmp_path, None)
+    for name, share in (("2011-02-01", 0.5), ("2011-02-04", 0.7)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "meta.json").write_text('{"share": %s, "max_cm": 30}' % share)
+
+    async def run():
+        assert g.read_so_far() == {}  # starts the look in the background
+        g._recent["1"] = [0.1, 5]  # a day read meanwhile
+        got = await g.load()
+        assert len(got) == 3 and got["1"] == [0.1, 5]
+        assert g.kept(parse_instant("2011-02-04")) and g.read_so_far() == got
+    asyncio.run(run())
+
+
+def test_day_summaries_kept_when_noted_at_once(tmp_path):
+    """Days noted from several threads at once (the background fill, the newest day, the
+    panel's days) all stay in the summary: none lost to another's older copy."""
+    import threading
+
+    maps = im.IceMaps(tmp_path, None, fake_icemap_get)
+    d = _day()
+    days = [DAY + i * 86400 for i in range(40)]
+    start = threading.Barrier(len(days))
+
+    def note(day):
+        start.wait()
+        maps._note_summary(day, d)
+    threads = [threading.Thread(target=note, args=(day,)) for day in days]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert all(str(day) in maps.summaries() for day in days)
+    again = im.IceMaps(tmp_path, None, fake_icemap_get)  # and on disk
+    assert len(again.summaries()) == len(days)
