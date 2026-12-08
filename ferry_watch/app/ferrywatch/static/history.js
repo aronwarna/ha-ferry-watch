@@ -107,7 +107,10 @@ window.FerryHistory = (() => {
     "#fb923c", "#f472b6", "#818cf8", "#facc15", "#4ade80", "#f87171"];
   const PERIOD_NAMES = { "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days", year: "Last year" };
   const PLAY_SECONDS = 24; // a whole period plays in about this long at the first speed
-  const SPEEDS = [1, 2, 4, 8];
+  // Times the first speed; the slower ones (ben, Dec 2026: "even slower playback than
+  // 60 min/sec like 1 min/sec") make the last 24 hours run at 1, 5 or 15 min a second.
+  const SPEEDS = [1 / 60, 1 / 12, 1 / 4, 1, 2, 4, 8];
+  const SPEED_START = SPEEDS.indexOf(1);
   const PAD = 0.15; // canvas margin around the view, so a short pan shows lines straight away
 
   const ICON = {
@@ -125,6 +128,7 @@ window.FerryHistory = (() => {
   }
   const hours = (seconds) => (seconds >= 36000 ? `${Math.round(seconds / 3600)} h` : `${(seconds / 3600).toFixed(1).replace(/\.0$/, "")} h`);
   function rateText(perSecond) {
+    if (perSecond < 50) return `${Math.max(1, Math.round(perSecond))} s/s`;
     if (perSecond < 5400) return `${Math.round(perSecond / 60)} min/s`;
     if (perSecond < 2 * 86400) return `${Math.round(perSecond / 3600)} h/s`;
     return `${Math.round(perSecond / 86400)} days/s`;
@@ -153,7 +157,7 @@ window.FerryHistory = (() => {
     let el = null, canvas = null, g = null, trails = null, heatBuf = null;
     let open = false, period = "24h", mode = "lines", data = null, flights = [], aircraft = [];
     let solo = null, pick = null, pickTrack = null, loadId = 0;
-    let t = 0, tFrom = 0, tTo = 0, playing = false, speedIdx = 0, frame = 0, lastFrame = 0;
+    let t = 0, tFrom = 0, tTo = 0, playing = false, speedIdx = SPEED_START, frame = 0, lastFrame = 0;
     let doneIdx = 0, byEnd = [], view = null; // view: canvas placement for the current map position
     const dpr = Math.min(2, window.devicePixelRatio || 1);
 
@@ -181,7 +185,7 @@ window.FerryHistory = (() => {
             <div class="ah-track"><svg class="ah-spark" preserveAspectRatio="none" aria-hidden="true"></svg>
               <input type="range" min="0" max="1000" step="1" value="1000" aria-label="Time in the period"></div>
           </div>
-          <button type="button" class="player-speed ah-speed" title="Time-lapse speed"></button>
+          <select class="player-speed ah-speed" title="Time-lapse speed" aria-label="Time-lapse speed"></select>
         </div>
         <div class="ah-pick" hidden></div>
         <ul class="ah-legend" aria-label="Aircraft"></ul>
@@ -198,8 +202,8 @@ window.FerryHistory = (() => {
         if (b.dataset.period !== period) load(b.dataset.period, true);
       }));
       el.querySelector(".ah-play").addEventListener("click", () => (playing ? stop(false) : play()));
-      el.querySelector(".ah-speed").addEventListener("click", () => {
-        speedIdx = (speedIdx + 1) % SPEEDS.length;
+      el.querySelector(".ah-speed").addEventListener("change", (e) => {
+        speedIdx = Number(e.target.value);
         controls();
       });
       const range = el.querySelector(".ah-track input");
@@ -519,7 +523,13 @@ window.FerryHistory = (() => {
       btn.innerHTML = playing ? ICON.pause : ICON.play;
       btn.setAttribute("aria-label", playing ? "Pause" : "Play the time-lapse");
       btn.disabled = !flights.length;
-      el.querySelector(".ah-speed").textContent = rateText(rate());
+      const sel = el.querySelector(".ah-speed");
+      const labels = SPEEDS.map((k) => rateText(((tTo - tFrom) / PLAY_SECONDS) * k));
+      if (sel.dataset.labels !== labels.join("|")) {  // the period changed: same steps, new rates
+        sel.innerHTML = labels.map((l, i) => `<option value="${i}">${l}</option>`).join("");
+        sel.dataset.labels = labels.join("|");
+      }
+      if (sel.value !== String(speedIdx) && !sel.matches(":focus")) sel.value = String(speedIdx);
       const range = el.querySelector(".ah-track input");
       const p = tTo > tFrom ? Math.round(((t - tFrom) / (tTo - tFrom)) * 1000) : 1000;
       if (Number(range.value) !== p) range.value = String(p);
