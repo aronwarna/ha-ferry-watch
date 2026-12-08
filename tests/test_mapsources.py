@@ -338,3 +338,11 @@ def test_kept_space_setting(tmp_path, monkeypatch):
         ms.set_kept_limit(7)
     again = mapsources.MapSources(tmp_path, session=None, store=kv)
     assert again.kept.max_bytes == 20 * 1024**3
+
+
+def test_vantaa_2012_guide_map_left_out():
+    src = next(s for s in mapsources.SOURCES if s["id"] == "vantaa")
+    found = [{"name": "historia:opaskartta2012", "title": "Opaskartta 2012"},
+             {"name": "historia:opaskartta2004", "title": "Opaskartta 2004"}]
+    years = sorted(r["year"] for r in mapsources.layers_from_names(src, found))
+    assert years == [2004]  # its server only answers with an error for 2012

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.84.1
+
+- **Ships no longer cover the weather stations.** The wind circles, wave and sea
+  temperature tags are drawn over the ships now. A ship under a station can still be
+  tapped where it shows; a tap on the station itself opens the station.
+- **The Gulf of Finland wave buoy is back.** Zoomed out, a station closer than a marker's
+  width to a windier one gave way to it, and the buoys (with no wind) always lost: the
+  Gulf of Finland buoy hid behind the coastal station north of it. The wave buoys now come
+  first, and a coastal station next to one gives way instead.
+- **Wave buoys and sea stations show their past 24 hours.** Tapping a buoy shows its wave
+  height over the past day (with the day's top); a sea station without waves shows its
+  water temperature. Wind stations keep their wind and gust graph.
+- **Tapping a ship's track shows its speed and time there, not the weather.** A tap
+  within a finger's width of the track counts as a tap on it; before, a tap just beside
+  the thin line opened the weather layer's value box ("No ice") instead.
+- **The drawn chart's OpenStreetMap data no longer waits on one busy server.** Cables,
+  pipelines, nature reserves and the coasts outside Finland come from OpenStreetMap's
+  Overpass servers. The main one is often full ("at capacity"), and the chart only ever
+  asked it, so a block's cables or reserves were often left out until a later try. It now
+  moves on to the three other servers the harbours already use, starting with the one that
+  answered last, and the log says "OpenStreetMap's servers are busy" instead of the
+  server's whole message.
+- **Vantaa's 2012 guide map is left out.** Vantaa's server answers every request for it
+  with an error, so it was only adding a warning to the log each day.
+
 ## 0.84.0
 
 - **Everything is quicker again.** Filling in the ice chart's history in the background

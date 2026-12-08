@@ -177,8 +177,10 @@ SOURCES: list[dict[str, Any]] = [
         "rules": [
             {"match": r"^historia:orto_(\d{4})$", "group": "photo"},
             {"match": r"^historia:kuninkaankartta$", "group": "map", "year": 1776, "year_to": 1805, "label": "King's map"},
+            # The 2012 guide map is listed but its server answers every request for it with an
+            # error (seen daily since 6 Dec 2026), so it's left out.
             {"match": r"^historia:(?:pitajankartta|peruskartta|osoitekartta|opaskartta|senaattikartta)_?(\d{4})$",
-             "group": "map"},
+             "exclude": r"^historia:opaskartta_?2012$", "group": "map"},
         ],
         "known": ["historia:orto_" + y for y in (
                       "1954", "1976", "1986", "1996", "1998", "2001", "2004", "2007", "2009", "2011", "2013", "2015",

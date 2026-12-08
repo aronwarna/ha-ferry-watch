@@ -263,6 +263,8 @@ class Stations:
         self._recent: dict[int, tuple[array, array, array]] = {}  # the latest hour, 10-minute steps
         self._history: dict[int, tuple[array, array, array]] = {}  # 24 h, hourly
         self.history_fetched = 0.0
+        self._sea_history: dict[int, list[list[Any]]] = {}  # buoys and sea stations: [[time, wave, sea], ...]
+        self.sea_history_fetched = 0.0
         self._lock = asyncio.Lock()
         self._history_lock = asyncio.Lock()
 
@@ -328,9 +330,13 @@ class Stations:
 
     async def history(self, fmisid: int) -> list[list[Any]] | None:
         """[[time, wind, gust], ...] over the past 24 hours (hourly, then the latest
-        10-minute values), or None for an unknown station."""
+        10-minute values), or None for an unknown station. A wave buoy or sea station
+        without wind has [[time, wave height, sea temperature], ...] instead (hourly)."""
         if fmisid not in self.stations:
             return None
+        st = self.stations[fmisid]
+        if "ws" not in st and ("wave" in st or "sea" in st):
+            return await self._sea_points(fmisid)
         async with self._history_lock:
             now = time.time()
             if now - self.history_fetched >= HISTORY_MAX_AGE:
@@ -350,6 +356,43 @@ class Stations:
         cutoff = time.time() - HISTORY_WINDOW - 3600
         rows = [r for r in zip(*hourly) if cutoff <= r[0] < start] + list(zip(*recent))
         return [[ts, None if ws == MISSING else ws / 10, None if wg == MISSING else wg / 10] for ts, ws, wg in rows]
+
+    async def _sea_points(self, fmisid: int) -> list[list[Any]]:
+        """A buoy's or sea station's past 24 hours, hourly: [[time, wave m, sea °C], ...].
+        The buoys and mareographs are asked for together, once an hour."""
+        async with self._history_lock:
+            now = time.time()
+            if now - self.sea_history_fetched >= HISTORY_MAX_AGE:
+                since = now - HISTORY_WINDOW
+                wanted = {k for k, st in self.stations.items() if "ws" not in st}
+                got: dict[int, dict[int, list[Any]]] = {}
+                failed = None
+                for query, params, keys in ((WAVE_QUERY, WAVE_PARAMS, (("wavehs", 1), ("twater", 2))),
+                                            (SEA_QUERY, SEA_PARAMS, (("tw_pt1h_avg", 2),))):
+                    try:
+                        text = await self.fetch(self._params(query, params, since, 60))
+                        _, series, fields = await asyncio.to_thread(parse_multipoint, text, params)
+                        del text
+                    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, ET.ParseError) as err:
+                        failed = err
+                        continue
+                    for k, rows in series.items():
+                        if k not in wanted:
+                            continue
+                        by_time = got.setdefault(k, {})
+                        for ts, values in rows:
+                            for field, at in keys:
+                                if field in fields and (v := values[fields.index(field)]) is not None:
+                                    row = by_time.setdefault(ts, [ts, None, None])
+                                    if row[at] is None:
+                                        row[at] = round(v, 1)
+                if failed is not None and not got:
+                    _LOGGER.debug("Could not read the sea station history from FMI: %s", failed)
+                    self.sea_history_fetched = now - HISTORY_MAX_AGE + RETRY
+                else:
+                    self._sea_history = {k: [rows[t] for t in sorted(rows)] for k, rows in got.items()}
+                    self.sea_history_fetched = now
+        return list(self._sea_history.get(fmisid, []))
 
     def memory_bytes(self) -> int:
         """Roughly what the history arrays take, for the tests."""
