@@ -26,6 +26,12 @@
   moves on to the three other servers the harbours already use, starting with the one that
   answered last, and the log says "OpenStreetMap's servers are busy" instead of the
   server's whole message.
+- **The rain radar plays back smoothly.** Each new frame now fades in over the one before,
+  which only goes once the new one is fully shown. Before, the old frame was taken away
+  at once while the new one was still fading in, so the rain blinked between frames.
+- **The rain radar plays back with fewer waits.** While playing, eight frames load ahead
+  instead of three, and the NAS fetches the frames around what's on screen four at a time
+  instead of two, so the tiles coming from FMI through the NAS keep up better.
 - **Vantaa's 2012 guide map is left out.** Vantaa's server answers every request for it
   with an error, so it was only adding a warning to the log each day.
 

@@ -318,6 +318,10 @@
 
   const LOAD_WAIT = 4000; // ms playing waits at most for the next frame's tiles
   const AHEAD_FRAMES = 3; // frames loading out of sight while playing (a day drawn on the NAS: 1)
+  // Quick frames (the radar, 5 minutes apart and shown half a second each) load further
+  // ahead, so the tiles coming through the NAS keep up with the play.
+  const AHEAD_QUICK = 8;
+  const aheadFor = (e) => ((e.ov.frame_ms || 500) <= 600 ? AHEAD_QUICK : AHEAD_FRAMES);
   const DAY_WAIT = 15000; // the same for a day layer drawn on the NAS
   const LAST_HOLD = 1200; // ms the last frame stays up before playing starts over
   const MIN_REFRESH = 60; // s between time list refreshes while an overlay is on
@@ -610,7 +614,8 @@
         const url = `api/overlay/${ov.id}/${ft}/{z}/{x}/{y}.png${ov.rev ? `?r=${ov.rev}` : ""}`;
         layer = (ov.sea ? seaTiles(url, opts, ov) : L.tileLayer(url, opts)).addTo(map);
         // Quick frames (the radar) melt into each other over the whole step instead of
-        // jumping: the old one fades out as the new one fades in.
+        // jumping: the new one fades in over the old one (see showTiles), and the old
+        // one goes at once when it has.
         const box = layer.getContainer?.();
         if (box && (ov.frame_ms || 500) <= 600) box.style.transition = `opacity ${Math.round((ov.frame_ms || 500) * 0.95)}ms linear`;
         if (ov.kind === "local") {
@@ -762,17 +767,31 @@
       // A frame standing in for a day without one is greyed (and named under the bar).
       layer.getContainer?.()?.classList.toggle("ov-held", held);
       // The frame on screen stays until the new one has its tiles, then they swap.
+      // Quick frames (the radar) fade: the new one fades in over the old one, which only
+      // then goes. Fading both at once made the rain blink between frames (two half-seen
+      // frames show less than one whole one).
+      const fade = (e.ov.frame_ms || 500) <= 600 ? Math.round((e.ov.frame_ms || 500) * 0.95) : 0;
       const reveal = () => {
         if (e.current !== ft || !e.on) return;
+        if (fade) layer.bringToFront?.();
         layer.setOpacity(e.opacity);
-        for (const [other, l] of e.frames) if (other !== ft) l.setOpacity(0);
+        // (whatever frame is on screen by then stays: the play may have moved on)
+        const hideOld = () => {
+          if (!e.on) return;
+          for (const [other, l] of e.frames) if (other !== e.visible) l.setOpacity(0);
+          trim(e, [e.visible, e.current, ...ahead]);
+        };
+        const fading = fade && e.visible != null && e.visible !== ft;
         e.visible = ft;
-        trim(e, [ft, ...ahead]);
+        if (fading) setTimeout(hideOld, fade);
+        else hideOld();
+        trim(e, [ft, ...ahead, ...(fade ? [...e.frames.keys()].filter((k) => e.frames.get(k).options.opacity > 0) : [])]);
       };
       if (e.visible === ft || !layer.isLoading()) reveal();
       else layer.once("load", reveal);
       for (const a of ahead) if (a !== ft) frameLayer(e, a); // loads out of sight
-      trim(e, [ft, ...ahead, e.visible]);
+      // (a frame still fading out stays until it has)
+      trim(e, [ft, ...ahead, e.visible, ...[...e.frames.keys()].filter((k) => e.frames.get(k).options.opacity > 0)]);
     }
 
     function pointsData(e, ft) {
@@ -1067,7 +1086,8 @@
       const ahead = [];
       if (next != null) {
         const i = indexAt(times, t);
-        for (let k = 1; k <= Math.min(AHEAD_FRAMES, times.length - 1); k++) ahead.push(times[(i + k) % times.length]);
+        const most = Math.max(AHEAD_FRAMES, ...active().map(aheadFor));
+        for (let k = 1; k <= Math.min(most, times.length - 1); k++) ahead.push(times[(i + k) % times.length]);
       }
       for (const e of entries.values()) {
         if (!e.on || !e.ov.times?.length) { hide(e); continue; }
@@ -1075,7 +1095,7 @@
         const nft = e.ov.static || next == null ? null : frameOf(e, next).ft;
         // Tiles only: a points layer keeps one answer ahead (they come whole and quick).
         const afts = e.ov.static || e.ov.kind === "points" ? [] : [...new Set(ahead.map((tt) => frameOf(e, tt).ft))]
-          .filter((x) => x != null && x !== f.ft).slice(0, e.ov.kind === "local" ? 1 : AHEAD_FRAMES);
+          .filter((x) => x != null && x !== f.ft).slice(0, e.ov.kind === "local" ? 1 : aheadFor(e));
         e.state = f.state;
         e.ft = f.ft;
         // A picker's day follows the bar.
