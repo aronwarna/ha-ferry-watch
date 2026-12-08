@@ -412,6 +412,7 @@
     else layers.satellite.removeLayer(aerialPhotos);
   }
   let activeLayer = null;
+  let mapHeritageReady = false; // the heritage marks' code comes later in this file: setLayer waits for it
 
   // "drawn": the add-on's own seamless chart (vchart.js), at every zoom. "official": Traficom's electronic chart (S-57 view service), drawn
   // by Traficom's server. "scanned": Traficom's scanned chart sheets.
@@ -536,7 +537,7 @@
     renderChartStyle();
     restyleHarbours();
     applySeaDetails();
-    loadMapHeritage();
+    if (mapHeritageReady) loadMapHeritage();
   }
 
   document.querySelectorAll("[data-layer]").forEach((b) => {
@@ -4342,7 +4343,7 @@
     } catch (err) {
       console.error(err);
     }
-    loadMapHeritage();
+    if (mapHeritageReady) loadMapHeritage();
   }
 
   // The same sites on the other maps (and the raster chart), but only close in and as
@@ -4411,6 +4412,7 @@
     }
   }
   map.on("moveend", loadMapHeritage);
+  mapHeritageReady = true;
   applyHeritage();
 
   // --- conditions pill and sheet (FMI observations, the sun, the feed) -----------------

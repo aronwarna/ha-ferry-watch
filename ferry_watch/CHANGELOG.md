@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.84.2
+
+- **Slower time-lapse in the history panel.** The speed is now a list to pick from, and
+  goes down to 1 min a second for the last 24 hours (also 5 and 15 min a second), as well
+  as the faster ones as before. It still starts at the usual speed.
+- Fixed an error at start-up (from 0.84.1's wrecks on the other maps) that showed in the
+  browser console when the panel opened.
+
 ## 0.84.1
 
 - **The old pictures of the whole capital region are kept in the background**, not just
