@@ -127,6 +127,8 @@
   white-space: nowrap;
   cursor: pointer;
 }
+select.player-speed { -webkit-appearance: none; appearance: none; text-align: center; text-align-last: center; }
+select.player-speed option { background: var(--bg); color: var(--text); font-weight: 400; }
 
 .player-range, .ah-track input {
   -webkit-appearance: none;
