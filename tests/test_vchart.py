@@ -2069,3 +2069,18 @@ def test_swedish_depths_reach_the_real_border_in_the_bay_of_bothnia():
     assert w < border < e
     assert wet(border - 0.02, lat)  # Sweden's side, right up to the border
     assert not wet(border + 0.05, lat)  # Finland's, from Traficom
+
+
+def test_heritage_sites_in_a_box_for_the_other_maps(tmp_path):
+    async def run():
+        chart = VectorChart(tmp_path, None, fake_chart_layer, mml_key="test")
+        near = await chart.heritage_in(59.99, 24.56, 60.01, 24.60)
+        wide = await chart.heritage_in(55.0, 15.0, 65.0, 30.0)
+        return near, wide
+
+    near, wide = asyncio.run(run())
+    falken = next(s for s in near if s[3] == "Falken")
+    assert abs(falken[0] - 60.0005) < 1e-4 and abs(falken[1] - 24.58) < 1e-4
+    assert falken[2] == 1203 and falken[5] == 1  # a wooden wreck
+    assert all(59.99 <= s[0] <= 60.01 and 24.56 <= s[1] <= 24.60 for s in near)
+    assert wide == []  # only for a close look

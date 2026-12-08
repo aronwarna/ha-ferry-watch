@@ -23,6 +23,12 @@
   boxes (wind and its direction, waves, air, sea), then the past 24 hours on a graph with
   its scale at the left, the first, highest and latest values written on it, the hours
   under it and "Now" at the right.
+- **Wrecks and heritage sites on the other maps, close in.** On the Map, Satellite, Recent
+  and Terrain views (and the raster chart), Museovirasto's wrecks, underwater sites and
+  coastal defence sites show from zoom 15 as small magenta marks without names: a ring with
+  a dot for a wreck, a ring for another underwater site, a square for a defence site. A
+  tap gives the same card as on the drawn chart, which stays where they show in full. The
+  "Wrecks and coastal heritage" switch turns them off everywhere.
 - **Tapping a ship's track shows its speed and time there, not the weather.** A tap
   within a finger's width of the track counts as a tap on it; before, a tap just beside
   the thin line opened the weather layer's value box ("No ice") instead.

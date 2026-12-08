@@ -5167,6 +5167,39 @@ class VectorChart:
             task.add_done_callback(lambda _t, key=key: self._fetching.pop(key, None))
         return task
 
+    async def heritage_in(self, south: float, west: float, north: float, east: float,
+                          most: int = 400) -> list[list[Any]]:
+        """Heritage sites in a small box, for the other maps at a deep zoom: [lat, lon, id,
+        name, class, kind, dating, accuracy, None, sub-type] each (the drawn chart's tiles
+        carry the same, with tile pixels for lat and lon). Regions are read as the chart
+        reads them (fetched once a month, kept on disk)."""
+        x0, y0 = lonlat_to_mercator(west, south)
+        x1, y1 = lonlat_to_mercator(east, north)
+        n = 1 << HERITAGE_Z
+        half = 20037508.342789244
+
+        def tile(x: float, y: float) -> tuple[int, int]:
+            return (min(n - 1, max(0, int((x + half) / (2 * half) * n))),
+                    min(n - 1, max(0, int((half - y) / (2 * half) * n))))
+        (rx0, ry1), (rx1, ry0) = tile(x0, y0), tile(x1, y1)
+        if (rx1 - rx0 + 1) * (ry1 - ry0 + 1) > 4:
+            return []  # only for a close look
+        out: list[list[Any]] = []
+        for rx in range(rx0, rx1 + 1):
+            for ry in range(ry0, ry1 + 1):
+                if not await asyncio.shield(self._ensure_heritage_task(rx, ry)):
+                    continue
+                try:
+                    rows = (await in_thread(_read_json, self._heritage_path(rx, ry)))["rows"]
+                except (OSError, ValueError, KeyError):
+                    continue
+                for x, y, *props in rows:
+                    if x0 <= x <= x1 and y0 <= y <= y1 and len(out) < most:
+                        lon, lat = mercator_to_lonlat(x, y)
+                        site, name, cls, kind, dating, accuracy, sub = (list(props) + [None] * 7)[:7]
+                        out.append([round(lat, 6), round(lon, 6), site, name, cls, kind, dating, accuracy, None, sub])
+        return out
+
     async def _ensure_heritage(self, bx: int, by: int) -> bool:
         return await asyncio.shield(self._ensure_heritage_task(*self._region(bx, by)))
 

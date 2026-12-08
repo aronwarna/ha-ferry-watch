@@ -486,7 +486,10 @@
   map.on("click", (e) => {
     if (route.on || activeLayer !== layers.chart || chartStyle !== "drawn" || map.getZoom() < 11) return;
     const hit = FerryChart.aidAt(map, e.latlng);
-    if (!hit) return;
+    if (hit) aidPopup(hit);
+  });
+
+  function aidPopup(hit) {
     const link = hit.link && /^https:\/\//.test(hit.link.href || hit.link) &&
       `<a href="${esc(hit.link.href || hit.link)}" target="_blank" rel="noopener">${esc(hit.link.text || "Register entry")}</a>`;
     const lines = [hit.name && `<strong>${esc(hit.name)}</strong>`, hit.description && esc(hit.description),
@@ -497,7 +500,7 @@
       .setLatLng(hit.latlng)
       .setContent(lines.join("<br>"))
       .openOn(map);
-  });
+  }
 
   // Settings › Troubleshooting: a long press on the drawn chart saves what the chart has
   // there (tiles at zoom 8 to 12 and the block's depth areas) for sending in.
@@ -533,6 +536,7 @@
     renderChartStyle();
     restyleHarbours();
     applySeaDetails();
+    loadMapHeritage();
   }
 
   document.querySelectorAll("[data-layer]").forEach((b) => {
@@ -4338,7 +4342,75 @@
     } catch (err) {
       console.error(err);
     }
+    loadMapHeritage();
   }
+
+  // The same sites on the other maps (and the raster chart), but only close in and as
+  // small marks without names, so the map stays calm: the drawn chart is where they show
+  // fully. A tap gives the same card as on the chart.
+  const MAP_HERITAGE_ZOOM = 15;
+  let mapHeritage = null, mapHeritageBox = null, mapHeritageBusy = false;
+  const MapSite = L.CircleMarker.extend({
+    _updatePath() {
+      const r = this._renderer;
+      if (!r._drawing || this._empty()) return;
+      const p = this._point, ctx = r._ctx, kind = this.options.site[5];
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.beginPath();
+      if (kind === 5) ctx.rect(-4, -4, 8, 8); // a defence site: a small square
+      else ctx.arc(0, 0, 4, 0, Math.PI * 2); // a wreck or an underwater site: a ring
+      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#9d3289"; // the chart's magenta
+      ctx.stroke();
+      if (kind <= 3) { // a wreck: a dot in the ring
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.4, 0, Math.PI * 2);
+        ctx.fillStyle = "#9d3289";
+        ctx.fill();
+      }
+      ctx.restore();
+    },
+  });
+  const mapHeritageWanted = () => heritageOn && map.getZoom() >= MAP_HERITAGE_ZOOM
+    && !(activeLayer === layers.chart && chartStyle === "drawn");
+  async function loadMapHeritage() {
+    if (!mapHeritageWanted()) {
+      mapHeritage?.remove();
+      mapHeritage = null;
+      mapHeritageBox = null;
+      return;
+    }
+    const view = map.getBounds();
+    if (mapHeritage && mapHeritageBox?.contains(view)) {
+      if (!map.hasLayer(mapHeritage)) mapHeritage.addTo(map);
+      return;
+    }
+    if (mapHeritageBusy) return;
+    mapHeritageBusy = true;
+    const box = view.pad(0.5);
+    try {
+      const b = `${box.getSouth().toFixed(4)},${box.getWest().toFixed(4)},${box.getNorth().toFixed(4)},${box.getEast().toFixed(4)}`;
+      const data = await api(`api/heritage?bbox=${b}`);
+      if (!mapHeritageWanted()) return;
+      mapHeritage?.remove();
+      mapHeritage = L.layerGroup().addTo(map);
+      mapHeritageBox = box;
+      for (const site of data.sites || []) {
+        const m = new MapSite([site[0], site[1]], { renderer: sharedCanvas(), radius: 7, stroke: false, fill: false,
+          bubblingMouseEvents: false, site });
+        m.on("click", () => (route.on ? addRoutePoint(m.getLatLng()) : aidPopup(FerryChart.heritageInfo(site))));
+        m.addTo(mapHeritage);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      mapHeritageBusy = false;
+    }
+  }
+  map.on("moveend", loadMapHeritage);
   applyHeritage();
 
   // --- conditions pill and sheet (FMI observations, the sun, the feed) -----------------
