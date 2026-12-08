@@ -12,6 +12,10 @@
 - **Wave buoys and sea stations show their past 24 hours.** Tapping a buoy shows its wave
   height over the past day (with the day's top); a sea station without waves shows its
   water temperature. Wind stations keep their wind and gust graph.
+- **Weather station cards look like the snow and climate cards.** The latest values in
+  boxes (wind and its direction, waves, air, sea), then the past 24 hours on a graph with
+  its scale at the left, the first, highest and latest values written on it, the hours
+  under it and "Now" at the right.
 - **Tapping a ship's track shows its speed and time there, not the weather.** A tap
   within a finger's width of the track counts as a tap on it; before, a tap just beside
   the thin line opened the weather layer's value box ("No ice") instead.
