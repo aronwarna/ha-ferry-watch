@@ -366,3 +366,59 @@ def test_grid_rows_sample_as_single_points():
         for lon, got in zip(lons, row):
             want = g.depth(lon, lat)
             assert (math.isnan(got) and want is None) or abs(got - want) < 1e-9
+
+
+def test_a_busy_overpass_server_hands_over_to_a_mirror(tmp_path, monkeypatch):
+    monkeypatch.setattr(F, "OVERPASS_PAUSE", 0)
+    monkeypatch.setattr(F, "OVERPASS_BUSY_WAIT", 0)
+    xml = b'<osm><node id="1" lat="59.5" lon="24.5"><tag k="seamark:type" v="rock"/></node></osm>'
+    asked = []
+
+    class Content:
+        def __init__(self, body):
+            self.body = body
+
+        async def read(self, n):
+            return self.body[:n]
+
+        async def iter_chunked(self, n):
+            yield self.body
+
+    class Resp:
+        def __init__(self, status, body=b""):
+            self.status, self.content = status, Content(body)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Session:
+        def __init__(self, answers):
+            self.answers = answers
+
+        def post(self, url, **kw):
+            asked.append(url)
+            return Resp(*self.answers[url])
+
+    chart = V.VectorChart(tmp_path, None, fake_chart_layer)
+    fw = chart.foreign
+    fw.fake_osm = None
+    fw.mirrors = ("https://a/i", "https://b/i", "https://c/i")
+    chart.session = Session({"https://a/i": (502, b"# 502 at capacity"), "https://b/i": (200, xml),
+                             "https://c/i": (200, xml)})
+    got = []
+    asyncio.run(fw._ask("q", got.append, "rocks"))
+    assert asked == ["https://a/i", "https://b/i"] and len(got) == 1
+    asyncio.run(fw._ask("q", got.append, "rocks"))
+    assert asked[2:] == ["https://b/i"]  # the one that answered is asked first next time
+
+    asked.clear()
+    chart.session = Session({u: (504, b"busy") for u in fw.mirrors})
+    try:
+        asyncio.run(fw._ask("q", got.append, "rocks"))
+        raise AssertionError("should have failed")
+    except V._HTTPError as err:
+        assert err.status == 504 and "busy" in str(err) and len(str(err)) < 60
+    assert len(asked) == 6  # every mirror, twice round

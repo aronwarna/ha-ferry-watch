@@ -19,6 +19,23 @@
     set(key, value) { try { localStorage.setItem(key, value); } catch { /* private mode */ } },
   };
 
+  // The northern lights alert (sent from the NAS, aurora_alert.py, which reads these).
+  {
+    const on = document.getElementById("aurora-alert");
+    const level = document.getElementById("aurora-level");
+    const until = document.getElementById("aurora-until");
+    if (on && level && until) {
+      on.checked = store.get("fw-aurora-alert") !== "0";
+      level.value = store.get("fw-aurora-level") || "50";
+      until.value = store.get("fw-aurora-until") || "21";
+      const sync = () => { level.disabled = until.disabled = !on.checked; };
+      sync();
+      on.addEventListener("change", () => { store.set("fw-aurora-alert", on.checked ? "1" : "0"); sync(); });
+      level.addEventListener("change", () => store.set("fw-aurora-level", level.value));
+      until.addEventListener("change", () => store.set("fw-aurora-until", until.value));
+    }
+  }
+
   {
     const dim = document.getElementById("dim-map");
     const on = store.get("fw-dim-map") === "1";
@@ -204,7 +221,7 @@
     map, store, switchRow, canvas: sharedCanvas, strip: $("strip"),
     // A tap shows the weather there, unless it was for the route tool or a chart mark.
     canTap: (latlng) => !route.on && !(activeLayer === layers.chart && chartStyle === "drawn" && map.getZoom() >= 11
-      && FerryChart.aidAt(map, latlng)),
+      && FerryChart.aidAt(map, latlng)) && !trackPointAt(latlng),
     onChange() {
       renderWeather();
       renderSettings();
@@ -469,7 +486,10 @@
   map.on("click", (e) => {
     if (route.on || activeLayer !== layers.chart || chartStyle !== "drawn" || map.getZoom() < 11) return;
     const hit = FerryChart.aidAt(map, e.latlng);
-    if (!hit) return;
+    if (hit) aidPopup(hit);
+  });
+
+  function aidPopup(hit) {
     const link = hit.link && /^https:\/\//.test(hit.link.href || hit.link) &&
       `<a href="${esc(hit.link.href || hit.link)}" target="_blank" rel="noopener">${esc(hit.link.text || "Register entry")}</a>`;
     const lines = [hit.name && `<strong>${esc(hit.name)}</strong>`, hit.description && esc(hit.description),
@@ -480,7 +500,7 @@
       .setLatLng(hit.latlng)
       .setContent(lines.join("<br>"))
       .openOn(map);
-  });
+  }
 
   // Settings › Troubleshooting: a long press on the drawn chart saves what the chart has
   // there (tiles at zoom 8 to 12 and the block's depth areas) for sending in.
@@ -516,6 +536,7 @@
     renderChartStyle();
     restyleHarbours();
     applySeaDetails();
+    loadMapHeritage();
   }
 
   document.querySelectorAll("[data-layer]").forEach((b) => {
@@ -1142,24 +1163,59 @@
   const SPEED_GRADIENT = `linear-gradient(90deg, ${SPEED_STOPS.map(([k]) => `${speedColor(k)} ${(k / SPEED_MAX) * 100}%`).join(", ")})`;
 
   // The focused ship's voyage: a dark outline with the line coloured by speed on top.
-  // Tap anywhere on it to see the speed and time there.
+  // Tap anywhere on it, or within a finger's width of it, to see the speed and time there.
+  // The tap is the map's (below), so a weather layer's value box doesn't take a tap that
+  // only just missed the thin line.
+  const TRACK_TAP_PX = 18;
+  const speedTracks = new Set();
+
+  // The track point nearest a tap within TRACK_TAP_PX of a track's line, or null.
+  function trackPointAt(latlng) {
+    const at = map.latLngToContainerPoint(latlng);
+    let best = null, bestD = TRACK_TAP_PX;
+    for (const group of speedTracks) {
+      const pts = group.points || [];
+      let prev = null;
+      for (const p of pts) {
+        const xy = map.latLngToContainerPoint([p[0], p[1]]);
+        const d = prev ? L.LineUtil.pointToSegmentDistance(at, prev, xy) : at.distanceTo(xy);
+        prev = xy;
+        if (d > bestD) continue;
+        bestD = d;
+        best = p;
+      }
+    }
+    if (!best) return null;
+    // The nearest of the points themselves, along the bit of line that was tapped.
+    let near = best, nearD = Infinity;
+    for (const group of speedTracks) {
+      for (const p of group.points || []) {
+        const d = map.distance(latlng, [p[0], p[1]]);
+        if (d < nearD) { near = p; nearD = d; }
+      }
+    }
+    return near;
+  }
+
+  map.on("click", (e) => {
+    if (route.on || !speedTracks.size) return;
+    if (activeLayer === layers.chart && chartStyle === "drawn" && map.getZoom() >= 11 && FerryChart.aidAt(map, e.latlng)) return;
+    const best = trackPointAt(e.latlng);
+    if (!best) return;
+    const kn = best[3];
+    L.popup({ className: "speed-popup", closeButton: false, offset: [0, -4] })
+      .setLatLng([best[0], best[1]])
+      .setContent(`<strong>${kn != null ? `${kn.toFixed(1)} knots` : "Speed unknown"}</strong>`
+        + `<br><span class="muted">${clock(best[2])}</span>`)
+      .openOn(map);
+  });
+
   function speedTrack(points) {
     const group = L.layerGroup();
-    const outline = L.polyline([], { color: "#111827", weight: 8, opacity: 0.35, lineCap: "round", lineJoin: "round" });
-    outline.on("click", (e) => {
-      let best = null, bestD = Infinity;
-      for (const p of group.points) {
-        const d = map.distance(e.latlng, [p[0], p[1]]);
-        if (d < bestD) { best = p; bestD = d; }
-      }
-      if (!best) return;
-      const kn = best[3];
-      L.popup({ className: "speed-popup", closeButton: false, offset: [0, -4] })
-        .setLatLng([best[0], best[1]])
-        .setContent(`<strong>${kn != null ? `${kn.toFixed(1)} knots` : "Speed unknown"}</strong>`
-          + `<br><span class="muted">${clock(best[2])}</span>`)
-        .openOn(map);
-    });
+    const outline = L.polyline([], { color: "#111827", weight: 8, opacity: 0.35, lineCap: "round", lineJoin: "round",
+      interactive: false });
+    group.on("add", () => speedTracks.add(group));
+    group.on("remove", () => speedTracks.delete(group));
     group.addLayer(outline);
     const segments = L.layerGroup().addTo(group);
     group.set = (pts) => {
@@ -2132,6 +2188,7 @@
       else if (msg.type === "reload") loadState().then(loadTails).catch(console.error);
       else if (msg.type === "aircraft") renderAircraft(msg.aircraft);
       else if (msg.type === "passage") onPassage(msg.passage);
+      else if (msg.type === "aurora") FerryHere.toast(`${msg.title}: ${msg.text}`, 15000);
       else if (msg.type === "weather") {
         if (lastState) lastState.weather = msg.weather;
         renderConditions();
@@ -4285,7 +4342,75 @@
     } catch (err) {
       console.error(err);
     }
+    loadMapHeritage();
   }
+
+  // The same sites on the other maps (and the raster chart), but only close in and as
+  // small marks without names, so the map stays calm: the drawn chart is where they show
+  // fully. A tap gives the same card as on the chart.
+  const MAP_HERITAGE_ZOOM = 15;
+  let mapHeritage = null, mapHeritageBox = null, mapHeritageBusy = false;
+  const MapSite = L.CircleMarker.extend({
+    _updatePath() {
+      const r = this._renderer;
+      if (!r._drawing || this._empty()) return;
+      const p = this._point, ctx = r._ctx, kind = this.options.site[5];
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.beginPath();
+      if (kind === 5) ctx.rect(-4, -4, 8, 8); // a defence site: a small square
+      else ctx.arc(0, 0, 4, 0, Math.PI * 2); // a wreck or an underwater site: a ring
+      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#9d3289"; // the chart's magenta
+      ctx.stroke();
+      if (kind <= 3) { // a wreck: a dot in the ring
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.4, 0, Math.PI * 2);
+        ctx.fillStyle = "#9d3289";
+        ctx.fill();
+      }
+      ctx.restore();
+    },
+  });
+  const mapHeritageWanted = () => heritageOn && map.getZoom() >= MAP_HERITAGE_ZOOM
+    && !(activeLayer === layers.chart && chartStyle === "drawn");
+  async function loadMapHeritage() {
+    if (!mapHeritageWanted()) {
+      mapHeritage?.remove();
+      mapHeritage = null;
+      mapHeritageBox = null;
+      return;
+    }
+    const view = map.getBounds();
+    if (mapHeritage && mapHeritageBox?.contains(view)) {
+      if (!map.hasLayer(mapHeritage)) mapHeritage.addTo(map);
+      return;
+    }
+    if (mapHeritageBusy) return;
+    mapHeritageBusy = true;
+    const box = view.pad(0.5);
+    try {
+      const b = `${box.getSouth().toFixed(4)},${box.getWest().toFixed(4)},${box.getNorth().toFixed(4)},${box.getEast().toFixed(4)}`;
+      const data = await api(`api/heritage?bbox=${b}`);
+      if (!mapHeritageWanted()) return;
+      mapHeritage?.remove();
+      mapHeritage = L.layerGroup().addTo(map);
+      mapHeritageBox = box;
+      for (const site of data.sites || []) {
+        const m = new MapSite([site[0], site[1]], { renderer: sharedCanvas(), radius: 7, stroke: false, fill: false,
+          bubblingMouseEvents: false, site });
+        m.on("click", () => (route.on ? addRoutePoint(m.getLatLng()) : aidPopup(FerryChart.heritageInfo(site))));
+        m.addTo(mapHeritage);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      mapHeritageBusy = false;
+    }
+  }
+  map.on("moveend", loadMapHeritage);
   applyHeritage();
 
   // --- conditions pill and sheet (FMI observations, the sun, the feed) -----------------
@@ -6476,7 +6601,7 @@
   // is open (the add-on reads FMI at most every 10).
 
   let stationsOn = store.get("fw-stations") !== "0";
-  let stationsData = null, stationsTimer = null, stationsLayer = null, stationsCanvas = null;
+  let stationsData = null, stationsTimer = null, stationsLayer = null, stationsCanvas = null, stationsTop = null;
   const stationMarks = new Map(); // fmisid -> StationMark
   const stationHistory = new Map(); // fmisid -> { at, points }
   const STATIONS_POLL = 5 * 60000;
@@ -6493,10 +6618,13 @@
     else ctx.rect(x, y, w, h); // older WebViews
   }
 
+  // A station is two marks: the one drawn, on its own canvas above the ships (which would
+  // otherwise cover it), and an undrawn one on the shared canvas under them that takes the
+  // taps and holds the popup. The canvas on top lets taps through, so the ships stay tappable.
   const StationMark = L.CircleMarker.extend({
     _updatePath() {
       const r = this._renderer;
-      if (!r._drawing || this._empty()) return;
+      if (this.options.hitOnly || !r._drawing || this._empty()) return;
       const s = this.options.station, p = this._point, ctx = r._ctx;
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -6580,6 +6708,11 @@
   function drawStations() {
     if (!stationsLayer) {
       stationsCanvas = sharedCanvas();
+      const pane = map.createPane("stations");
+      pane.style.zIndex = 640; // over the ships (600), under their name tags (650) and popups
+      pane.style.pointerEvents = "none";
+      pane.classList.add("fw-stations-pane");
+      stationsTop = L.canvas({ pane: "stations", padding: 0.3 });
       stationsLayer = L.layerGroup();
     }
     const seen = new Set();
@@ -6589,17 +6722,22 @@
       let mark = stationMarks.get(s.id);
       if (!mark) {
         mark = new StationMark([s.lat, s.lon], { renderer: stationsCanvas, radius: 13, stroke: false, fill: false,
-          bubblingMouseEvents: false, station: s });
+          bubblingMouseEvents: false, station: s, hitOnly: true });
+        mark.look = new StationMark([s.lat, s.lon], { renderer: stationsTop, pane: "stations", radius: 13,
+          stroke: false, fill: false, interactive: false, station: s });
         mark.on("click", () => (route.on ? addRoutePoint(mark.getLatLng()) : openStation(mark)));
         stationMarks.set(s.id, mark);
       } else {
         mark.options.station = s;
+        mark.look.options.station = s;
+        if (stationsLayer.hasLayer(mark.look)) mark.look.redraw();
         if (mark.isPopupOpen()) fillStationPopup(mark);
       }
     }
     for (const [id, mark] of stationMarks) {
       if (seen.has(id)) continue;
       mark.remove();
+      mark.look.remove();
       stationMarks.delete(id);
     }
     if (!map.hasLayer(stationsLayer)) {
@@ -6609,104 +6747,174 @@
     declutterStations();
   }
 
-  // Zoomed out, stations closer than a marker's width give way to their neighbours.
+  // Zoomed out, stations closer than a marker's width give way to their neighbours. The
+  // few wave buoys out at sea come first (a wind station on the coast nearby gives way to
+  // them), then the windiest.
+  const stationRank = (s) => (s.ws == null && s.wave != null ? 1000 : s.ws ?? -1);
   function declutterStations() {
     if (!stationsLayer || !map.hasLayer(stationsLayer)) return;
     const zoom = map.getZoom();
     const kept = [];
-    const marks = [...stationMarks.values()].sort((a, b) => (b.options.station.ws ?? -1) - (a.options.station.ws ?? -1));
+    const marks = [...stationMarks.values()].sort((a, b) => stationRank(b.options.station) - stationRank(a.options.station));
     for (const mark of marks) {
       const pt = map.project(mark.getLatLng(), zoom);
       const show = zoom >= STATIONS_MIN_ZOOM && kept.every((q) => q.distanceTo(pt) >= 30);
       if (show) kept.push(pt);
-      if (show && !stationsLayer.hasLayer(mark)) mark.addTo(stationsLayer);
-      else if (!show && stationsLayer.hasLayer(mark) && !mark.isPopupOpen()) mark.remove();
+      if (show && !stationsLayer.hasLayer(mark)) {
+        mark.addTo(stationsLayer);
+        mark.look.addTo(stationsLayer);
+      } else if (!show && stationsLayer.hasLayer(mark) && !mark.isPopupOpen()) {
+        mark.remove();
+        mark.look.remove();
+      }
     }
   }
   map.on("zoomend", declutterStations);
 
+  // A tap on a station opens a card in the same style as the snow and climate stations'
+  // (stationcard.js): the latest values in boxes, then the past 24 hours on a graph with
+  // its scale and values written on it.
   function openStation(mark) {
     if (!mark.getPopup()) {
       const el = document.createElement("div");
-      el.className = "stn";
-      el.innerHTML = `<div class="stn-head"><strong class="stn-name"></strong><span class="stn-age small muted"></span></div>
-        <div class="stn-wind"><svg class="stn-arrow" viewBox="-8 -8 16 16" aria-hidden="true"><path d="M0 -6 L4 5 L0 2.5 L-4 5 Z"/></svg>
-          <span class="stn-speed"></span><span class="stn-gust"></span></div>
-        <div class="stn-facts small"></div><div class="stn-spark"></div>
-        <div class="stn-foot small muted">FMI open data (CC BY 4.0)</div>`;
-      mark.bindPopup(el, { className: "fw-popup", minWidth: 250, maxWidth: 270, offset: [0, -10], autoPanPaddingTopLeft: [12, 110] });
+      el.className = "sc stn-card";
+      el.innerHTML = `<div class="sc-head"><strong class="stn-name"></strong><small class="stn-age"></small></div>
+        <div class="sc-stats"></div><div class="stn-graph"></div><p class="sc-note"></p>`;
+      mark.bindPopup(el, { className: "wx-popup station-card", maxWidth: 320, minWidth: 260, offset: [0, -10],
+        autoPanPaddingTopLeft: [12, 110] });
     }
     fillStationPopup(mark);
     mark.openPopup();
     loadStationHistory(mark);
   }
 
+  const stnStat = (key, label, big, sub) => `<div class="sc-stat"><span class="sc-label"><i class="sc-key ${key}"></i>${label}</span>`
+    + `<span class="sc-big">${big}</span>${sub ? `<span class="sc-sub">${esc(sub)}</span>` : ""}</div>`;
+
   function fillStationPopup(mark) {
     const s = mark.options.station, el = mark.getPopup()?.getContent();
     if (!el) return;
     el.querySelector(".stn-name").textContent = s.name;
-    el.querySelector(".stn-age").textContent = `Updated ${ago(s.ts)}`;
-    const wind = el.querySelector(".stn-wind");
-    wind.hidden = s.ws == null;
+    el.querySelector(".stn-age").textContent = `FMI · updated ${ago(s.ts)}`;
+    const stats = [], extra = [];
     if (s.ws != null) {
-      const arrow = el.querySelector(".stn-arrow");
-      arrow.style.fill = windColor(s.ws);
-      arrow.style.transform = `rotate(${((s.wd ?? 0) + 180) % 360}deg)`;
-      arrow.style.visibility = s.wd == null ? "hidden" : "";
-      el.querySelector(".stn-speed").innerHTML = `<strong>${s.ws.toFixed(1)}</strong> m/s`;
-      el.querySelector(".stn-gust").textContent = [s.wg != null ? `gusts ${s.wg.toFixed(1)}` : "",
-        s.wd != null ? `from ${compass(s.wd)} ${NavM.degrees(s.wd)}` : ""].filter(Boolean).join(" · ");
+      stats.push(stnStat("k-wind", s.wd != null ? `Wind, ${compass(s.wd)}` : "Wind", `${s.ws.toFixed(1)} m/s`,
+        s.wg != null ? `gusts ${s.wg.toFixed(1)}` : ""));
     }
-    const facts = [];
-    if (s.t != null) facts.push(`Air ${s.t.toFixed(1)} °C`);
-    if (s.sea != null) facts.push(`Sea ${s.sea.toFixed(1)} °C`);
-    if (s.wave != null) facts.push(`Waves ${s.wave.toFixed(1)} m`);
-    el.querySelector(".stn-facts").textContent = facts.join(" · ")
-      + (s.sea_from && s.sea_from !== s.name ? ` (${s.sea_from})` : "");
+    if (s.wave != null) stats.push(stnStat("k-wave", "Waves", `${s.wave.toFixed(1)} m`, "wave height"));
+    if (s.t != null) stats.push(stnStat("k-air", "Air", `${s.t.toFixed(1)}°`, "temperature"));
+    if (s.sea != null) {
+      const from = s.sea_from && s.sea_from !== s.name ? s.sea_from : "";
+      if (stats.length < 3) stats.push(stnStat("k-sea", "Sea", `${s.sea.toFixed(1)}°`, from || "water"));
+      else extra.push(`Sea ${s.sea.toFixed(1)} °C${from ? ` (${esc(from)})` : ""}.`);
+    }
+    if (s.wave != null && s.sea_from && s.sea_from !== s.name) extra.push(`Waves from ${esc(s.sea_from)}.`);
+    const box = el.querySelector(".sc-stats");
+    box.style.setProperty("--n", Math.max(1, stats.length));
+    box.innerHTML = stats.join("");
+    el.querySelector(".sc-note").innerHTML = [...extra, "FMI open data (CC BY 4.0)"].join(" ");
   }
 
   async function loadStationHistory(mark) {
     const s = mark.options.station, el = mark.getPopup().getContent();
-    const box = el.querySelector(".stn-spark");
-    if (s.ws == null) { box.replaceChildren(); return; }
+    const box = el.querySelector(".stn-graph");
+    if (s.ws == null && s.wave == null && s.sea == null) { box.replaceChildren(); return; }
     let hist = stationHistory.get(s.id);
     if (!hist || Date.now() - hist.at > 10 * 60000) {
-      if (!hist) box.innerHTML = '<span class="small muted">Loading the past 24 hours…</span>';
+      if (!hist) box.innerHTML = '<span class="sc-loading sc-sub"><i></i>Loading the past 24 hours…</span>';
       try {
         hist = { at: Date.now(), points: (await api(`api/stations/${s.id}/history`)).points };
         stationHistory.set(s.id, hist);
         if (stationHistory.size > 20) stationHistory.delete(stationHistory.keys().next().value);
       } catch (err) {
-        box.innerHTML = '<span class="small muted">The past 24 hours are not available just now.</span>';
+        box.innerHTML = '<span class="sc-sub">The past 24 hours are not available just now.</span>';
         return;
       }
     }
-    box.innerHTML = sparkline(hist.points);
+    box.innerHTML = stationGraph(hist.points, s.ws == null ? "sea" : "wind");
     mark.getPopup().update();
   }
 
-  // Wind (line) and gusts (shaded) over the past 24 hours.
-  function sparkline(points) {
-    const pts = points.filter((p) => p[1] != null || p[2] != null);
-    if (pts.length < 2) return '<span class="small muted">No wind history for this station.</span>';
-    const W = 250, H = 64, T = 6, B = 14;
+  // Round values for a scale from a to b: about three, on a 1-2-5 step (as stationcard.js).
+  function scaleTicks(a, b, want = 3) {
+    const raw = (b - a) / want, mag = 10 ** Math.floor(Math.log10(raw || 1));
+    const step = [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw) || 10 * mag;
+    const out = [];
+    for (let v = Math.ceil(a / step) * step; v <= b + 1e-9; v += step) out.push(Math.round(v * 1e6) / 1e6);
+    return out;
+  }
+
+  /* The past 24 hours of a station, drawn like the snow and climate cards' week: the scale
+     at the left with faint lines across, the values written on the graph, the hours under
+     it and "Now" in bold at the right. points: [[time, a, b], ...], hourly then (for wind)
+     every 10 minutes. kind "wind": a is the wind, b the gusts (shaded); kind "sea": a is the
+     wave height, b the sea temperature, drawn when there are no waves. */
+  function stationGraph(points, kind) {
+    const W = 268, H = 100, PAD_L = 30, PAD_R = 26, BASE = H - 13, TOP = 8;
+    const f1 = (v) => v.toFixed(1);
+    const i = kind === "wind" ? 1 : points.some((p) => p[1] != null) ? 1 : 2;
+    const what = kind === "wind" ? "wind" : i === 1 ? "wave" : "sea temperature";
+    const pts = points.filter((p) => p[i] != null || (kind === "wind" && p[2] != null));
+    if (pts.filter((p) => p[i] != null).length < 2) return `<p class="sc-note">No ${what} history for this station.</p>`;
     const t1 = pts[pts.length - 1][0], t0 = t1 - 24 * 3600;
-    const top = Math.max(5, Math.ceil(Math.max(...pts.map((p) => Math.max(p[1] ?? 0, p[2] ?? 0))) / 5) * 5);
-    const x = (t) => Math.max(0, ((t - t0) / (t1 - t0)) * W);
-    const y = (v) => T + (1 - v / top) * (H - T - B);
-    const path = (i) => pts.filter((p) => p[i] != null).map((p, k) => `${k ? "L" : "M"}${x(p[0]).toFixed(1)} ${y(p[i]).toFixed(1)}`).join("");
-    const gusts = pts.filter((p) => p[2] != null);
-    const area = gusts.length > 1 ? `${path(2)}L${x(gusts[gusts.length - 1][0]).toFixed(1)} ${y(0)}L${x(gusts[0][0]).toFixed(1)} ${y(0)}Z` : "";
-    const last = pts[pts.length - 1];
-    const peak = Math.max(...gusts.map((p) => p[2]), 0);
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Wind and gusts over the past 24 hours">
-      ${[top / 2, top].map((v) => `<line class="grid" x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="2" y="${y(v) + 9}">${v}</text>`).join("")}
-      ${area ? `<path class="gust" d="${area}"/>` : ""}
-      <path class="wind" d="${path(1)}"/>
-      ${last[1] != null ? `<circle class="now" cx="${x(last[0])}" cy="${y(last[1])}" r="2.5"/>` : ""}
-      <line class="axis" x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}"/>
-      <text class="tick" x="0" y="${H - 2}">24 h ago</text><text class="tick end" x="${W}" y="${H - 2}">now</text>
-    </svg><div class="stn-legend small muted"><span><i class="wind"></i>wind</span><span><i class="gust"></i>gusts${peak ? `, top ${peak.toFixed(0)} m/s` : ""}</span></div>`;
+    const x = (t) => PAD_L + Math.max(0, (t - t0) / (t1 - t0)) * (W - PAD_L - PAD_R);
+    const vals = pts.map((p) => p[i]).filter((v) => v != null);
+    const gusts = kind === "wind" ? pts.filter((p) => p[2] != null) : [];
+    const unit = kind === "wind" ? "m/s" : i === 1 ? "m" : "°";
+    let lo = 0, hi;
+    if (kind === "wind") hi = Math.max(5, ...vals, ...gusts.map((p) => p[2]));
+    else if (i === 1) hi = Math.max(1, ...vals);
+    else {
+      lo = Math.min(...vals); hi = Math.max(...vals);
+      if (hi - lo < 2) { const m = (hi + lo) / 2; lo = m - 1; hi = m + 1; }
+    }
+    const tk = scaleTicks(lo, hi);
+    if (kind !== "sea" || i === 1) hi = Math.max(hi, tk[tk.length - 1]);
+    const y = (v) => TOP + ((hi - v) / (hi - lo || 1)) * (BASE - TOP - 4);
+    const dec = i === 1 && kind === "sea" ? 1 : kind === "wind" ? 0 : 1;
+    const num = (v, d = dec) => v.toFixed(d).replace("-", "−");
+    let out = `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${BASE + 0.5}" y2="${BASE + 0.5}" class="g-base"/>`;
+    tk.filter((v) => y(v) >= TOP - 1 && y(v) <= BASE).forEach((v, k, list) => {
+      out += `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${f1(y(v))}" y2="${f1(y(v))}" class="g-grid"/>`
+        + `<text x="${PAD_L - 4}" y="${f1(y(v) + 3.2)}" class="g-ax">${num(v, Number.isInteger(v) ? 0 : 1)}${unit === "°" ? "°" : k === list.length - 1 ? ` ${unit}` : ""}</text>`;
+    });
+    if (gusts.length > 1) {
+      const top = gusts.map((p, k) => `${k ? "L" : "M"}${f1(x(p[0]))},${f1(y(p[2]))}`).join("");
+      out += `<path d="${top}L${f1(x(gusts[gusts.length - 1][0]))},${f1(y(0))}L${f1(x(gusts[0][0]))},${f1(y(0))}Z" class="g-gust"/>`;
+    }
+    const line = pts.filter((p) => p[i] != null);
+    const cls = kind === "wind" ? "g-wind" : i === 1 ? "g-wave" : "g-sea";
+    out += `<path d="${line.map((p, k) => `${k ? "L" : "M"}${f1(x(p[0]))},${f1(y(p[i]))}`).join("")}" class="g-line ${cls}"/>`;
+    const last = line[line.length - 1];
+    out += `<circle cx="${f1(x(last[0]))}" cy="${f1(y(last[i]))}" r="2.4" class="g-dot ${cls}-d"/>`;
+    // The values: the first, the highest (the top gust, for wind) and the latest, kept apart.
+    const marks = [];
+    marks.push([line[0], line[0][i], "start"]);
+    if (kind === "wind" && gusts.length) {
+      const g = gusts.reduce((m, p) => (p[2] > m[2] ? p : m), gusts[0]);
+      marks.push([g, g[2], "middle", `gust ${num(g[2])}`]);
+    } else {
+      const top = line.reduce((m, p) => (p[i] > m[i] ? p : m), line[0]);
+      marks.push([top, top[i], "middle"]);
+    }
+    marks.push([last, last[i], "end"]);
+    const drawn = [];
+    for (const [p, v, anchor, text] of [marks[2], marks[0], marks[1]]) { // the latest first
+      const px = x(p[0]);
+      if (drawn.some((d) => Math.abs(d - px) < 30)) continue;
+      drawn.push(px);
+      const dx = anchor === "end" ? 4 : anchor === "start" ? 1 : 0;
+      out += `<text x="${f1(px + dx)}" y="${f1(y(v) - 5)}" class="g-val ${cls}-t" text-anchor="${anchor}">${text || `${num(v)}${unit === "°" ? "°" : ""}`}</text>`;
+    }
+    // Hours under the graph: every 6 hours on the clock, and "Now" at the right.
+    for (let t = Math.ceil(t0 / 3600) * 3600; t < t1; t += 3600) {
+      const h = Number(clock(t).slice(0, 2));
+      if (h % 6 || x(t1) - x(t) < 24 || x(t) - x(t0) < 6) continue;
+      out += `<text x="${f1(x(t))}" y="${H - 2}" class="g-day">${String(h).padStart(2, "0")}</text>`;
+    }
+    out += `<text x="${f1(x(t1))}" y="${H - 2}" class="g-day g-last">Now</text>`;
+    const label = kind === "wind" ? "Wind and gusts" : i === 1 ? "Wave height" : "Sea temperature";
+    return `<svg class="sc-graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${label} over the past 24 hours">${out}</svg>`;
   }
 
   document.addEventListener("visibilitychange", () => {

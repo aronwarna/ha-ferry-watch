@@ -169,3 +169,30 @@ def test_cached_refresh_history_and_error_once(caplog):
     with caplog.at_level("WARNING"):
         asyncio.run(run())
     assert sum("weather stations" in r.message for r in caplog.records) == 1
+
+
+def test_buoy_history_is_waves_and_sea_temperature():
+    calls = []
+
+    async def fetch(params):
+        calls.append(params["storedquery_id"])
+        return fake_multipoint(params)
+
+    async def run():
+        s = Stations(None, fetch)
+        await s.latest()
+        buoy = s.stations[134221]
+        assert "ws" not in buoy and buoy["wave"] > 0
+        points = await s.history(134221)
+        assert 20 <= len(points) <= 26 and points == sorted(points)
+        assert all(len(p) == 3 for p in points)
+        assert any(p[1] is not None and p[1] > 0 for p in points)  # wave height
+        assert any(p[2] is not None for p in points)  # sea temperature
+        asked = len(calls)
+        assert calls[-2:] == [stations_mod.WAVE_QUERY, stations_mod.SEA_QUERY]
+        await s.history(134221)
+        assert len(calls) == asked  # asked for once an hour
+        wind = next(k for k, st in s.stations.items() if "ws" in st)
+        assert len((await s.history(wind))[0]) == 3 and len(calls) == asked + 1  # wind stations: their own history
+
+    asyncio.run(run())

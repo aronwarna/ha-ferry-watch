@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.84.1
+
+- **The old pictures of the whole capital region are kept in the background**, not just
+  Kirkkonummi's: every service's photos and maps from before 2000 over Kirkkonummi with
+  Porkkala, Espoo, Helsinki, Vantaa and Sipoo, the Land Survey's old maps included. The
+  modern years are left out (they're easy to get again), so the space goes to the old
+  ones. It goes as deep as fits in the Space setting, up to zoom 18, and further by itself
+  when the space grows. The Historic panel's save line says the zoom it's at, and how
+  much space the sharpest would need.
+- **Northern lights alert.** Every 15 minutes the Northern lights layer's nowcast (NOAA's
+  aurora chance, the darkness and the clouds) is read where your phone last was. At a 50%
+  or better chance of seeing them, one notification goes to the phone ("Northern lights:
+  62% chance of seeing them where you are now (clear sky)"), and an open panel shows the
+  same note. At most one a night, unless the chance later climbs 20 points higher; none
+  after 21:00. On/off, the level (50 to 80%) and the last hour are under Settings, Alerts.
+  The phone isn't asked for a new position for this: its last known one is used.
+- **Ships no longer cover the weather stations.** The wind circles, wave and sea
+  temperature tags are drawn over the ships now. A ship under a station can still be
+  tapped where it shows; a tap on the station itself opens the station.
+- **The Gulf of Finland wave buoy is back.** Zoomed out, a station closer than a marker's
+  width to a windier one gave way to it, and the buoys (with no wind) always lost: the
+  Gulf of Finland buoy hid behind the coastal station north of it. The wave buoys now come
+  first, and a coastal station next to one gives way instead.
+- **Wave buoys and sea stations show their past 24 hours.** Tapping a buoy shows its wave
+  height over the past day (with the day's top); a sea station without waves shows its
+  water temperature. Wind stations keep their wind and gust graph.
+- **Weather station cards look like the snow and climate cards.** The latest values in
+  boxes (wind and its direction, waves, air, sea), then the past 24 hours on a graph with
+  its scale at the left, the first, highest and latest values written on it, the hours
+  under it and "Now" at the right.
+- **Wrecks and heritage sites on the other maps, close in.** On the Map, Satellite, Recent
+  and Terrain views (and the raster chart), Museovirasto's wrecks, underwater sites and
+  coastal defence sites show from zoom 15 as small magenta marks without names: a ring with
+  a dot for a wreck, a ring for another underwater site, a square for a defence site. A
+  tap gives the same card as on the drawn chart, which stays where they show in full. The
+  "Wrecks and coastal heritage" switch turns them off everywhere.
+- **Tapping a ship's track shows its speed and time there, not the weather.** A tap
+  within a finger's width of the track counts as a tap on it; before, a tap just beside
+  the thin line opened the weather layer's value box ("No ice") instead.
+- **The drawn chart's OpenStreetMap data no longer waits on one busy server.** Cables,
+  pipelines, nature reserves and the coasts outside Finland come from OpenStreetMap's
+  Overpass servers. The main one is often full ("at capacity"), and the chart only ever
+  asked it, so a block's cables or reserves were often left out until a later try. It now
+  moves on to the three other servers the harbours already use, starting with the one that
+  answered last, and the log says "OpenStreetMap's servers are busy" instead of the
+  server's whole message.
+- **The rain radar plays back smoothly.** Each new frame now fades in over the one before,
+  which only goes once the new one is fully shown. Before, the old frame was taken away
+  at once while the new one was still fading in, so the rain blinked between frames.
+- **The rain radar plays back with fewer waits.** While playing, eight frames load ahead
+  instead of three, and the NAS fetches the frames around what's on screen four at a time
+  instead of two, so the tiles coming from FMI through the NAS keep up better.
+- **Vantaa's 2012 guide map is left out.** Vantaa's server answers every request for it
+  with an error, so it was only adding a warning to the log each day.
+
 ## 0.84.0
 
 - **Everything is quicker again.** Filling in the ice chart's history in the background

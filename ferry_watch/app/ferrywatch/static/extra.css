@@ -2012,3 +2012,26 @@ body.no-strip .strip, body.no-strip .strip-tuck { display: none !important; }
 /* Leaflet's own corners (the scale, the credits) clear of the phone's bars too. */
 .leaflet-bottom { bottom: var(--safe-b); }
 .leaflet-top { top: var(--safe-t); }
+
+/* --- 0.84.1: a weather station's or wave buoy's card (app.js), in the station card's style --- */
+.stn-card .sc-note { margin: 2px 4px 0; color: var(--wx-muted); font-size: 11px; }
+.stn-graph { padding-top: 4px; min-height: 18px; }
+.stn-graph .sc-loading { display: inline-flex; padding: 4px; }
+.k-wind { height: 3px; background: #7dd3fc; }
+.k-wave { height: 3px; background: #5eead4; }
+.k-sea { height: 3px; background: #fca5a5; }
+.k-air { background: rgba(248, 113, 113, 0.75); }
+.g-gust { fill: rgba(148, 163, 184, 0.3); stroke: none; }
+.g-line { fill: none; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.g-wind { stroke: #7dd3fc; }
+.g-wave { stroke: #5eead4; }
+.g-sea { stroke: #fca5a5; }
+.g-wind-d { fill: #7dd3fc; }
+.g-wave-d { fill: #5eead4; }
+.g-sea-d { fill: #fca5a5; }
+.g-wind-t { fill: #bae6fd; }
+.g-wave-t { fill: #99f6e4; }
+.g-sea-t { fill: #fecaca; }
+/* 0.84.1: the northern lights alert's settings */
+.aurora-opts { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 4px; font-size: 13px; }
+.aurora-opts select { font: inherit; }
