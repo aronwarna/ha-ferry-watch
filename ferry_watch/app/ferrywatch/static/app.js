@@ -19,6 +19,23 @@
     set(key, value) { try { localStorage.setItem(key, value); } catch { /* private mode */ } },
   };
 
+  // The northern lights alert (sent from the NAS, aurora_alert.py, which reads these).
+  {
+    const on = document.getElementById("aurora-alert");
+    const level = document.getElementById("aurora-level");
+    const until = document.getElementById("aurora-until");
+    if (on && level && until) {
+      on.checked = store.get("fw-aurora-alert") !== "0";
+      level.value = store.get("fw-aurora-level") || "50";
+      until.value = store.get("fw-aurora-until") || "21";
+      const sync = () => { level.disabled = until.disabled = !on.checked; };
+      sync();
+      on.addEventListener("change", () => { store.set("fw-aurora-alert", on.checked ? "1" : "0"); sync(); });
+      level.addEventListener("change", () => store.set("fw-aurora-level", level.value));
+      until.addEventListener("change", () => store.set("fw-aurora-until", until.value));
+    }
+  }
+
   {
     const dim = document.getElementById("dim-map");
     const on = store.get("fw-dim-map") === "1";
@@ -2167,6 +2184,7 @@
       else if (msg.type === "reload") loadState().then(loadTails).catch(console.error);
       else if (msg.type === "aircraft") renderAircraft(msg.aircraft);
       else if (msg.type === "passage") onPassage(msg.passage);
+      else if (msg.type === "aurora") FerryHere.toast(`${msg.title}: ${msg.text}`, 15000);
       else if (msg.type === "weather") {
         if (lastState) lastState.weather = msg.weather;
         renderConditions();

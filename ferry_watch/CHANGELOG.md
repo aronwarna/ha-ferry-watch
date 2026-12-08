@@ -2,6 +2,13 @@
 
 ## 0.84.1
 
+- **Northern lights alert.** Every 15 minutes the Northern lights layer's nowcast (NOAA's
+  aurora chance, the darkness and the clouds) is read where your phone last was. At a 50%
+  or better chance of seeing them, one notification goes to the phone ("Northern lights:
+  62% chance of seeing them where you are now (clear sky)"), and an open panel shows the
+  same note. At most one a night, unless the chance later climbs 20 points higher; none
+  after 21:00. On/off, the level (50 to 80%) and the last hour are under Settings, Alerts.
+  The phone isn't asked for a new position for this: its last known one is used.
 - **Ships no longer cover the weather stations.** The wind circles, wave and sea
   temperature tags are drawn over the ships now. A ship under a station can still be
   tapped where it shows; a tap on the station itself opens the station.

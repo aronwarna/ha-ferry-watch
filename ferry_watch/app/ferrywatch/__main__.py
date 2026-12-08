@@ -34,6 +34,7 @@ from .reserves import Reserves
 from .ice import IceWatch
 from .notices import Notices
 from .notify import Notifier, sun_place
+from .aurora_alert import AuroraWatch
 from .outlook import Outlook, fake_get_json
 from . import algae, aurora, dayscore, forecast, icechart, icemap, lightning, lightpollution, marine, radar, sunset, wind
 from .overlays import Overlays
@@ -105,6 +106,7 @@ class FerryWatch:
                                      store_moving=FLEET_STORE_MOVING, store_stopped=FLEET_STORE_STOPPED)
         self.fleet_tracker.load()
         self.notifier = Notifier(self)
+        self.aurora_watch = AuroraWatch(self)
         self.detector = Detector(self.store, self.notifier.on_passage)
         if not self.store.kv_get("passages_timed"):
             # Passages from before 0.36.4 timed at their timing place off Porkkala too, from
@@ -308,6 +310,7 @@ class FerryWatch:
             self.tasks.append(asyncio.create_task(self.notifier.watch_feed()))
             self.tasks.append(asyncio.create_task(self._keep_ha_sensor()))
             self.tasks.append(asyncio.create_task(self.notifier.get_panel_url()))  # for Settings' link
+            self.tasks.append(asyncio.create_task(self.aurora_watch.run()))  # northern lights where the phone is
             if self.options.ha_entities:
                 self.next_sensor = NextPassageSensor(self.ha)
                 self.publisher = HAPublisher(self.ha, self.options.ha_update_interval, self)

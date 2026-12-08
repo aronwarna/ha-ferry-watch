@@ -2032,3 +2032,6 @@ body.no-strip .strip, body.no-strip .strip-tuck { display: none !important; }
 .g-wind-t { fill: #bae6fd; }
 .g-wave-t { fill: #99f6e4; }
 .g-sea-t { fill: #fecaca; }
+/* 0.84.1: the northern lights alert's settings */
+.aurora-opts { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 4px; font-size: 13px; }
+.aurora-opts select { font: inherit; }

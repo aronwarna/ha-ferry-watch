@@ -20,7 +20,8 @@ window.fwFormat = (() => {
   "use strict";
   const SHARED = new Set(["fw-aerial", "fw-chart-style", "fw-contours", "fw-faults", "fw-harbours", "fw-heritage",
     "fw-reserves-all", "fw-route-boat", "fw-route-draught", "fw-route-speed", "fw-route-mode", "fw-sky-place",
-    "fw-sky-tips", "fw-stations", "fw-traffic", "fw-folds", "fw-ship-cards"]);
+    "fw-sky-tips", "fw-stations", "fw-traffic", "fw-folds", "fw-ship-cards",
+    "fw-aurora-alert", "fw-aurora-level", "fw-aurora-until"]); // (the aurora ones are read on the NAS too)
   const shared = (key) => typeof key === "string" && (SHARED.has(key) || key.startsWith("fw-ov-") || key.startsWith("fw-stats-"));
   let ls;
   try { ls = window.localStorage; ls.getItem("fw-tab"); } catch { return; }
