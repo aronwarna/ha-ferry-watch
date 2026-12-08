@@ -349,6 +349,7 @@ class Web:
         r.add_get("/api/parcels/{x}/{y}", self.parcels_tile)
         r.add_get("/api/vchart/{z}/{x}/{y}", self.vchart_tile)
         r.add_get("/api/vchart-water/{z}/{x}/{y}", self.vchart_water)
+        r.add_get("/api/heritage", self.heritage)
         r.add_get("/api/overlays", self.overlays)
         r.add_get("/api/overlay-value/{overlay_id}", self.overlay_value)
         r.add_get("/api/sky", self.sky)
@@ -904,6 +905,19 @@ class Web:
 
     async def vchart_tile(self, request: web.Request) -> web.Response:
         return await self._chart_tile(request, self.fw.vchart.tile_gz, 20)
+
+    async def heritage(self, request: web.Request) -> web.Response:
+        """Wrecks and heritage sites in a small box (bbox=south,west,north,east), for the
+        maps other than the drawn chart at a deep zoom."""
+        try:
+            s, w, n, e = (float(v) for v in request.query.get("bbox", "").split(","))
+        except ValueError:
+            raise web.HTTPBadRequest(text="bbox=south,west,north,east") from None
+        if not (-90 <= s < n <= 90 and -180 <= w < e <= 180) or n - s > 0.5 or e - w > 1:
+            raise web.HTTPBadRequest(text="Only a small box")
+        vchart = self.fw.vchart
+        sites = await vchart.heritage_in(s, w, n, e) if vchart else []
+        return web.json_response({"sites": sites})
 
     async def vchart_water(self, request: web.Request) -> web.Response:
         """A chart tile's water alone, for cutting the sea layers to it (see fields.js)."""

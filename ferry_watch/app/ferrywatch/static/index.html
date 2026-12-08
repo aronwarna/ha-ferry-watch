@@ -358,6 +358,22 @@
           <button type="button" id="notify-test">Send a test notification</button>
         </div>
         <p class="small" id="notify-result" role="status"></p>
+        <div class="fleet">
+          <label class="fleet-head">
+            <span class="grow strong">Northern lights</span>
+            <input type="checkbox" class="switch" id="aurora-alert">
+          </label>
+          <p class="small muted note">A phone alert when there's a good chance of seeing the northern lights where your phone is (NOAA's aurora forecast, the darkness and the clouds), at most once a night.</p>
+          <div class="aurora-opts">
+            <label>From <select id="aurora-level" aria-label="Alert from this chance">
+              <option value="50">50%</option><option value="60">60%</option><option value="70">70%</option><option value="80">80%</option>
+            </select> chance</label>
+            <label>until <select id="aurora-until" aria-label="No alerts after">
+              <option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option>
+              <option value="22">22:00</option><option value="23">23:00</option><option value="24">any time</option>
+            </select></label>
+          </div>
+        </div>
       </section>
       <section class="group">
         <h3>Drawn chart</h3>

@@ -3188,6 +3188,9 @@
     // A tile layer for Traficom's raster charts (as L.tileLayer), without their black no-data.
     rasterLayer: (url, opts) => new RasterLayer(url, opts),
     aidAt,
+    // A heritage site as the other maps get it (api/heritage: [lat, lon, id, ...] as the
+    // tiles have it) in the words a tap on the chart shows.
+    heritageInfo: (site) => heritageInfo({ site, latlng: L.latLng(site[0], site[1]) }),
     colors: C,
     onWaiting: (fn) => { waitingChanged = fn; },
     rev: () => rev, // the server's tile revision, "" until known (also for api/vchart-water, see fields.js)

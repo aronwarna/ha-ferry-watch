@@ -297,7 +297,8 @@
       if (st.running) {
         barEl.hidden = false;
         barEl.firstElementChild.style.width = `${st.total ? (100 * st.done) / st.total : 0}%`;
-        p.textContent = `${st.auto ? "Keeping in the background: " : "Saving "}${st.title ? `${st.title}, ` : ""}${fmtN(st.done)} of ${fmtN(st.total)} tiles…${st.auto ? " Saving this view instead pauses it." : ""}`;
+        const deeper = st.auto && st.top_zoom > st.zoom ? ` The sharpest (zoom ${st.top_zoom}) needs about ${fmtN(st.top_gb)} GB of space.` : "";
+        p.textContent = `${st.auto ? "Keeping in the background: " : "Saving "}${st.title ? `${st.title}${st.auto && st.zoom ? ` to zoom ${st.zoom}` : ""}, ` : ""}${fmtN(st.done)} of ${fmtN(st.total)} tiles…${st.auto ? " Saving this view instead pauses it." : ""}${deeper}`;
         if (st.auto) {
           go.textContent = "Save this view";
           delete go.dataset.stop;

@@ -40,7 +40,7 @@ kept_space/set_kept_limit; the longest unseen go only when it's full). Each is a
 again once a year, and the copy stays unless a good new one comes. Layers a service stops
 listing stay listed (their kept tiles still show). "Save this area" (save_plan/save_start)
 fills that store for a whole view ahead, so those years work without the services, and
-HOME_SAVE fills it in the background with the home area at the sharpest detail that fits.
+HOME_BOX fills it in the background with the home region's old pictures at the sharpest detail that fits.
 Overlays live in the ordinary cache (half a year, CACHE_BYTES). Both stay out of HA
 backups (*/maps).
 """
@@ -90,11 +90,15 @@ SAVE_TILE_BYTES = {"photo": 28_000, "map": 18_000}  # rough average of a kept ti
 BEST_MAP_ZOOM = 17             # old map scans hold no more detail than this (photos: their max_zoom)
 KEPT_SAMPLE = 120              # the Historic bar's "saved on the NAS" note: tiles looked at a picture a zoom
 KEPT_ALL = 0.98                # ... and the share that counts as all there
-# Saved in the background without asking: pictures only one small service has (the most
-# at risk of going away), over its whole area, at the sharpest zoom (up to HOME_ZMAX) that
-# fits in the kept store's size with room to spare. Carries on deeper when the size grows.
-HOME_SAVE = ["kirkkonummi"]
-HOME_ZMIN, HOME_ZMAX = 14, 18
+# Saved in the background without asking: every service's old photos and maps (before
+# HOME_BEFORE: the modern years are easy to get again) over the capital region with
+# Kirkkonummi, Porkkala and Sipoo (ben, Dec 2026: "B but with the ability to zoom in as far
+# as possible"), at the sharpest zoom (up to HOME_ZMAX) that fits in the kept store's size
+# with room to spare. Carries on deeper when the size grows.
+HOME_BOX = (59.84, 24.13, 60.61, 25.54)  # south, west, north, east
+HOME_BEFORE = 2000
+HOME_ZMIN, HOME_ZMAX = 14, 18  # zoom 19 is four times the tiles, with no more in the old scans
+HOME_DONE_KEY = "maps_home_old_zmax"  # (0.71-0.84 kept Kirkkonummi's service only, under maps_home_zmax)
 HOME_FILL = 0.85               # share of the kept store the home area may take
 DISCOVER_EVERY = 86400
 CAPS_MAX_BYTES = 40 * 1024 * 1024  # a GetCapabilities answer larger than this is cut off
@@ -177,8 +181,10 @@ SOURCES: list[dict[str, Any]] = [
         "rules": [
             {"match": r"^historia:orto_(\d{4})$", "group": "photo"},
             {"match": r"^historia:kuninkaankartta$", "group": "map", "year": 1776, "year_to": 1805, "label": "King's map"},
+            # The 2012 guide map is listed but its server answers every request for it with an
+            # error (seen daily since 6 Dec 2026), so it's left out.
             {"match": r"^historia:(?:pitajankartta|peruskartta|osoitekartta|opaskartta|senaattikartta)_?(\d{4})$",
-             "group": "map"},
+             "exclude": r"^historia:opaskartta_?2012$", "group": "map"},
         ],
         "known": ["historia:orto_" + y for y in (
                       "1954", "1976", "1986", "1996", "1998", "2001", "2004", "2007", "2009", "2011", "2013", "2015",
@@ -1369,12 +1375,12 @@ class MapSources:
     def _home_sizes(self) -> tuple[tuple, list[str], dict[int, tuple[int, int]]] | None:
         """The home area's box, layers, and per zoom (tiles, bytes) up to it, worked out
         from its HOME_ZMIN tiles (each zoom deeper has four times as many)."""
-        rows = [r for r in self._layers.values() if r["source"] in HOME_SAVE and _historic(r)
+        rows = [r for r in self._layers.values() if _historic(r) and not r.get("wide")
+                and (r.get("year") or 9999) < HOME_BEFORE and overlaps(HOME_BOX, tuple(r["box"]))
                 and r["id"] in self.cover]  # coverage first, so open sea isn't fetched
         if not rows:
             return None
-        box = (min(r["box"][0] for r in rows), min(r["box"][1] for r in rows),
-               max(r["box"][2] for r in rows), max(r["box"][3] for r in rows))
+        box = HOME_BOX
         ids = [r["id"] for r in rows]
         base: dict[str, int] = {}
         for row, z, _, _ in self._save_tiles(box, ids, HOME_ZMIN):
@@ -1405,16 +1411,19 @@ class MapSources:
         if got is None:
             return
         box, ids, sizes = got
-        done = self.store.kv_get("maps_home_zmax", 0) or 0
+        done = self.store.kv_get(HOME_DONE_KEY, 0) or 0
         room = HOME_FILL * self.kept.max_bytes - kept + sizes.get(done, (0, 0))[1]
         fits = [z for z, (_, b) in sizes.items() if b <= room]
         if not fits or max(fits) <= done:
             return
         zmax = max(fits)
-        _LOGGER.info("Keeping old photos and maps of %s in the background, to zoom %s (about %s tiles, %.1f GB)",
-                     ", ".join(HOME_SAVE), zmax, sizes[zmax][0], sizes[zmax][1] / 1e9)
-        self.save_state = {"running": True, "auto": True, "title": "Kirkkonummi's old photos and maps",
-                           "zoom": zmax, "total": sizes[zmax][0], "done": 0, "failed": 0, "started": time.time(),
+        top = max(sizes)
+        _LOGGER.info("Keeping the capital region's old photos and maps in the background, to zoom %s "
+                     "(about %s tiles, %.1f GB; zoom %s would take %.0f GB)",
+                     zmax, sizes[zmax][0], sizes[zmax][1] / 1e9, top, sizes[top][1] / 1e9)
+        self.save_state = {"running": True, "auto": True, "title": "the capital region's old photos and maps",
+                           "zoom": zmax, "top_zoom": top, "top_gb": math.ceil(sizes[top][1] / HOME_FILL / 1024**3),
+                           "total": sizes[zmax][0], "done": 0, "failed": 0, "started": time.time(),
                            "finished": None, "stopped": False, "bytes": 0}
         self._save_task = asyncio.create_task(self._save_run(self._save_tiles(box, ids, zmax), auto=True))
 
@@ -1500,7 +1509,7 @@ class MapSources:
             pass
         finally:
             if auto and complete:
-                self.store.kv_set("maps_home_zmax", st["zoom"])
+                self.store.kv_set(HOME_DONE_KEY, st["zoom"])
                 st["total"] = st["done"]
             elif not auto:
                 asyncio.get_running_loop().call_later(60, lambda: asyncio.ensure_future(self.start_home_save()))

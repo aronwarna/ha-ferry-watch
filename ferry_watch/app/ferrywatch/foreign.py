@@ -56,6 +56,7 @@ import aiohttp
 from . import vchart as V
 from .charts import FINNISH_WATERS
 from .config import USER_AGENT
+from .overpass import MIRRORS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1650,6 +1651,8 @@ class ForeignSource:
         self._building = NearestFirst(chart._wanted)
         self._overviewing = asyncio.Semaphore(1)  # and one overview tile's grids at a time
         self.overpass_requests = 0
+        self.mirrors = MIRRORS  # where Overpass is asked, in turn
+        self._good = 0  # the mirror that answered last: asked first
         self.errors: dict[str, str] = {}
 
     def forget(self) -> None:
@@ -1825,39 +1828,60 @@ class ForeignSource:
         self._last_overpass = time.monotonic()
 
     async def _ask(self, query: str, sink: Callable[[dict], None], what: str) -> None:
+        """Ask the mirrors in turn (overpass.MIRRORS, the one that answered last first) until
+        one answers: the main server is often full. Twice round, the second time after
+        OVERPASS_BUSY_WAIT. Only a refusal or a lost connection before the answer started
+        moves on to the next mirror; an answer that breaks off halfway is an error, since
+        part of it has already gone into ``sink``."""
         self.overpass_requests += 1
         if self.fake_osm is not None:
             await self._pause()
             els = await self.fake_osm(query)
             await V.in_thread(lambda: [sink(el) for el in els])
             return
+        mirrors = self.mirrors
+        order = mirrors[self._good:] + mirrors[:self._good]
+        busy: BaseException | None = None
         for attempt in (0, 1):
-            await self._pause()
-            try:
-                stream = OsmStream(sink)
-                size = 0
-                async with self.chart.session.post(OVERPASS, data={"data": query}, headers={"User-Agent": USER_AGENT},
-                                                   timeout=aiohttp.ClientTimeout(total=OVERPASS_TIMEOUT)) as resp:
-                    if resp.status in (429, 502, 503, 504) and not attempt:
-                        # Busy (its slots for this address are taken): once more, a little later.
-                        self._last_overpass = time.monotonic() + OVERPASS_BUSY_WAIT - OVERPASS_PAUSE
-                        continue
-                    if resp.status != 200:
-                        text = (await resp.content.read(600)).decode("utf-8", "replace")
-                        raise V._HTTPError(resp.status, re.sub(r"<[^>]+>", " ", text).strip())
-                    async for chunk in resp.content.iter_chunked(1 << 16):
-                        size += len(chunk)
-                        if size > OVERPASS_MAX:
-                            raise ValueError(f"more than {OVERPASS_MAX >> 20} MB of {what}")
-                        await V.in_thread(stream.feed, chunk)
-                await V.in_thread(stream.close)
-                if stream.remark and "error" in stream.remark.lower():
-                    raise ValueError(stream.remark[:200])  # Overpass ran out of time or memory
-                return
-            except Exception as err:  # noqa: BLE001 - the XML parser raises its own kind
-                if isinstance(err, (aiohttp.ClientError, asyncio.TimeoutError, ValueError)):
-                    raise
-                raise ValueError(f"{type(err).__name__}: {err}") from err
+            if attempt:
+                self._last_overpass = time.monotonic() + OVERPASS_BUSY_WAIT - OVERPASS_PAUSE
+            for url in order:
+                await self._pause()
+                started = False
+                try:
+                    stream = OsmStream(sink)
+                    size = 0
+                    async with self.chart.session.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT},
+                                                       timeout=aiohttp.ClientTimeout(total=OVERPASS_TIMEOUT)) as resp:
+                        if resp.status in (429, 502, 503, 504):
+                            busy = V._HTTPError(resp.status, "OpenStreetMap's servers are busy")
+                            continue
+                        if resp.status != 200:
+                            text = (await resp.content.read(600)).decode("utf-8", "replace")
+                            raise V._HTTPError(resp.status, re.sub(r"<[^>]+>", " ", text).strip())
+                        async for chunk in resp.content.iter_chunked(1 << 16):
+                            started = True
+                            size += len(chunk)
+                            if size > OVERPASS_MAX:
+                                raise ValueError(f"more than {OVERPASS_MAX >> 20} MB of {what}")
+                            await V.in_thread(stream.feed, chunk)
+                    await V.in_thread(stream.close)
+                    if stream.remark and "error" in stream.remark.lower():
+                        raise ValueError(stream.remark[:200])  # Overpass ran out of time or memory
+                    self._good = mirrors.index(url)
+                    return
+                except (aiohttp.ClientConnectionError, asyncio.TimeoutError) as err:
+                    if started:
+                        raise
+                    busy = err  # no answer from this one: the next
+                    continue
+                except Exception as err:  # noqa: BLE001 - the XML parser raises its own kind
+                    if isinstance(err, (aiohttp.ClientError, asyncio.TimeoutError, ValueError)):
+                        raise
+                    raise ValueError(f"{type(err).__name__}: {err}") from err
+        if isinstance(busy, (V._HTTPError, asyncio.TimeoutError)):
+            raise busy
+        raise V._HTTPError(503, f"OpenStreetMap's servers didn't answer ({type(busy).__name__ if busy else 'none'})")
 
     # --- a block part ---
 
