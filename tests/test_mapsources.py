@@ -275,13 +275,14 @@ def test_home_save_picks_sharpest_zoom_that_fits(tmp_path, monkeypatch):
 
     kv = _KV({"maps_kept_gb": 10})
     ms = mapsources.MapSources(tmp_path, session=None, store=kv)
-    rows = [r for r in ms._layers.values() if r["source"] == "kirkkonummi" and mapsources._historic(r)]
+    old = lambda r: (r.get("year") or 9999) < mapsources.HOME_BEFORE  # noqa: E731
+    rows = [r for r in ms._layers.values() if r["source"] == "kirkkonummi" and mapsources._historic(r) and old(r)]
     if not rows:  # no folder listing kept: make two layers like the service's
         kirkko = next(s for s in mapsources.SOURCES if s["id"] == "kirkkonummi")
         ms.found["kirkkonummi"] = [{"name": "Historia_aineisto/Ilmakuva_1944"},
                                    {"name": "Historia_aineisto/Pitäjänkartta_1932_1943"}]
         ms._rebuild()
-        rows = [r for r in ms._layers.values() if r["source"] == "kirkkonummi" and mapsources._historic(r)]
+        rows = [r for r in ms._layers.values() if r["source"] == "kirkkonummi" and mapsources._historic(r) and old(r)]
     assert rows
 
     class Small:  # picture only in a small piece of Porkkala
@@ -311,10 +312,27 @@ def test_home_save_picks_sharpest_zoom_that_fits(tmp_path, monkeypatch):
         await ms._save_task
     asyncio.run(go())
     assert ms.save_state["zoom"] == want and started and started[0][1] == min(max(r["min_zoom"], mapsources.SAVE_MIN_ZOOM) for r in rows)  # coarse first
-    kv.data["maps_home_zmax"] = want
+    kv.data[mapsources.HOME_DONE_KEY] = want
     ms._save_task = None
     asyncio.run(ms.start_home_save())
     assert ms._save_task is None  # done already at that zoom
+
+
+def test_home_save_is_old_pictures_of_the_capital_region(tmp_path):
+    ms = mapsources.MapSources(tmp_path, session=None, store=_KV())
+
+    class All:
+        def any_in(self, m):
+            return True
+
+    for r in ms._layers.values():
+        ms.cover[r["id"]] = All()
+    box, ids, sizes = ms._home_sizes()
+    chosen = [ms._layers[i] for i in ids]
+    assert box == mapsources.HOME_BOX and max(sizes) == mapsources.HOME_ZMAX
+    assert all(r["year"] < mapsources.HOME_BEFORE for r in chosen)
+    assert {"kirkkonummi", "espoo", "helsinki", "vantaa", "sipoo", "mml-old"} <= {r["source"] for r in chosen}
+    assert not {"turku", "oulu", "estonia-old", "wayback", "s2", "hsy-region"} & {r["source"] for r in chosen}
 
 
 def test_kept_space_setting(tmp_path, monkeypatch):

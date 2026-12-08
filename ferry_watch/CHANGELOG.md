@@ -2,6 +2,13 @@
 
 ## 0.84.1
 
+- **The old pictures of the whole capital region are kept in the background**, not just
+  Kirkkonummi's: every service's photos and maps from before 2000 over Kirkkonummi with
+  Porkkala, Espoo, Helsinki, Vantaa and Sipoo, the Land Survey's old maps included. The
+  modern years are left out (they're easy to get again), so the space goes to the old
+  ones. It goes as deep as fits in the Space setting, up to zoom 18, and further by itself
+  when the space grows. The Historic panel's save line says the zoom it's at, and how
+  much space the sharpest would need.
 - **Northern lights alert.** Every 15 minutes the Northern lights layer's nowcast (NOAA's
   aurora chance, the darkness and the clouds) is read where your phone last was. At a 50%
   or better chance of seeing them, one notification goes to the phone ("Northern lights:
