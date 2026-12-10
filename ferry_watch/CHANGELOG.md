@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.84.6
+
+- **Fixed: weather stations with a snow station on the same spot could vanish** (around
+  Helsinki and Espoo) when the snow layer was on: giving them the snow tag redrew too small
+  a patch of the map, which wiped the marker instead. They now show, with the tag.
+- **Fixed: the station card's hourly temperature line didn't show.** FMI answers at most a
+  week per request, and the card asked for eight days at once, so it fell back to the band.
+  It now asks in two parts.
+- **A double tap and slide to zoom no longer leaves a ship's or station's card open**: the
+  first tap of the two opened it before the second came; it now closes when the zoom starts.
+
 ## 0.84.5
 
 - **The station card's week is an hourly temperature line** where FMI measures the
