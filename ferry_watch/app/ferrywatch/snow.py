@@ -187,12 +187,15 @@ def unmeasured_zeros(vals: list[int], gap: int = BRIDGE_DAYS) -> list[int]:
     return out
 
 
-def bridged(vals: list[int], gap: int = BRIDGE_DAYS) -> tuple[list[int], list[list[int]]]:
+def bridged(vals: list[int], gap: int = BRIDGE_DAYS,
+            zeros: bool = False) -> tuple[list[int], list[list[int]]]:
     """vals with the gaps of at most `gap` days between two readings filled in a straight
     line (when both readings had snow, or both none), and the filled stretches as
-    [first day, last day]. 0s that most likely mean "not measured" are filled in too
-    (unmeasured_zeros)."""
-    vals = unmeasured_zeros(vals, gap)
+    [first day, last day]. With zeros (MET Norway's stations), 0s that most likely mean
+    "not measured" are filled in too (unmeasured_zeros). FMI and SMHI tell bare ground
+    and no reading apart, so theirs are left as they are (ben, Dec 2026)."""
+    if zeros:
+        vals = unmeasured_zeros(vals, gap)
     out = list(vals)
     filled: list[list[int]] = []
     last = None
@@ -338,7 +341,7 @@ def report(meta: dict[str, Any], arr: array, today: date) -> dict[str, Any]:
         if all(v == MISSING for v in raw):
             continue
         raw_by[y] = raw
-        vals, filled = bridged(raw)
+        vals, filled = bridged(raw, zeros=meta.get("src") == "met")
         by_season[y] = vals
         stats[y] = season_stats(vals, y, today_dos if y == now_season else None)
         if filled:

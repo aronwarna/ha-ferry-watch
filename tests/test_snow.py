@@ -263,21 +263,23 @@ def test_zeros_between_deep_readings_mean_not_measured():
     vals = [0] * 60
     for d in (0, 7, 14, 21, 28, 35):
         vals[d] = 80 + d
-    out, filled = snow.bridged(vals)
+    out, filled = snow.bridged(vals, zeros=True)
     assert out[3] > 80 and out[30] > 100 and out[40] == 0  # after the last reading: unknown, kept
     assert [1, 6] in filled
     # Shallow snow, one dip to 0 and back: could be a real thaw, kept as bare.
     vals = [5, 0, 0, 0, 6] + [0] * 5
-    assert snow.bridged(vals)[0][2] == 0
+    assert snow.bridged(vals, zeros=True)[0][2] == 0
     # Slowly melting to 0 at 2 cm a day: real, kept.
     vals = [8, 6, 4, 2, 0, 0, 0, 5]
-    assert snow.bridged(vals)[0][5] == 0
+    assert snow.bridged(vals, zeros=True)[0][5] == 0
     # Deep snow gone the next day and back a week later: a missing reading.
     vals = [60] + [0] * 6 + [62]
-    assert snow.bridged(vals)[0][3] == 61
+    assert snow.bridged(vals, zeros=True)[0][3] == 61
     # Three shallow dips in one winter: the station's way of writing "not measured".
     vals = [12, 0, 0, 14, 0, 0, 15, 0, 0, 16]
-    assert 0 not in snow.bridged(vals)[0]
+    assert 0 not in snow.bridged(vals, zeros=True)[0]
+    # Only for MET Norway: FMI and SMHI mark "not measured" apart from bare, so 0 is bare.
+    assert snow.bridged(vals)[0] == vals
 
 
 def test_report_of_a_station_measured_twice_a_month():
