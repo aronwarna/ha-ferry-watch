@@ -305,7 +305,10 @@
         this._canvas = L.DomUtil.create("canvas", "wx-canvas leaflet-zoom-animated");
         Object.assign(this._canvas.style, { position: "absolute", pointerEvents: "none" });
         map.getPane("weather").append(this._canvas);
-        this._events = { moveend: this.redraw, resize: this.redraw, zoomanim: this._anim };
+        // zoomanim: the zoom buttons and double taps; zoom: a pinch, which moves the map
+        // frame by frame without an animation of its own (ben, Dec 2026: the snow only
+        // caught up when the finger let go).
+        this._events = { moveend: this.redraw, resize: this.redraw, zoomanim: this._anim, zoom: this._pinch };
         map.on(this._events, this);
         this.redraw();
       },
@@ -316,9 +319,15 @@
       },
       setOpacity(a) { this._alpha = a; if (this._canvas) this._canvas.style.opacity = String(a); return this; },
       _anim(e) {
-        if (!this._topLeft) return;
-        const map = this._map, scale = map.getZoomScale(e.zoom, map.getZoom());
-        const offset = map._latLngToNewLayerPoint(this._topLeft, e.zoom, e.center);
+        this._follow(e.zoom, e.center);
+      },
+      _pinch() {
+        if (this._map && !this._map._animatingZoom) this._follow(this._map.getZoom(), this._map.getCenter());
+      },
+      _follow(zoom, center) {
+        if (!this._topLeft || !this._canvas) return;
+        const map = this._map, scale = map.getZoomScale(zoom, this._zoom);
+        const offset = map._latLngToNewLayerPoint(this._topLeft, zoom, center);
         L.DomUtil.setTransform(this._canvas, offset, scale);
       },
       redraw() {
@@ -335,6 +344,7 @@
         const c = this._canvas;
         const pos = map.containerPointToLayerPoint([0, 0]);
         this._topLeft = map.containerPointToLatLng([0, 0]);
+        this._zoom = map.getZoom();
         L.DomUtil.setTransform(c, pos, 1);
         c.width = Math.round(size.x * dpr);
         c.height = Math.round(size.y * dpr);
