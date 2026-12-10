@@ -253,4 +253,10 @@ def test_station_card(tmp_path):
         only = await (await client.get("/api/card/fi2")).json()  # a climate station without snow
         assert "snow" not in only and only["temp"]["k"] == "fi2" and only["temp"]["km"] == 0
 
+        # A weather station on the map that is neither: the same card, with what it measures
+        # now and the week from the nearest thermometer.
+        wx = await (await client.get(f"/api/card/fi{st['id']}")).json()
+        assert wx["n"] == st["name"] and wx["now"]["id"] == st["id"] and wx["now"]["m"] == 0
+        assert wx["temp"]["k"] == "fi2"
+
     run_with_client(tmp_path, body)

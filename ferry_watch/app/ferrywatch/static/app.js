@@ -4196,6 +4196,7 @@
     day: () => (overlays.time ? new Date(overlays.time * 1000).toISOString().slice(0, 10) : null),
     openSnow: (k) => snowView.open(k),
     openClimate: (k) => climateView.open(k),
+    liveGraph: (points, kind) => stationGraph(points, kind), // a weather station's or buoy's 24 hours
   });
   // A snow station where a weather station's marker already stands: its depth goes on that
   // marker as a small tag (filled in with the weather stations below).
@@ -6611,7 +6612,6 @@
   let stationsOn = store.get("fw-stations") !== "0";
   let stationsData = null, stationsTimer = null, stationsLayer = null, stationsCanvas = null, stationsTop = null;
   const stationMarks = new Map(); // fmisid -> StationMark
-  const stationHistory = new Map(); // fmisid -> { at, points }
   const STATIONS_POLL = 5 * 60000;
   const STATIONS_MIN_ZOOM = 6;
   const FMI_CREDIT = 'Weather stations © <a href="https://en.ilmatieteenlaitos.fi/open-data" target="_blank" rel="noopener">FMI</a> (CC BY 4.0)';
@@ -6840,17 +6840,9 @@
   // (stationcard.js): the latest values in boxes, then the past 24 hours on a graph with
   // its scale and values written on it.
   function openStation(mark) {
-    if (!mark.getPopup()) {
-      const el = document.createElement("div");
-      el.className = "sc stn-card";
-      el.innerHTML = `<div class="sc-head"><strong class="stn-name"></strong><small class="stn-age"></small></div>
-        <div class="sc-stats"></div><div class="stn-graph"></div><p class="sc-note"></p>`;
-      mark.bindPopup(el, { className: "wx-popup station-card", maxWidth: 320, minWidth: 260, offset: [0, -10],
-        autoPanPaddingTopLeft: [12, 110] });
-    }
-    fillStationPopup(mark);
-    mark.openPopup();
-    loadStationHistory(mark);
+    // The same card as every other station's (stationcard.js).
+    const s = mark.options.station;
+    stationCard.show(`fi${s.id}`, mark.getLatLng(), s.name);
   }
 
   const stnStat = (key, label, big, sub) => `<div class="sc-stat"><span class="sc-label"><i class="sc-key ${key}"></i>${label}</span>`
@@ -6878,26 +6870,6 @@
     box.style.setProperty("--n", Math.max(1, stats.length));
     box.innerHTML = stats.join("");
     el.querySelector(".sc-note").innerHTML = [...extra, "FMI open data (CC BY 4.0)"].join(" ");
-  }
-
-  async function loadStationHistory(mark) {
-    const s = mark.options.station, el = mark.getPopup().getContent();
-    const box = el.querySelector(".stn-graph");
-    if (s.ws == null && s.wave == null && s.sea == null) { box.replaceChildren(); return; }
-    let hist = stationHistory.get(s.id);
-    if (!hist || Date.now() - hist.at > 10 * 60000) {
-      if (!hist) box.innerHTML = '<span class="sc-loading sc-sub"><i></i>Loading the past 24 hours…</span>';
-      try {
-        hist = { at: Date.now(), points: (await api(`api/stations/${s.id}/history`)).points };
-        stationHistory.set(s.id, hist);
-        if (stationHistory.size > 20) stationHistory.delete(stationHistory.keys().next().value);
-      } catch (err) {
-        box.innerHTML = '<span class="sc-sub">The past 24 hours are not available just now.</span>';
-        return;
-      }
-    }
-    box.innerHTML = stationGraph(hist.points, s.ws == null ? "sea" : "wind");
-    mark.getPopup().update();
   }
 
   // Round values for a scale from a to b: about three, on a 1-2-5 step (as stationcard.js).
