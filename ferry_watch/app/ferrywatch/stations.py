@@ -44,6 +44,8 @@ HISTORY_WINDOW = 24 * 3600
 MAX_AGE = 600
 HISTORY_MAX_AGE = 3600
 RETRY = 120
+TEMP_MAX_AGE = 1800  # a card's hourly temperatures are asked for again after this
+TEMP_KEEP = 40
 TIMEOUT = 15
 MAX_BYTES = 4 * 1024 * 1024
 MERGE_M = 3000  # a buoy or mareograph this close to a weather station is shown on its marker
@@ -265,6 +267,7 @@ class Stations:
         self.history_fetched = 0.0
         self._sea_history: dict[int, list[list[Any]]] = {}  # buoys and sea stations: [[time, wave, sea], ...]
         self.sea_history_fetched = 0.0
+        self._temps: dict[tuple[int, int], tuple[float, list[float | None]]] = {}  # (fmisid, since) -> (at, hourly °C)
         self._lock = asyncio.Lock()
         self._history_lock = asyncio.Lock()
 
@@ -393,6 +396,40 @@ class Stations:
                     self._sea_history = {k: [rows[t] for t in sorted(rows)] for k, rows in got.items()}
                     self.sea_history_fetched = now
         return list(self._sea_history.get(fmisid, []))
+
+    async def temp_hours(self, fmisid: int, since: float) -> list[float | None] | None:
+        """One station's hourly temperature from `since` (a whole UTC hour) to now: a value
+        per hour (None where missing), or None when FMI can't be read. For the snow and
+        climate stations' card, which draws the week as an hourly line (ben, Dec 2026).
+        Kept TEMP_MAX_AGE per station (a few dozen stations at most, 8 days each)."""
+        key = (fmisid, int(since))
+        got = self._temps.get(key)
+        now = time.time()
+        if got and now - got[0] < TEMP_MAX_AGE:
+            return got[1]
+        params = {"service": "WFS", "version": "2.0.0", "request": "getFeature", "storedquery_id": WEATHER_QUERY,
+                  "fmisid": fmisid, "parameters": "temperature", "timestep": 60,
+                  "starttime": time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(since))}
+        try:
+            text = await self.fetch(params)
+            _, series, fields = await asyncio.to_thread(parse_multipoint, text, "temperature")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, ET.ParseError) as err:
+            _LOGGER.debug("Could not read station %s's hourly temperature: %s", fmisid, err)
+            return got[1] if got else None
+        rows = series.get(fmisid) or next(iter(series.values()), [])
+        i = fields.index("temperature") if "temperature" in fields else 0
+        hours = int((now - since) // 3600) + 1
+        out: list[float | None] = [None] * hours
+        for ts, values in rows:
+            k = int((ts - since) // 3600)
+            if 0 <= k < hours and values[i] is not None and ts % 3600 == 0:
+                out[k] = round(values[i], 1)
+        while out and out[-1] is None:
+            out.pop()
+        if len(self._temps) >= TEMP_KEEP:
+            self._temps.pop(min(self._temps, key=lambda k: self._temps[k][0]))
+        self._temps[key] = (now, out)
+        return out
 
     def memory_bytes(self) -> int:
         """Roughly what the history arrays take, for the tests."""

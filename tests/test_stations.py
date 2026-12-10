@@ -196,3 +196,29 @@ def test_buoy_history_is_waves_and_sea_temperature():
         assert len((await s.history(wind))[0]) == 3 and len(calls) == asked + 1  # wind stations: their own history
 
     asyncio.run(run())
+
+
+def test_temp_hours_hourly_from_midnight_and_cached():
+    import asyncio
+
+    from ferrywatch.simsea import SIM_STATIONS
+
+    fmisid = SIM_STATIONS[0][0]
+    asked = []
+
+    async def fetch(params):
+        asked.append(params)
+        return fake_multipoint(params)
+
+    st = Stations(None, fetch=fetch)
+    since = (time.time() // 86400 - 2) * 86400  # two days back, at midnight (UTC)
+    hours = asyncio.run(st.temp_hours(fmisid, since))
+    assert asked[0]["fmisid"] == fmisid and asked[0]["parameters"] == "temperature"
+    assert 24 <= len(hours) <= 3 * 24 and sum(v is not None for v in hours) >= 40
+    assert all(v is None or -40 < v < 40 for v in hours)
+    assert asyncio.run(st.temp_hours(fmisid, since)) == hours and len(asked) == 1  # kept a while
+
+    async def broken(params):
+        raise ValueError("down")
+
+    assert asyncio.run(Stations(None, fetch=broken).temp_hours(fmisid, since)) is None
