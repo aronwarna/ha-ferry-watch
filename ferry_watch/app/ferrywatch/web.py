@@ -1665,18 +1665,23 @@ class Web:
             if week:
                 out["snow"] = week
                 place = week
+        st = getattr(self.fw, "stations", None)
         if climate:
             meta = climate.cat.get(key)
             if place is None and meta:
                 place = {"k": key, "n": meta["n"], "lat": meta["lat"], "lon": meta["lon"], "src": meta["src"]}
-            if place:
-                temp = await asyncio.to_thread(climate.week, key, place["lat"], place["lon"], end)
-                if temp:
-                    out["temp"] = temp
+        if place is None and st and key.startswith("fi") and key[2:].isdigit() and int(key[2:]) in st.stations:
+            # A weather station, buoy or sea station on the map (the same card for every
+            # station, ben Dec 2026): its week from the nearest thermometer and snow post.
+            row = st.stations[int(key[2:])]
+            place = {"k": key, "n": row["name"], "lat": row["lat"], "lon": row["lon"], "src": "fmi"}
+        if climate and place:
+            temp = await asyncio.to_thread(climate.week, key, place["lat"], place["lon"], end)
+            if temp:
+                out["temp"] = temp
         if place is None:
             raise web.HTTPNotFound()
         out.update({"n": place["n"], "lat": place["lat"], "lon": place["lon"], "src": place["src"]})
-        st = getattr(self.fw, "stations", None)
         live = end is None or (snow or climate).today() - end <= _timedelta(days=1)
         out["live"] = live
         if st and place["src"] == "fmi" and live:
@@ -1690,14 +1695,17 @@ class Web:
                 rows = list(st.stations.values())
             near, near_m = None, CARD_LIVE_M
             for row in rows:
-                if "t" not in row and "ws" not in row:
+                if not any(k in row for k in ("t", "ws", "wave", "sea")):
                     continue
                 d = distance_m(place["lat"], place["lon"], row["lat"], row["lon"])
+                if f"fi{row.get('id')}" == key:
+                    d = -1  # the station itself
                 if d <= near_m:
                     near, near_m = row, d
             if near and time.time() - near.get("ts", 0) < 3 * 3600:
-                out["now"] = {k: near[k] for k in ("id", "name", "ts", "t", "ws", "wg", "wd", "sea") if k in near}
-                out["now"]["m"] = round(near_m)
+                out["now"] = {k: near[k] for k in ("id", "name", "ts", "t", "ws", "wg", "wd", "sea", "sea_from", "wave")
+                              if k in near}
+                out["now"]["m"] = max(0, round(near_m))
         temp = out.get("temp")
         if st and live and temp and str(temp.get("k", "")).startswith("fi") and temp["k"][2:].isdigit():
             # The week as an hourly line where FMI has the thermometer's hours (its daily low

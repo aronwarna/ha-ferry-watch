@@ -2057,3 +2057,13 @@ body.no-strip .strip, body.no-strip .strip-tuck { display: none !important; }
   .bottom-peek { bottom: calc(max(16px, var(--safe-b)) + 18px); }
   body.bottom-tucked .wx-legend { bottom: calc(max(16px, var(--safe-b)) + 60px) !important; }
 }
+
+/* --- 0.84.9: one station card for every station: tabs for the 24 hours and the week --- */
+.sc-tabs { display: flex; gap: 4px; margin-top: 2px; }
+.sc-tab { flex: 1; border: 0; border-radius: 7px; padding: 4px 6px; font: 600 11.5px system-ui, -apple-system, sans-serif;
+  color: var(--wx-muted); background: rgba(255, 255, 255, 0.05); cursor: pointer; }
+.sc-tab[aria-selected="true"] { color: var(--wx-text); background: rgba(255, 255, 255, 0.14); }
+.sc[data-tab="live"] .sc-week, .sc[data-tab="week"] .sc-live { display: none; }
+.sc-live { padding-top: 4px; min-height: 18px; }
+.sc-live .sc-loading { display: inline-flex; padding: 4px; }
+.sc-more { margin-left: auto; padding-left: 4px; font-size: 13px; line-height: 1; color: var(--wx-muted); }

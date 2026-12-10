@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.84.9
+
+- **One station card for every station.** A weather station, wave buoy, snow post or climate
+  station now opens the same card: boxes for the wind (or waves), the temperature now, snow,
+  rain and the sea, where there are any; under them two tabs, the past 24 hours of the wind
+  (or waves) and the week of temperature, snow and rain. A box marked › opens its big view
+  (snow history, climate history); the wind's and waves' boxes show their 24 hours. The card
+  remembers the tab chosen last. Weather stations get their week from their own (or the nearest)
+  thermometer, so their temperature history is there too.
+- The card keeps clear of the map's buttons on the right when it pans into view.
+
 ## 0.84.8
 
 - **A tidier phone layout at the bottom of the map.** The weather legend keeps its heading on
