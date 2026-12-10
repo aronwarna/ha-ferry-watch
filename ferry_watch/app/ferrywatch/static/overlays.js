@@ -1749,7 +1749,7 @@
         const cut = styles[e.ov.id]?.cut;
         const ticks = lg.ticks.map(([p, v]) => `<span style="left:${p}%">${esc(String(v))}</span>`).join("");
         const when = [statusText(e), lg.fresh].filter(Boolean).join(" · ");
-        parts.push(`<div class="wx-legend-block"><div class="wx-legend-head"><strong>${esc(e.ov.title)}${cut ? ` <em>(${cut})</em>` : ""}</strong><span>${esc(lg.unit)}${lg.note ? ` · ${esc(lg.note)}` : ""}</span></div>`
+        parts.push(`<div class="wx-legend-block"><div class="wx-legend-head"><strong>${esc(e.ov.title)}${cut ? ` <em>(${cut})</em>` : ""}</strong><span>${esc(lg.unit)}${lg.note ? `<span${lg.hint ? ' class="wx-legend-hint"' : ""}> · ${esc(lg.note)}</span>` : ""}</span></div>`
           + `<div class="wx-legend-bar" style="background:${lg.gradient}"></div><div class="wx-legend-ticks">${ticks}</div>`
           + `${when ? `<div class="wx-legend-when">${esc(when)}</div>` : ""}</div>`);
       }
