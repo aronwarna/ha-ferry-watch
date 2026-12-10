@@ -201,7 +201,9 @@
     },
     update() {
       const y = map.getSize().y / 2;
-      const m = map.distance(map.containerPointToLatLng([0, y]), map.containerPointToLatLng([100, y])); // per 100 px
+      // per W px: 100, or 64 on a phone, where it shares the bottom with the legend and buttons
+      const W = matchMedia("(max-width: 560px)").matches ? 64 : 100;
+      const m = (100 / W) * map.distance(map.containerPointToLatLng([0, y]), map.containerPointToLatLng([W, y]));
       const nice = (v) => { const e = 10 ** Math.floor(Math.log10(v)); const f = v / e; return (f >= 5 ? 5 : f >= 2 ? 2 : 1) * e; };
       const nm = nice(m / 1852);
       const metres = nice(m);

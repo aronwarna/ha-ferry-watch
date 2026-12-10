@@ -2041,3 +2041,19 @@ body.no-strip .strip, body.no-strip .strip-tuck { display: none !important; }
 /* 0.84.1: the northern lights alert's settings */
 .aurora-opts { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 4px; font-size: 13px; }
 .aurora-opts select { font: inherit; }
+
+/* --- 0.84.8: a tidier phone layout (ben, Dec 2026: legend, scale and credits overlapped) --- */
+@media (max-width: 560px) {
+  /* The legend: one line of heading, no tip, narrow enough to leave the scale its corner. */
+  .wx-legend { width: min(230px, calc(100vw - 150px)); padding: 5px 8px 3px; }
+  .wx-legend-head strong { white-space: nowrap; }
+  .wx-legend-head > span { text-align: right; }
+  .wx-legend-hint { display: none; }
+  .wx-legend-when { font-size: 10px; }
+  /* The scale: smaller, in the bottom-right corner over the player, never over the legend. */
+  .nm-scale { font-size: 10px; padding: 2px 6px; border-radius: 7px; }
+  .nm-scale .nm-row { line-height: 13px; gap: 4px; }
+  /* The pill that brings the player back sits above the one-line credits, not on them. */
+  .bottom-peek { bottom: calc(max(16px, var(--safe-b)) + 18px); }
+  body.bottom-tucked .wx-legend { bottom: calc(max(16px, var(--safe-b)) + 60px) !important; }
+}
