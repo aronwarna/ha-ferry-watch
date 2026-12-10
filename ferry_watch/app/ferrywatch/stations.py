@@ -46,6 +46,7 @@ HISTORY_MAX_AGE = 3600
 RETRY = 120
 TEMP_MAX_AGE = 1800  # a card's hourly temperatures are asked for again after this
 TEMP_KEEP = 40
+TEMP_SPAN = 167 * 3600  # FMI's longest observation request is 168 hours
 TIMEOUT = 15
 MAX_BYTES = 4 * 1024 * 1024
 MERGE_M = 3000  # a buoy or mareograph this close to a weather station is shown on its marker
@@ -407,23 +408,29 @@ class Stations:
         now = time.time()
         if got and now - got[0] < TEMP_MAX_AGE:
             return got[1]
-        params = {"service": "WFS", "version": "2.0.0", "request": "getFeature", "storedquery_id": WEATHER_QUERY,
-                  "fmisid": fmisid, "parameters": "temperature", "timestep": 60,
-                  "starttime": time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(since))}
-        try:
-            text = await self.fetch(params)
-            _, series, fields = await asyncio.to_thread(parse_multipoint, text, "temperature")
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, ET.ParseError) as err:
-            _LOGGER.debug("Could not read station %s's hourly temperature: %s", fmisid, err)
-            return got[1] if got else None
-        rows = series.get(fmisid) or next(iter(series.values()), [])
-        i = fields.index("temperature") if "temperature" in fields else 0
         hours = int((now - since) // 3600) + 1
         out: list[float | None] = [None] * hours
-        for ts, values in rows:
-            k = int((ts - since) // 3600)
-            if 0 <= k < hours and values[i] is not None and ts % 3600 == 0:
-                out[k] = round(values[i], 1)
+        # FMI answers at most TEMP_SPAN (a week) per request: the 8 days in two asks.
+        start = since
+        while start < now:
+            end = min(now, start + TEMP_SPAN)
+            params = {"service": "WFS", "version": "2.0.0", "request": "getFeature", "storedquery_id": WEATHER_QUERY,
+                      "fmisid": fmisid, "parameters": "temperature", "timestep": 60,
+                      "starttime": time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(start)),
+                      "endtime": time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(end))}
+            try:
+                text = await self.fetch(params)
+                _, series, fields = await asyncio.to_thread(parse_multipoint, text, "temperature")
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, ET.ParseError) as err:
+                _LOGGER.info("Could not read station %s's hourly temperature from FMI: %s", fmisid, err)
+                return got[1] if got else None
+            rows = series.get(fmisid) or next(iter(series.values()), [])
+            i = fields.index("temperature") if "temperature" in fields else 0
+            for ts, values in rows:
+                k = int((ts - since) // 3600)
+                if 0 <= k < hours and values[i] is not None and ts % 3600 == 0:
+                    out[k] = round(values[i], 1)
+            start = end + 3600
         while out and out[-1] is None:
             out.pop()
         if len(self._temps) >= TEMP_KEEP:
