@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.84.8
+
+- **A tidier phone layout at the bottom of the map.** The weather legend keeps its heading on
+  one line, drops the "tap a station" tip and is narrower, so it no longer runs under the
+  scale bar; the scale bar is smaller; the snow legend says "All readings from today" (or
+  "Readings: Finland 9 Dec · …") instead of a long line; and the pill that brings the
+  player back sits above the map credits instead of on them.
+
 ## 0.84.7
 
 - **Snow: 0 cm days that most likely mean "not measured" are filled in.** Some records

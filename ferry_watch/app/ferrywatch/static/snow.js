@@ -742,6 +742,7 @@
       legend() {
         const past = pastDay();
         const note = past != null ? `on ${longDay(past)}` : "tap a station for its winters";
+        const hint = past == null; // just a tip: phones leave it out to keep the legend small
         // How fresh each country's readings are, on the newest day (FMI's come in a day later).
         let fresh = "";
         const latest = data?.info?.latest;
@@ -750,15 +751,17 @@
           const got = order.filter(([k]) => latest[k]);
           if (got.length && got.every(([k]) => latest[k] <= day) && got.some(([k]) => latest[k] === day || latest[k] >= todayIso())) {
             const label = (iso) => (iso === todayIso() ? "today" : new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }));
-            fresh = `Latest readings: ${got.map(([k, name]) => `${name} ${label(latest[k])}`).join(" · ")}`;
-            if (got.some(([k]) => latest[k] < day)) fresh += " · dashed badges show an earlier day";
+            fresh = got.every(([k]) => latest[k] === todayIso())
+              ? "All readings from today"
+              : `Readings: ${got.map(([k, name]) => `${name} ${label(latest[k])}`).join(" · ")}`;
+            if (got.some(([k]) => latest[k] < day)) fresh += " · dashed: an earlier day";
           }
         }
         if (mode === "diff") {
-          return { unit: "cm against the usual", gradient: DIFF_GRADIENT, note, fresh,
+          return { unit: "cm against the usual", gradient: DIFF_GRADIENT, note, hint, fresh,
             ticks: [[0, "−40"], [33.3, "−5"], [50, "0"], [66.7, "+5"], [100, "+40"]] };
         }
-        return { unit: "cm", gradient: MAP_GRADIENT, note, fresh,
+        return { unit: "cm", gradient: MAP_GRADIENT, note, hint, fresh,
           ticks: [[0, 0], [33.3, 15], [50, 30], [66.7, 60], [100, "150+"]] };
       },
       summary() { return data ? summaryText() : null; },
