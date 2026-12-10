@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.84.4
+
+- **One marker where a snow station and a weather station share a spot.** The snow
+  layer's badge no longer sits under the wind disc: the wind disc stays, with a small tag
+  on its lower right corner, a snowflake and the snow depth in the snow layer's colours
+  (dashed when the reading is from an earlier day). A tap still opens the station card
+  with both the snow and the weather now.
+
 ## 0.84.3
 
 - **The snow, climate and weather fields follow a pinch zoom.** They used to stay put
