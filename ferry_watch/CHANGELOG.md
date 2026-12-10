@@ -10,6 +10,8 @@
   It now asks in two parts.
 - **A double tap and slide to zoom no longer leaves a ship's or station's card open**: the
   first tap of the two opened it before the second came; it now closes when the zoom starts.
+- **Snow, climate and weather layers now draw while you pan**, a few times a second, instead
+  of leaving the newly shown part empty until the finger lets go.
 
 ## 0.84.5
 
