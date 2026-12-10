@@ -140,10 +140,59 @@ def season_values(arr: array, y: int, bridge: bool = False) -> list[int]:
     return bridged(vals)[0] if bridge else vals
 
 
+MELT_CM_DAY = 10  # snow doesn't melt away faster than this a day
+DEEP_CM = 30  # this much can't be gone by the next day at all
+ZERO_PATTERN = 3  # this many such dips in one winter: the station wrote 0 for "not measured"
+
+
+def unmeasured_zeros(vals: list[int], gap: int = BRIDGE_DAYS) -> list[int]:
+    """vals with the 0 cm days that most likely mean "not measured" made missing. Some
+    records (MET Norway's older years, for one) have 0 on the days between readings, so a
+    winter of white readings a week apart reads as bare ground in between (ben, Dec 2026).
+    A run of 0s between two snowy readings at most `gap` days apart counts as unmeasured
+    when the snow before it couldn't have melted by its first day (over MELT_CM_DAY a day),
+    and either the snow was deep (DEEP_CM: gone overnight is impossible) or the winter has
+    ZERO_PATTERN such dips (a station that measured now and then, not a real thaw)."""
+    runs: list[tuple[int, int, int]] = []  # (first 0, last 0, depth before)
+    last = None
+    i, n = 0, len(vals)
+    while i < n:
+        v = vals[i]
+        if v == MISSING:
+            i += 1
+            continue
+        if v == 0 and last is not None and vals[last] >= SNOW_CM:
+            j = i
+            while j + 1 < n and vals[j + 1] in (0, MISSING):
+                j += 1
+            nxt = j + 1 if j + 1 < n else None
+            while j > i and vals[j] == MISSING:
+                j -= 1
+            a = vals[last]
+            if nxt is not None and vals[nxt] >= SNOW_CM and nxt - last <= gap \
+                    and a > MELT_CM_DAY * (i - last):
+                runs.append((i, j, a))
+            last = j
+            i = j + 1
+            continue
+        last = i
+        i += 1
+    keep = [r for r in runs if r[2] >= DEEP_CM or len(runs) >= ZERO_PATTERN]
+    if not keep:
+        return vals
+    out = list(vals)
+    for a, b, _ in keep:
+        for k in range(a, b + 1):
+            out[k] = MISSING
+    return out
+
+
 def bridged(vals: list[int], gap: int = BRIDGE_DAYS) -> tuple[list[int], list[list[int]]]:
     """vals with the gaps of at most `gap` days between two readings filled in a straight
     line (when both readings had snow, or both none), and the filled stretches as
-    [first day, last day]."""
+    [first day, last day]. 0s that most likely mean "not measured" are filled in too
+    (unmeasured_zeros)."""
+    vals = unmeasured_zeros(vals, gap)
     out = list(vals)
     filled: list[list[int]] = []
     last = None
