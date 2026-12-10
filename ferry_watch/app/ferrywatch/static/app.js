@@ -4195,8 +4195,12 @@
     openSnow: (k) => snowView.open(k),
     openClimate: (k) => climateView.open(k),
   });
+  // A snow station where a weather station's marker already stands: its depth goes on that
+  // marker as a small tag (filled in with the weather stations below).
+  const snowShared = { at: () => null, set: () => {} };
   const snowView = FerrySnow.create({
     api,
+    shared: snowShared,
     tap: (k, ll, name) => stationCard.show(k, ll, name),
     // Distances from the device the panel is open on (its browser's location), else the
     // phone Home Assistant tracks when it was seen in the last 3 days, else the map's centre.
@@ -6661,6 +6665,7 @@
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(String(Math.round(s.ws)), 0, 0.5);
+        if (this.options.snow) snowTag(ctx, this.options.snow, 9, 9);
       } else { // a buoy or mareograph: waves or sea temperature in a small tag
         // (a weather station without wind: its air temperature, in grey)
         const air = s.wave == null && s.sea == null;
@@ -6677,10 +6682,66 @@
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(text, 0, 0.5);
+        if (this.options.snow) snowTag(ctx, this.options.snow, w / 2 - 2, 9);
       }
       ctx.restore();
     },
   });
+
+  // The snow depth on a weather station's marker (a snow station on the same spot): a small
+  // tag on its lower right corner, a snowflake and the centimetres, in the snow layer's colours.
+  function snowTag(ctx, t, x, y) {
+    const dv = Math.round(t.v);
+    const text = t.diff ? (dv > 0 ? `+${dv}` : dv < 0 ? `−${-dv}` : "±0") : `${t.cm}`;
+    ctx.font = "700 9.5px system-ui, -apple-system, sans-serif";
+    const w = ctx.measureText(text).width + 17, h = 14;
+    roundRect(ctx, x - 3, y - h / 2, w, h, h / 2);
+    ctx.fillStyle = `rgb(${t.rgb.join(",")})`;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#fff";
+    if (t.age) ctx.setLineDash([2.5, 2]); // an earlier day's reading
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = t.ink; // the snowflake: three strokes
+    ctx.lineWidth = 1.2;
+    ctx.lineCap = "round";
+    const fx = x + 4, r = 3.4;
+    ctx.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const a = (i * Math.PI) / 3 + Math.PI / 2;
+      ctx.moveTo(fx - r * Math.cos(a), y - r * Math.sin(a));
+      ctx.lineTo(fx + r * Math.cos(a), y + r * Math.sin(a));
+    }
+    ctx.stroke();
+    ctx.fillStyle = t.ink;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x + 9.5, y + 0.5);
+  }
+
+  // Which weather station's marker stands where a snow station is (within a few pixels),
+  // and handing the snow tags to them.
+  snowShared.at = (lat, lon, mp) => {
+    if (!stationsLayer || !map.hasLayer(stationsLayer) || mp !== map) return null;
+    const p = map.latLngToContainerPoint([lat, lon]);
+    for (const [id, mark] of stationMarks) {
+      if (!stationsLayer.hasLayer(mark.look)) continue;
+      const q = map.latLngToContainerPoint(mark.getLatLng());
+      if (Math.abs(q.x - p.x) < 8 && Math.abs(q.y - p.y) < 8) return id;
+    }
+    return null;
+  };
+  snowShared.set = (tags) => {
+    for (const [id, mark] of stationMarks) {
+      const was = mark.look.options.snow || null, now = tags.get(id) || null;
+      if (JSON.stringify(was) === JSON.stringify(now)) continue;
+      mark.look.options.snow = now;
+      // The canvas redraws only within a mark's radius: wide enough for the tag beside it.
+      mark.look.setRadius(now ? 36 : 13);
+      if (stationsLayer?.hasLayer(mark.look)) mark.look.redraw();
+    }
+  };
 
   function setStations(on) {
     stationsOn = on;
@@ -6747,6 +6808,7 @@
       map.attributionControl.addAttribution(FMI_CREDIT);
     }
     declutterStations();
+    snowView.renderer.refresh?.(); // a snow station's tag may move onto (or off) these markers
   }
 
   // Zoomed out, stations closer than a marker's width give way to their neighbours. The

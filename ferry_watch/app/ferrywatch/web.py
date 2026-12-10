@@ -39,6 +39,7 @@ from .tracker import STOP_SPEED
 from .vchart import MIN_Z, WATER_MAX_Z
 
 CARD_LIVE_WAIT = 2.5  # s a card waits for FMI's weather stations before showing without them
+CARD_HOURS_WAIT = 4.0  # s a card waits for a station's hourly temperatures (else the daily band)
 CARD_LIVE_M = 3000  # m: a weather station this close to a snow station counts as the same place
 SAMPLES_KEPT = 10  # chart samples kept in the media folder (newest)
 SAMPLE_NAME = re.compile(r"chart-[0-9.-]+N-[0-9.-]+E-[0-9-]+\.json")
@@ -1645,7 +1646,7 @@ class Web:
         """The small card a tap on a snow or climate station opens on the map: its last week
         of snow, temperature and rain (from the nearest thermometer when the snow post has
         none) and, where an FMI weather station stands within 3 km, what it measures now."""
-        from datetime import date as _date, timedelta as _timedelta
+        from datetime import date as _date, datetime, timedelta as _timedelta, timezone
         key = request.match_info["key"]
         if not key.isalnum():
             raise web.HTTPNotFound()
@@ -1697,6 +1698,17 @@ class Web:
             if near and time.time() - near.get("ts", 0) < 3 * 3600:
                 out["now"] = {k: near[k] for k in ("id", "name", "ts", "t", "ws", "wg", "wd", "sea") if k in near}
                 out["now"]["m"] = round(near_m)
+        temp = out.get("temp")
+        if st and live and temp and str(temp.get("k", "")).startswith("fi") and temp["k"][2:].isdigit():
+            # The week as an hourly line where FMI has the thermometer's hours (its daily low
+            # and high only come the day after): from the first day's midnight (UTC).
+            since = datetime.fromisoformat(temp["days"][0]).replace(tzinfo=timezone.utc).timestamp()
+            try:
+                hours = await asyncio.wait_for(st.temp_hours(int(temp["k"][2:]), since), CARD_HOURS_WAIT)
+            except asyncio.TimeoutError:
+                hours = None
+            if hours and sum(v is not None for v in hours) >= 24:
+                temp["h"], temp["h0"] = hours, since
         took = time.monotonic() - started
         if took > 2:
             _LOGGER.info("The card for station %s took %.1f s", key, took)

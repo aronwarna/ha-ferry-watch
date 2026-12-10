@@ -364,7 +364,12 @@
   const isoDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
   const longDay = (ts) => new Date(ts * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
-  function mapRenderer(onStation, api) {
+  // shared: where a weather station's marker already stands (app.js), so a snow station at
+  // the same spot isn't a second badge under it (ben, Dec 2026: "keep the wind icon but add
+  // something ... to show that there is snow data also"). shared.at(lat, lon, map) gives that
+  // marker's key or null; shared.set(Map key -> {cm, v, rgb, ink, age, diff}) hands the snow
+  // over to those markers to draw as a small tag on their own corner.
+  function mapRenderer(onStation, api, shared = null) {
     let layer = null, data = null, mapRef = null, style = { mode: "colour" }, ctl = null;
     let mode = store.get("fw-snow-map-mode") === "diff" ? "diff" : "depth";
     let summaryEl = null, box = null;
@@ -502,8 +507,14 @@
       const gapY = zoom <= 5 ? (phone ? 40 : 30) : zoom <= 6 ? (phone ? 32 : 24) : 18;
       const placed = [], dots = [];
       pts.sort((p, q) => q.cm - p.cm);
+      const onMarks = new Map();
       for (const p of pts) {
         if (p.x < -20 || p.y < -20 || p.x > w + 20 || p.y > h + 20) continue;
+        const under = shared?.at(p.lat, p.lon, mp);
+        if (under != null) { // its tag goes on the weather station's marker instead
+          if (!onMarks.has(under)) onMarks.set(under, p);
+          continue;
+        }
         // No half badges at the edge, nor under the button column on a phone.
         const inside = p.x > 18 && p.x < w - (phone ? 72 : 18) && p.y > 12 && p.y < h - 12;
         const free = inside && placed.every((q) => Math.abs(q.x - p.x) > gapX || Math.abs(q.y - p.y) > gapY);
@@ -566,6 +577,16 @@
           ctx.fill();
         }
         if (p.key) hits.push({ x: p.x, y: p.y, hw: tw / 2 + 3, key: p.key, lat: p.lat, lon: p.lon, name: p.name });
+      }
+      if (shared) {
+        const tags = new Map();
+        for (const [k, p] of onMarks) {
+          const col = fillOf(p);
+          tags.set(k, { cm: p.cm, v: p.v, diff, age: Boolean(p.age), rgb: col, ink: inkOn(col) });
+          // A tap on that marker still opens the snow station's winters (as the badge did).
+          if (p.key) hits.push({ x: p.x, y: p.y, hw: 13, key: p.key, lat: p.lat, lon: p.lon, name: p.name });
+        }
+        shared.set(tags);
       }
     }
 
@@ -707,7 +728,8 @@
           layer.redraw();
         }
       },
-      hide() { layer?.remove(); layer = null; data = null; hits = []; },
+      hide() { layer?.remove(); layer = null; data = null; hits = []; shared?.set(new Map()); },
+      refresh() { if (layer && data) layer.redraw(); }, // the weather stations moved or changed
       valueAt(latlng, map) {
         const i = nearest(latlng, map);
         if (i == null) return null;
@@ -746,7 +768,7 @@
 
   // --- the view ---------------------------------------------------------------------------
 
-  function create({ api, center, locate, tap = null }) {
+  function create({ api, center, locate, tap = null, shared = null }) {
     let stations = null, progress = null, report = null, key = store.get("fw-snow-station");
     let compare = [], metric = store.get("fw-snow-metric") || "days", tab = "station", loading = 0;
 
@@ -1476,7 +1498,7 @@
 
     // A tap on a station opens its small card on the map (stationcard.js) when the app
     // gives one, else this view.
-    const renderer = mapRenderer((k, ll, name) => (tap ? tap(k, ll, name) : open(k)), api);
+    const renderer = mapRenderer((k, ll, name) => (tap ? tap(k, ll, name) : open(k)), api, shared);
     if (globalThis.FerryOverlays) globalThis.FerryOverlays.renderers.snow = renderer;
     return { open, close, isOpen: () => !box.hidden, button, renderer };
   }
