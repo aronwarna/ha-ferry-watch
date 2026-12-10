@@ -294,6 +294,7 @@
   const STEP = 3; // CSS px between looked-up values; the picture is stretched smoothly between
   const LABEL_GAP = 70; // px between numbers on the map
   const LABEL_ZOOM = 6;
+  const PAN_MS = 120; // how often a pan redraws the weather canvas
 
   // A canvas over the view in the weather pane that follows the map: draw(ctx, w, h) after
   // each pan and zoom, scaled with the map while it zooms. With prepare(map, w, h), a
@@ -308,12 +309,16 @@
         // zoomanim: the zoom buttons and double taps; zoom: a pinch, which moves the map
         // frame by frame without an animation of its own (ben, Dec 2026: the snow only
         // caught up when the finger let go).
-        this._events = { moveend: this.redraw, resize: this.redraw, zoomanim: this._anim, zoom: this._pinch };
+        // move: a pan draws as it goes, a few times a second, instead of leaving the newly
+        // shown part empty until the finger lets go (ben, Dec 2026).
+        this._events = { moveend: this.redraw, resize: this.redraw, zoomanim: this._anim, zoom: this._pinch, move: this._pan };
         map.on(this._events, this);
         this.redraw();
       },
       onRemove(map) {
         map.off(this._events, this);
+        clearTimeout(this._panTimer);
+        this._panTimer = null;
         this._canvas.remove();
         this._canvas = null;
       },
@@ -323,6 +328,11 @@
       },
       _pinch() {
         if (this._map && !this._map._animatingZoom) this._follow(this._map.getZoom(), this._map.getCenter());
+      },
+      _pan() {
+        const map = this._map;
+        if (!map || map._animatingZoom || map.getZoom() !== this._zoom || this._panTimer) return;
+        this._panTimer = setTimeout(() => { this._panTimer = null; if (this._map && this._map.getZoom() === this._zoom) this.redraw(); }, PAN_MS);
       },
       _follow(zoom, center) {
         if (!this._topLeft || !this._canvas) return;

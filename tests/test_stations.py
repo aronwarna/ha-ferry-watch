@@ -214,9 +214,17 @@ def test_temp_hours_hourly_from_midnight_and_cached():
     since = (time.time() // 86400 - 2) * 86400  # two days back, at midnight (UTC)
     hours = asyncio.run(st.temp_hours(fmisid, since))
     assert asked[0]["fmisid"] == fmisid and asked[0]["parameters"] == "temperature"
+    big = Stations(None, fetch=fetch)
+    asked.clear()
+    week = asyncio.run(big.temp_hours(fmisid, since - 6 * 86400))  # 8 days: two asks of at most 168 h
+    assert len(asked) == 2 and all(
+        time.mktime(time.strptime(a["endtime"], "%Y-%m-%dT%H:%M:00Z")) - time.mktime(time.strptime(a["starttime"], "%Y-%m-%dT%H:%M:00Z"))
+        <= 168 * 3600 for a in asked)
+    assert len(week) > 7 * 24 and sum(v is not None for v in week) > 100
+    asked.clear()
     assert 24 <= len(hours) <= 3 * 24 and sum(v is not None for v in hours) >= 40
     assert all(v is None or -40 < v < 40 for v in hours)
-    assert asyncio.run(st.temp_hours(fmisid, since)) == hours and len(asked) == 1  # kept a while
+    assert asyncio.run(st.temp_hours(fmisid, since)) == hours and not asked  # kept a while
 
     async def broken(params):
         raise ValueError("down")

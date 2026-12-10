@@ -6737,8 +6737,6 @@
       const was = mark.look.options.snow || null, now = tags.get(id) || null;
       if (JSON.stringify(was) === JSON.stringify(now)) continue;
       mark.look.options.snow = now;
-      // The canvas redraws only within a mark's radius: wide enough for the tag beside it.
-      mark.look.setRadius(now ? 36 : 13);
       if (stationsLayer?.hasLayer(mark.look)) mark.look.redraw();
     }
   };
@@ -6786,7 +6784,8 @@
       if (!mark) {
         mark = new StationMark([s.lat, s.lon], { renderer: stationsCanvas, radius: 13, stroke: false, fill: false,
           bubblingMouseEvents: false, station: s, hitOnly: true });
-        mark.look = new StationMark([s.lat, s.lon], { renderer: stationsTop, pane: "stations", radius: 13,
+        // (radius: the canvas redraws a mark only within it, so wide enough for a snow tag)
+        mark.look = new StationMark([s.lat, s.lon], { renderer: stationsTop, pane: "stations", radius: 36,
           stroke: false, fill: false, interactive: false, station: s });
         mark.on("click", () => (route.on ? addRoutePoint(mark.getLatLng()) : openStation(mark)));
         stationMarks.set(s.id, mark);

@@ -20,6 +20,8 @@
     let two = null; // a two-finger touch: { t, moved, pts }
     let g = null; // the double-tap gesture under way
     let raf = 0;
+    let popupAt = -1e9; // when a card (popup) last opened
+    map.on("popupopen", () => { popupAt = performance.now(); });
 
     const pt = (touch) => L.point(touch.clientX, touch.clientY).subtract(boxOrigin());
     function boxOrigin() { const r = box.getBoundingClientRect(); return L.point(r.left, r.top); }
@@ -52,6 +54,9 @@
         // Second tap: this one is ours, Leaflet's drag and double-tap don't see it.
         eat(e);
         lastTap = null;
+        // The first tap was taken as a tap on whatever lay under it (a ship, a station)
+        // before the second came: a card it opened just now goes again (ben, Dec 2026).
+        if (now - popupAt < GAP_MS + TAP_MS + 150) map.closePopup();
         map.stop?.();
         map.fire("doubletapstart", { containerPoint: p });
         g = { anchor: p, latlng: map.containerPointToLatLng(p), y: p.y, z0: map.getZoom(), z: map.getZoom(), moved: false, t: now };
