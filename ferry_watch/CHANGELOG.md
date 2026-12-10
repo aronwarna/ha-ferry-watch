@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.84.7
+
+- **Snow: 0 cm days that most likely mean "not measured" are filled in.** Some records
+  (MET Norway's older years, e.g. Storstilla) have 0 on every day between readings a week
+  apart, so deep white readings had bare ground between them and the snow-days trend came
+  out impossible (+48 days a decade). A run of 0s between two snowy readings at most 31 days
+  apart now counts as unmeasured when the snow before couldn't have melted that fast (over
+  10 cm a day) and either it was deep (30 cm+) or the winter has three or more such dips.
+  A slow melt, or one shallow dip, still counts as bare. Norwegian stations only: FMI and
+  SMHI mark "not measured" apart from bare ground.
+
 ## 0.84.6
 
 - **Fixed: weather stations with a snow station on the same spot could vanish** (around
