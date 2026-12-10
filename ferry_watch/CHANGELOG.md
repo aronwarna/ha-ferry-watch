@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.84.5
+
+- **The station card's week is an hourly temperature line** where FMI measures the
+  temperature (Finnish stations): each night's low and afternoon's high show, and today
+  runs up to now, ending in a dot with the latest value. The middle box shows the
+  temperature now and today's low so far. FMI's daily low and high only come the day
+  after, so the old band always stopped at yesterday. Swedish and Norwegian stations, and
+  past weeks picked on the time bar, keep the daily low-to-high band.
+
 ## 0.84.4
 
 - **One marker where a snow station and a weather station share a spot.** The snow

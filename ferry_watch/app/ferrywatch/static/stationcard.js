@@ -45,7 +45,10 @@
     let grid = "", out = `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${BASE + 0.5}" y2="${BASE + 0.5}" class="g-base"/>`;
     const cm = snow?.cm || [], rain = t?.r || [];
     const hi = t?.tx || [], lo = t?.tn || [];
-    const all = [...hi, ...lo].filter((v) => v != null);
+    // FMI's hourly temperatures where the card has them (ben, Dec 2026: the week as a line,
+    // so today runs up to now); else the daily low-to-high band
+    const hours = t?.h?.length ? t.h : null;
+    const all = (hours ? hours : [...hi, ...lo]).filter((v) => v != null);
     const snowVals = cm.filter((v) => v != null);
     const axis = (v, y, text, zero = false) => {
       grid += `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${f1(y)}" y2="${f1(y)}" class="g-grid${zero && v === 0 ? " g-grid0" : ""}"/>`
@@ -67,6 +70,25 @@
       const y = (v) => TOP + ((b - v) / (b - a)) * (room - 4);
       const tk = ticks(a, b);
       tk.forEach((v) => axis(v, y(v), `${num(v)}°`, true));
+      if (hours) {
+        const z = Math.min(BASE, Math.max(TOP, y(0))), id = `scg${++clipN}`;
+        let d = "";
+        hours.forEach((v, k) => {
+          if (v == null) return;
+          d += `${d && hours[k - 1] != null ? "L" : "M"}${f1(PAD_L + (k / 24) * cw)},${f1(y(v))}`;
+        });
+        out += `<defs><clipPath id="${id}w"><rect x="0" y="0" width="${W}" height="${f1(z)}"/></clipPath>` +
+          `<clipPath id="${id}c"><rect x="0" y="${f1(z)}" width="${W}" height="${f1(H - z)}"/></clipPath></defs>`;
+        out += `<g clip-path="url(#${id}w)"><path d="${d}" class="g-edge g-hour g-warm-e"/></g>`
+          + `<g clip-path="url(#${id}c)"><path d="${d}" class="g-edge g-hour g-cold-e"/></g>`;
+        if (a < 0 && b > 0 && !tk.includes(0)) out += `<line x1="${PAD_L}" x2="${W - PAD_R}" y1="${f1(y(0))}" y2="${f1(y(0))}" class="g-zero"/>`;
+        const lv = latest(hours);
+        if (lv) {
+          const [k, v] = lv, x = PAD_L + (k / 24) * cw, cls = v < 0 ? "g-cold" : "g-warm";
+          out += `<circle cx="${f1(x)}" cy="${f1(y(v))}" r="2.4" class="g-hour-d ${cls}-t"/>`
+            + `<text x="${W - PAD_R + 4}" y="${f1(y(v) + 3.5)}" class="g-lbl ${cls}-t">${num(v)}°</text>`;
+        }
+      } else {
       // the band, in pieces where a day has both its low and its high
       let band = "", edgeHi = "", edgeLo = "", run = [];
       const flush = () => {
@@ -95,6 +117,7 @@
       const cls = (v) => (v < 0 ? "g-cold-t" : "g-warm-t");
       if (lh) out += `<text x="${W - PAD_R + 4}" y="${f1(yh + 3.5)}" class="g-lbl ${cls(lh[1])}">${num(lh[1])}°</text>`;
       if (ll) out += `<text x="${W - PAD_R + 4}" y="${f1(yl + 3.5)}" class="g-lbl ${cls(ll[1])}">${num(ll[1])}°</text>`;
+      }
     }
     if (snowVals.length) {
       const alone = !all.length; // nothing else measured: the snow has the scale at the left
@@ -173,7 +196,17 @@
         if (diff != null) sub = Math.abs(diff) >= 0.5 ? `${num(Math.abs(diff))}° ${diff > 0 ? "warmer" : "colder"}` : "as usual";
       }
       if (t.km > 0) from = `Temperature and rain from ${esc(t.n)}, ${num(t.km)} km away.`;
-      stats.push(stat("temp", "k-temp", "Low…high", big, sub, "Climate history", "The latest day's low and high; below, how the week's mean compared with the usual"));
+      let label = "Low…high";
+      if (t.h?.length && today) { // the hourly line: the temperature now and today's low so far
+        const todays = t.h.slice((days.length - 1) * 24).filter((v) => v != null);
+        const nowT = d.now?.t ?? latest(t.h)?.[1];
+        if (nowT != null) {
+          label = "Now";
+          big = `${num(nowT, 1)}°`;
+          if (todays.length) sub = `low ${num(Math.min(...todays))}° today`;
+        }
+      }
+      stats.push(stat("temp", "k-temp", label, big, sub, "Climate history", "The latest day's low and high; below, how the week's mean compared with the usual"));
       if (t.r) {
         const week = t.r.slice(1), got = week.filter((v) => v != null);
         const total = got.reduce((s, v) => s + v, 0);
