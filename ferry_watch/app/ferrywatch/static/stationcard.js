@@ -163,11 +163,25 @@
     return `<svg class="sc-graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${grid}${out}</svg>`;
   }
 
-  function html(d) {
+  // What a station measures right now (the card's "live" side): the wind, the waves, the sea.
+  const liveKind = (n) => (n?.ws != null ? "wind" : n?.wave != null || n?.sea != null ? "sea" : null);
+
+  /* One card for every station on the map (ben, Dec 2026: the same boxes, graphs and links
+     everywhere): the boxes first, the wind, waves, temperature, snow and rain where there
+     are any; under them the past 24 hours of the wind (or waves) and the week of temperature,
+     snow and rain, a tab each. A box that has a big view of its own opens it (marked ›);
+     the wind's and the waves' boxes show their 24 hours. tab: "live" or "week". */
+  function html(d, tab = "week") {
     const days = d.snow?.days || d.temp?.days || [];
     const last = days[days.length - 1];
     const today = Boolean(d.live); // the week up to today (else a past week from the time bar)
     const stats = [];
+    const n = today ? d.now : null, live = liveKind(n);
+    if (n?.ws != null) {
+      stats.push(stat("live", "k-wind", n.wd != null ? `Wind, ${DIRS[Math.round(n.wd / 45) % 8]}` : "Wind", `${num(n.ws, 1)} m/s`,
+        n.wg != null ? `gusts ${num(n.wg, 1)}` : "", ""));
+    }
+    if (n?.wave != null) stats.push(stat("live", "k-wave", "Waves", `${num(n.wave, 1)} m`, "wave height", ""));
     if (d.snow) {
       const got = latest(d.snow.cm);
       let big = "–", sub = "no reading", label = "Snow";
@@ -179,7 +193,7 @@
         // where there is room, so the comparison below still fits
         if (i < days.length - 1) label = `Snow, ${utc(days[i]).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })}`;
       }
-      stats.push(stat("snow", "k-snow", label, big, sub, "Snow history"));
+      stats.push(stat("snow", "k-snow", label, big, sub, "snow history"));
     }
     const t = d.temp;
     let from = "";
@@ -206,61 +220,94 @@
           if (todays.length) sub = `low ${num(Math.min(...todays))}° today`;
         }
       }
-      stats.push(stat("temp", "k-temp", label, big, sub, "Climate history", "The latest day's low and high; below, how the week's mean compared with the usual"));
+      stats.push(stat("temp", "k-temp", label, big, sub, "climate history", "The latest day's low and high; below, how the week's mean compared with the usual"));
       if (t.r) {
         const week = t.r.slice(1), got = week.filter((v) => v != null);
         const total = got.reduce((s, v) => s + v, 0);
         const big2 = got.length ? `${num(total, total < 10 ? 1 : 0)} mm` : "–";
         const sub2 = got.length < week.length ? `${got.length} of 7 days`
           : t.ru != null ? `usual ${num(t.ru, t.ru < 10 ? 1 : 0)}` : "7 days";
-        stats.push(stat("rain", "k-rain", "Rain, 7 d", big2, sub2, "Climate history"));
+        stats.push(stat("rain", "k-rain", "Rain, 7 d", big2, sub2, "climate history"));
       }
+    } else if (n?.t != null) {
+      // No thermometer with a history near: the temperature now, still opening the climate view
+      stats.push(stat("temp", "k-temp", "Air", `${num(n.t, 1)}°`, "now", "climate history"));
     }
-    let now = "";
-    if (d.now && today) {
-      const n = d.now, bits = [];
-      if (n.t != null) bits.push(`<strong>${num(n.t, 1)} °C</strong>`);
-      if (n.ws != null) bits.push(`wind ${num(n.ws)}${n.wg != null ? ` (${num(n.wg)})` : ""} m/s${n.wd != null ? ` ${DIRS[Math.round(n.wd / 45) % 8]}` : ""}`);
-      if (n.sea != null) bits.push(`sea ${num(n.sea, 1)} °C`);
-      const at = new Date(n.ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-      if (bits.length) now = `<div class="sc-now"><span>Now</span> ${bits.join(" · ")} <small>${at}</small></div>`;
-    }
+    if (n?.sea != null && stats.length < 4) stats.push(stat("live", "k-sea", "Sea", `${num(n.sea, 1)}°`, "water", ""));
+    const notes = [];
+    if (n && n.name && n.name !== d.n && n.m > 0) notes.push(`Now from ${esc(n.name)}, ${num(n.m / 1000, 1)} km away.`);
+    if (n?.sea_from && n.sea_from !== (n.name || d.n)) notes.push(`Sea from ${esc(n.sea_from)}.`);
     const first = days[0], span = first && last
       ? `${utc(first).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} – ${utc(last).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: today ? undefined : "numeric", timeZone: "UTC" })}`
       : "";
     const src = SRC[d.src] || d.src || "";
     const go = d.snow ? "snow" : "temp";
-    const note = from || (!d.temp && d.snow ? "This station measures snow only." : "");
-    return `<div class="sc">
-      <div class="sc-head"><strong>${esc(d.n)}</strong><small>${esc(src)}${span ? ` · ${span}` : ""}</small></div>
-      <div class="sc-stats" style="--n:${stats.length}">${stats.join("")}</div>
-      ${days.length ? `<button type="button" class="sc-row sc-graphbtn" data-go="${go}" title="Open the ${go === "snow" ? "snow" : "climate"} history">${graph(days, d.snow, t, today)}</button>` : ""}
-      ${now}${note ? `<p class="sc-note">${note}</p>` : ""}
+    if (from) notes.push(from);
+    if (!d.temp && d.snow && !n) notes.push("This station measures snow only.");
+    const when = n?.ts ? `updated ${new Date(n.ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : span;
+    const week = days.length
+      ? `<button type="button" class="sc-row sc-graphbtn" data-go="${go}" title="Open the ${go === "snow" ? "snow" : "climate"} history">${graph(days, d.snow, t, today)}</button>` : "";
+    const both = live && week;
+    const shown = !live ? "week" : !week ? "live" : tab;
+    const tabs = both ? `<div class="sc-tabs" role="tablist">
+        <button type="button" class="sc-tab" data-tab="live" aria-selected="${shown === "live"}">${live === "wind" ? "Wind" : n.wave != null ? "Waves" : "Sea"}, 24 h</button>
+        <button type="button" class="sc-tab" data-tab="week" aria-selected="${shown === "week"}">Week</button></div>` : "";
+    return `<div class="sc" data-tab="${shown}">
+      <div class="sc-head"><strong>${esc(d.n)}</strong><small>${esc(src)}${when ? ` · ${when}` : ""}</small></div>
+      <div class="sc-stats" style="--n:${stats.length === 4 ? 2 : Math.max(1, stats.length)}">${stats.join("")}</div>
+      ${tabs}
+      ${live ? `<div class="sc-pane sc-live"><span class="sc-loading sc-sub"><i></i>Loading the past 24 hours…</span></div>` : ""}
+      ${week ? `<div class="sc-pane sc-week">${week}</div>` : ""}
+      ${notes.length ? `<p class="sc-note">${notes.join(" ")}</p>` : ""}
     </div>`;
   }
 
   // A key figure over the graph; its swatch is the graph's colour for it.
+  // opens: the big view it opens ("" for the wind's, waves' and sea's: their 24 hours).
   function stat(go, key, label, big, sub, opens, hint = "") {
-    return `<button type="button" class="sc-row sc-stat" data-go="${go}" title="${hint ? `${hint}. ` : ""}Open the ${opens}">
-      <span class="sc-label"><i class="sc-key ${key}"></i>${label}</span><span class="sc-big">${big}</span>${sub ? `<span class="sc-sub">${sub}</span>` : ""}</button>`;
+    const title = opens ? `${hint ? `${hint}. ` : ""}Open the ${opens}` : "Show the past 24 hours";
+    return `<button type="button" class="sc-row sc-stat" data-go="${go}" title="${title}">
+      <span class="sc-label"><i class="sc-key ${key}"></i>${label}${opens ? '<span class="sc-more" aria-hidden="true">›</span>' : ""}</span><span class="sc-big">${big}</span>${sub ? `<span class="sc-sub">${sub}</span>` : ""}</button>`;
   }
 
   /* api(path): fetch JSON; map: the Leaflet map; day(): the time bar's day as an ISO date,
      or null for today; openSnow(key) / openClimate(key): the big views. */
-  function create({ api, map, day = () => null, openSnow, openClimate }) {
+  function create({ api, map, day = () => null, openSnow, openClimate, liveGraph = null }) {
     let popup = null, asked = 0;
+    const liveKept = new Map(); // station id -> [ms, points]
+    let lastTab = "live"; // the tab chosen last, for the next card (wherever it was opened from)
     // Cards seen in the last few minutes open at once when tapped again.
     const kept = new Map(); // "key|date" -> [ms, card]
     const KEEP_MS = 5 * 60 * 1000;
 
-    async function show(key, latlng = null, name = "") {
+    // The past 24 hours of the wind (or waves, or sea) into the card's live tab.
+    async function fillLive(content, n) {
+      const box = content.querySelector(".sc-live");
+      if (!box || box.dataset.done) return;
+      box.dataset.done = "1";
+      let pts = liveKept.get(n.id);
+      if (!pts || Date.now() - pts[0] > 10 * 60000) {
+        try {
+          pts = [Date.now(), (await api(`api/stations/${n.id}/history`)).points];
+          liveKept.set(n.id, pts);
+          if (liveKept.size > 20) liveKept.delete(liveKept.keys().next().value);
+        } catch {
+          box.innerHTML = '<span class="sc-sub">The past 24 hours are not available just now.</span>';
+          return;
+        }
+      }
+      box.innerHTML = liveGraph ? liveGraph(pts[1], liveKind(n)) : "";
+      if (popup && map.hasLayer(popup)) popup.update();
+    }
+
+    async function show(key, latlng = null, name = "", { tab = lastTab } = {}) {
       const mine = ++asked;
       const date = day();
       const ck = `${key}|${date || ""}`;
       const hit = kept.get(ck);
       if (latlng && !(hit && Date.now() - hit[0] < KEEP_MS)) {
         popup?.remove();
-        popup = L.popup({ className: "wx-popup station-card", maxWidth: 320, minWidth: 260, autoPanPadding: [16, 60] })
+        popup = L.popup({ className: "wx-popup station-card", maxWidth: 320, minWidth: 260, autoPanPaddingTopLeft: [12, 100], autoPanPaddingBottomRight: [76, 150] })
           .setLatLng(latlng).setContent(`<div class="sc sc-wait">${name ? `<strong>${esc(name)}</strong>` : ""}<span class="sc-loading"><i></i>Loading the week…</span></div>`).openOn(map);
       }
       let d;
@@ -280,16 +327,29 @@
       if (mine !== asked) return;
       d.date = date;
       const content = document.createElement("div");
-      content.innerHTML = html(d);
+      content.innerHTML = html(d, tab);
+      const card = content.firstElementChild;
+      const setTab = (t) => {
+        if (!content.querySelector(`.sc-${t}`)) return;
+        card.dataset.tab = t;
+        lastTab = t;
+        for (const b of content.querySelectorAll(".sc-tab")) b.setAttribute("aria-selected", String(b.dataset.tab === t));
+        if (t === "live") fillLive(content, d.now);
+        popup?.update();
+      };
       content.addEventListener("click", (ev) => {
+        const tb = ev.target.closest(".sc-tab");
+        if (tb) { setTab(tb.dataset.tab); return; }
         const b = ev.target.closest(".sc-row");
         if (!b) return;
+        if (b.dataset.go === "live") { setTab("live"); return; }
         map.closePopup(popup);
         if (b.dataset.go === "snow") openSnow(d.snow?.k || key);
         else openClimate(d.temp?.k || key);
       });
+      if (card.dataset.tab === "live") fillLive(content, d.now);
       if (!popup || !map.hasLayer(popup)) {
-        popup = L.popup({ className: "wx-popup station-card", maxWidth: 320, minWidth: 260, autoPanPadding: [16, 60] })
+        popup = L.popup({ className: "wx-popup station-card", maxWidth: 320, minWidth: 260, autoPanPaddingTopLeft: [12, 100], autoPanPaddingBottomRight: [76, 150] })
           .setLatLng([d.lat, d.lon]).openOn(map);
       }
       popup.setLatLng([d.lat, d.lon]).setContent(content);
