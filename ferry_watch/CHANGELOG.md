@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.84.3
+
+- **The snow, climate and weather fields follow a pinch zoom.** They used to stay put
+  while two fingers zoomed the map and only jumped into place on letting go; now they
+  grow and shrink with the map, and are drawn sharp again when the fingers lift.
+
 ## 0.84.2
 
 - **Slower time-lapse in the history panel.** The speed is now a list to pick from, and
