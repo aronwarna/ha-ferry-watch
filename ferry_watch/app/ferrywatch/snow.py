@@ -58,6 +58,10 @@ SMHI = "https://opendata-download-metobs.smhi.se/api/version/1.0/parameter/8"
 SMHI_BOX = (55.0, 10.5, 69.1, 24.5)  # south, west, north, east: all of Sweden
 SMHI_CELL = (0.2, 0.4)  # degrees (~22 km): one station per patch this size; 0.77 had 0.45 x 0.9
 SMHI_DONOR_KM = 5.0
+# FMI: a station's record carried further back by closed FMI stations this close that
+# measured before it began (ben, Dec 2026: Tapiola only from 2013), nearest first
+FMI_JOIN_KM = 10.0
+FMI_JOIN_MIN_DAYS = 365  # a closed station must add at least this much older history
 SMHI_MIN_YEARS = 10  # a patch's station must have this much history, with its donors
 FROST = "https://frost.met.no"
 FROST_ELEMENT = "surface_snow_thickness"
@@ -1008,6 +1012,44 @@ class SnowHistory:
         rows.sort(key=lambda r: r["n"])
         return {"stations": rows, "progress": self.progress(), "attribution": ATTRIBUTION}
 
+    def joined(self, key: str) -> tuple[array, list[dict[str, Any]]]:
+        """An FMI station's days, carried back before its first reading by closed FMI
+        stations within FMI_JOIN_KM that measured earlier (nearest first, each only before
+        the days already had): (the days, [{k, n, km, y0, y1}] of the stations used)."""
+        own = self.series(key)
+        meta = self.cat.get(key) or {}
+        if meta.get("src") != "fmi" or "first" not in meta:
+            return own, []
+        here = (meta["lat"], meta["lon"])
+        near = []
+        for m in self.cat.values():
+            if m is meta or m.get("src") != "fmi" or "first" not in m:
+                continue
+            if m["first"] > meta["first"] - FMI_JOIN_MIN_DAYS:
+                continue  # nothing much older
+            km = _km(here, (m["lat"], m["lon"]))
+            if km <= FMI_JOIN_KM:
+                near.append((km, m))
+        if not near:
+            return own, []
+        arr = array("h", own)
+        earliest = meta["first"]
+        used = []
+        for km, m in sorted(near, key=lambda p: p[0]):
+            if m["first"] > earliest - FMI_JOIN_MIN_DAYS:
+                continue
+            other = self.series(m["k"])
+            got = 0
+            for i in range(m["first"], min(earliest, len(other))):
+                if other[i] != MISSING and arr[i] == MISSING:
+                    arr[i] = other[i]
+                    got += 1
+            if got:
+                used.append({"k": m["k"], "n": m["n"], "km": round(km, 1),
+                             "y0": season_of(day_of(m["first"])), "y1": season_of(day_of(min(m["last"], earliest - 1)))})
+                earliest = m["first"]
+        return arr, used
+
     def station(self, key: str) -> dict[str, Any] | None:
         meta = self.cat.get(key)
         if not meta or "first" not in meta:
@@ -1022,7 +1064,11 @@ class SnowHistory:
             self._reports.move_to_end(key)
             return got[2]
         info = {"k": key, "n": meta["n"], "lat": meta["lat"], "lon": meta["lon"], "src": meta["src"]}
-        out = report(info, self.series(key), today)
+        arr, used = self.joined(key)
+        if used:
+            info["joined"] = used
+            info["own0"] = season_of(day_of(meta["first"]))
+        out = report(info, arr, today)
         self._reports[key] = (mtime, today.isoformat(), out)
         while len(self._reports) > 3:
             self._reports.popitem(last=False)

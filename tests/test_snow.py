@@ -371,3 +371,23 @@ def test_map_holds_the_last_reading_while_today_is_not_in(tmp_path):
     assert run["info"]["latest"] == {"fmi": "2026-11-30", "smhi": "2026-12-01"}
     past = s.map_run(end=date(2026, 11, 20))
     assert all(row[2] == 0 for frame in past["values"].values() for row in frame)  # only the newest days
+
+
+def test_closed_station_nearby_carries_a_short_record_back(tmp_path):
+    """Tapiola measured only from 2013: a closed FMI station a few km away that measured
+    before fills its earlier winters (only before its own first reading), and says so."""
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=lambda: date(2026, 2, 12))
+    d = snow.day_index
+    new = {d(date(2014, 1, 1)) + k: 20 for k in range(60)} | {d(date(2026, 2, 1)) + k: 30 for k in range(10)}
+    old = {d(date(1990, 1, 1)) + k: 40 for k in range(60)} | {d(date(2014, 1, 1)): 99}
+    far = {d(date(1970, 1, 1)) + k: 50 for k in range(60)}
+    s.feed_fmi({874863: ("Espoo Tapiola", 60.18, 24.79), 1: ("Espoo Old", 60.19, 24.83), 2: ("Far away", 61.0, 25.5)},
+               {874863: new, 1: old, 2: far})
+    arr, used = s.joined("fi874863")
+    assert arr[d(date(1990, 1, 10))] == 40 and arr[d(date(1970, 1, 10))] == snow.MISSING  # the far one isn't used
+    assert arr[d(date(2014, 1, 1))] == 20  # its own readings win
+    assert [u["n"] for u in used] == ["Espoo Old"] and used[0]["y0"] == 1989 and used[0]["km"] < 5
+    rep = s.station("fi874863")
+    assert rep["station"]["joined"][0]["k"] == "fi1" and rep["station"]["own0"] == 2013
+    assert rep["seasons"][0]["y"] == 1989
+    assert "joined" not in s.station("fi1")["station"]  # the closed one is shown as it was
