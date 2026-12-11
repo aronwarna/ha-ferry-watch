@@ -3506,10 +3506,11 @@
     passagesShown = PAGE;
     renderStats();
   });
-  $("stats-chart").addEventListener("mousemove", (ev) => {
+  $("stats-chart").addEventListener("pointermove", (ev) => {
     const tip = $("stats-tip");
-    const bar = barAt(ev.target);
-    if (!bar || !matchMedia("(pointer: fine)").matches) { tip.hidden = true; return; }
+    // (a finger: the bar under it, as the mouse's; the target stays where the touch began)
+    const bar = barAt(ev.pointerType === "mouse" ? ev.target : document.elementFromPoint(ev.clientX, ev.clientY));
+    if (!bar) { tip.hidden = true; return; }
     tip.innerHTML = `<strong>${esc(bar.name)}</strong>${bar.lines.map((l) => `<span>${esc(l)}</span>`).join("")}`;
     tip.hidden = false;
     const wrap = $("stats-chart").parentElement.getBoundingClientRect();
@@ -3517,7 +3518,7 @@
     tip.style.left = `${Math.min(wrap.width - tip.offsetWidth - 4, Math.max(4, x + 12))}px`;
     tip.style.top = `${Math.max(4, y - tip.offsetHeight - 10)}px`;
   });
-  $("stats-chart").addEventListener("mouseleave", () => { $("stats-tip").hidden = true; });
+  $("stats-chart").addEventListener("pointerleave", () => { $("stats-tip").hidden = true; });
   let chartW = 0;
   new ResizeObserver(() => {
     const w = $("stats-chart").clientWidth;
@@ -6951,7 +6952,11 @@
     }
     out += `<text x="${f1(x(t1))}" y="${H - 2}" class="g-day g-last">Now</text>`;
     const label = kind === "wind" ? "Wind and gusts" : i === 1 ? "Wave height" : "Sea temperature";
-    return `<svg class="sc-graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${label} over the past 24 hours">${out}</svg>`;
+    // What a finger or the mouse over the graph reads out (chartzoom.js), at each reading.
+    const scrub = pts.map((p) => [+f1(x(p[0])), [clock(p[0]),
+      kind === "wind" ? [p[1] != null ? `wind ${p[1].toFixed(1)} m/s` : "", p[2] != null ? `gusts ${p[2].toFixed(1)}` : ""].filter(Boolean).join(", ")
+        : i === 1 ? `waves ${p[1].toFixed(1)} m${p[2] != null ? ` · sea ${p[2].toFixed(1)}°` : ""}` : `sea ${p[2].toFixed(1)}°`].join(" · ")]);
+    return `<svg class="sc-graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${label} over the past 24 hours" data-scrub="${esc(JSON.stringify(scrub))}">${out}</svg>`;
   }
 
   document.addEventListener("visibilitychange", () => {
