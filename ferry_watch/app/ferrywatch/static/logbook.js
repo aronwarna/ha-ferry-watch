@@ -55,7 +55,13 @@
       const d = timed.filter((p) => p[4] != null).map((p) => `${x(p[2]).toFixed(1)},${(4 + (p[4] / deep) * (H - 8)).toFixed(1)}`).join(" ");
       depth = `<polyline class="lb-depth" points="${d}"/>`;
     }
-    return `<svg class="lb-profile" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">`
+    // what a finger or the mouse over it reads out (chartzoom.js): about 300 points along it
+    const every = Math.max(1, Math.ceil(timed.length / 300));
+    const hm = (t) => new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const scrub = timed.filter((_, i) => i % every === 0).map((p) => [+x(p[2]).toFixed(1),
+      [hm(p[2]), p[3] != null ? `${p[3].toFixed(1)} kn` : "", p[4] != null ? `depth ${p[4].toFixed(1)} m` : ""].filter(Boolean).join(" · ")]);
+    const data = JSON.stringify(scrub).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    return `<svg class="lb-profile" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true" data-scrub="${data}">`
       + `<polygon class="lb-speed" points="0,${H} ${sp} ${W},${H}"/>${depth}</svg>`
       + `<div class="lb-profile-key small muted"><span><i class="lb-key-speed"></i>Speed (top ${top.toFixed(1)} kn)</span>`
       + (deep ? `<span><i class="lb-key-depth"></i>Depth (down to ${deep.toFixed(1)} m)</span>` : "") + "</div>";

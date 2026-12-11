@@ -59,6 +59,99 @@
   // (a press on it shouldn't start the graph's own pointer handling either)
   document.addEventListener("pointerdown", (ev) => { if (ev.target.closest?.(".cz-open")) ev.stopPropagation(); }, true);
 
+  // --- the value under the finger or the mouse ---------------------------------------------
+  // A graph with data-scrub (JSON [[x in its viewBox, text], ...]) shows the nearest point's
+  // text and a line down the graph where a finger or the mouse is. (The snow, climate and
+  // stats graphs have their own readouts, which the large view passes on; see below.)
+
+  let tipEl = null;
+  function tip() {
+    if (!tipEl) {
+      tipEl = document.createElement("div");
+      tipEl.className = "cz-tip";
+      tipEl.hidden = true;
+      document.body.append(tipEl);
+    }
+    return tipEl;
+  }
+  function showTip(html, cx, cy) {
+    const t = tip();
+    t.innerHTML = html;
+    t.hidden = false;
+    const w = t.offsetWidth, h = t.offsetHeight;
+    t.style.left = `${Math.max(4, Math.min(innerWidth - w - 4, cx - w / 2))}px`;
+    t.style.top = `${cy - h - 18 > 4 ? cy - h - 18 : cy + 22}px`; // above the finger, else under it
+  }
+  function hideTip() {
+    if (tipEl) tipEl.hidden = true;
+    document.querySelectorAll(".cz-cross").forEach((l) => l.setAttribute("visibility", "hidden"));
+  }
+  const scrubOf = (svg) => {
+    if (svg._scrub?.src !== svg.dataset.scrub) {
+      try { svg._scrub = { src: svg.dataset.scrub, pts: JSON.parse(svg.dataset.scrub) }; } catch { svg._scrub = { src: svg.dataset.scrub, pts: [] }; }
+    }
+    return svg._scrub.pts;
+  };
+  // fx: 0..1 across the graph; returns the point's text, and draws the line at it
+  function scrubAt(svg, fx) {
+    const pts = scrubOf(svg), vb = svg.viewBox.baseVal;
+    if (!pts.length || !vb?.width) return null;
+    const vx = vb.x + fx * vb.width;
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(p[0] - vx) < Math.abs(best[0] - vx)) best = p;
+    let line = svg.querySelector(":scope > .cz-cross");
+    if (!line) {
+      line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      line.setAttribute("class", "cz-cross");
+      svg.append(line);
+    }
+    line.setAttribute("x1", best[0]);
+    line.setAttribute("x2", best[0]);
+    line.setAttribute("y1", vb.y);
+    line.setAttribute("y2", vb.y + vb.height);
+    line.setAttribute("visibility", "visible");
+    return best[1];
+  }
+  const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const fmt = (text) => {
+    const [head, ...rest] = String(text).split(" · ");
+    return `<strong>${esc(head)}</strong>${rest.length ? `<span>${esc(rest.join(" · "))}</span>` : ""}`;
+  };
+  // A part of a graph with a <title> of its own (a day's square, a bar): its title.
+  function titled(ev) {
+    const under = ev.pointerType === "mouse" ? ev.target : document.elementFromPoint(ev.clientX, ev.clientY);
+    for (let n = under; n && n.ownerSVGElement; n = n.parentNode) {
+      const t = n.querySelector?.(":scope > title");
+      if (t?.textContent.trim()) return t.textContent.trim();
+    }
+    return null;
+  }
+  function scrubEvent(ev) {
+    if (ev.target.closest?.(".cz-view, .cz-open")) return;
+    const svg = ev.target.closest?.("svg[data-scrub]");
+    if (!svg) {
+      // (on a phone only: a mouse gets the browser's own title tooltip)
+      if (ev.pointerType !== "mouse" && ev.target.closest?.(".cz-wrap > svg")) {
+        const text = titled(ev);
+        if (text) showTip(fmt(text.replace(": ", " · ")), ev.clientX, ev.clientY);
+      }
+      return;
+    }
+    const r = svg.getBoundingClientRect();
+    const text = scrubAt(svg, (ev.clientX - r.left) / Math.max(1, r.width));
+    if (text) showTip(fmt(text), ev.clientX, r.top + 4 > ev.clientY - 40 ? ev.clientY : r.top + 4);
+  }
+  document.addEventListener("pointermove", scrubEvent);
+  document.addEventListener("pointerdown", (ev) => {
+    if (ev.target.closest?.("svg[data-scrub], .cz-wrap > svg")) scrubEvent(ev);
+    else if (!ev.target.closest?.(".cz-tip")) hideTip();
+  });
+  document.addEventListener("pointerout", (ev) => {
+    // the mouse leaving a graph hides it; a finger's readout stays until the next touch elsewhere
+    if (ev.pointerType === "mouse" && ev.target.closest?.("svg[data-scrub]") && !ev.relatedTarget?.closest?.("svg[data-scrub]")) hideTip();
+  });
+  addEventListener("scroll", hideTip, true);
+
   // --- what the graph is: its section's heading and description ---------------------------
 
   function caption(chart) {
@@ -115,9 +208,10 @@
         <button type="button" class="cz-turn" title="Turn the graph" aria-label="Turn the graph">⟳</button>
         <button type="button" class="cz-close" title="Close" aria-label="Close">✕</button>
       </div>
+      <div class="cz-read" hidden></div>
       <div class="cz-stage"><div class="cz-turnbox"><div class="cz-pan"></div></div></div>
       <div class="cz-keys"></div>
-      <div class="cz-hint small">Pinch or double-tap to zoom · drag to move</div>`;
+      <div class="cz-hint small">Move a finger along the graph for its values · pinch or double-tap to zoom</div>`;
     view.querySelector(".cz-title strong").textContent = title;
     view.querySelector(".cz-title small").textContent = sub;
     if (!sub) view.querySelector(".cz-title small").remove();
@@ -186,6 +280,57 @@
       pts.delete(ev.pointerId);
       start = pts.size ? { k, x, y, pts: new Map(pts) } : null;
     };
+
+    // The value under the finger or the mouse, in the large view too: from the copy's own
+    // data-scrub, or else from the graph it was copied from (its own readout, passed on).
+    const cross = document.createElement("div");
+    cross.className = "cz-vline";
+    cross.hidden = true;
+    pan.append(cross);
+    const where = (ev) => { // the pointer as fractions across and down the graph
+      const b = stage.getBoundingClientRect();
+      let dx = ev.clientX - (b.left + b.width / 2), dy = ev.clientY - (b.top + b.height / 2);
+      if (turned) [dx, dy] = [dy, -dx];
+      const w = parseFloat(pan.style.width), h = parseFloat(pan.style.height);
+      return [((dx - x) / k) / w + 0.5, ((dy - y) / k) / h + 0.5];
+    };
+    const tipBox = view.querySelector(".cz-read");
+    const read = (ev) => {
+      const [fx, fy] = where(ev);
+      if (fx < 0 || fx > 1 || fy < -0.05 || fy > 1.05) return;
+      let html = "";
+      if (pic.el.dataset?.scrub) {
+        const text = scrubAt(pic.el, fx);
+        if (text) html = fmt(text);
+      } else if (chart.isConnected) {
+        const r = chart.getBoundingClientRect();
+        const cx = r.left + fx * r.width, cy = r.top + fy * r.height;
+        view.style.pointerEvents = "none"; // to find what lies there under the view
+        const under = document.elementFromPoint(cx, cy);
+        view.style.pointerEvents = "";
+        const target = under && chart.contains(under) ? under : chart;
+        const init = { clientX: cx, clientY: cy, bubbles: true, pointerType: "mouse", pointerId: 99 };
+        target.dispatchEvent(new PointerEvent("pointermove", init));
+        target.dispatchEvent(new MouseEvent("mousemove", init));
+        for (let a = chart.parentElement, n = 0; a && n < 8 && !html; a = a.parentElement, n++) {
+          const t = a.querySelector(".snow-tip:not([hidden]), #stats-tip:not([hidden]), [class$='-tip']:not([hidden]):not(.cz-tip)");
+          if (t && t.textContent.trim()) html = t.innerHTML;
+        }
+        if (!html && under && chart.contains(under)) {
+          for (let n = under; n && n !== chart.parentNode && !html; n = n.parentNode) {
+            const t = n.querySelector?.(":scope > title");
+            if (t?.textContent.trim()) html = fmt(t.textContent.trim().replace(": ", " · "));
+          }
+        }
+      }
+      if (!html) return;
+      tipBox.innerHTML = html;
+      tipBox.hidden = false;
+      cross.hidden = Boolean(pic.el.dataset?.scrub); // (a data-scrub graph draws its own line)
+      cross.style.left = `${Math.max(0, Math.min(1, fx)) * 100}%`;
+    };
+    stage.addEventListener("pointermove", (ev) => { if (pts.size <= 1 && !(start && start.k > 1 && pts.size)) read(ev); });
+    stage.addEventListener("pointerdown", (ev) => read(ev));
     stage.addEventListener("pointerup", up);
     stage.addEventListener("pointercancel", up);
 
@@ -201,6 +346,8 @@
       removeEventListener("resize", onResize);
       removeEventListener("keydown", onKey);
       removeEventListener("popstate", onPop);
+      chart.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+      chart.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
       view?.remove();
       view = null;
       closeView = null;
