@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.85.2
+
+- **Snow records reach further back where a station has moved.** When an FMI snow station
+  started recently (Espoo Tapiola from 2013, for example) and a closed FMI station within
+  10 km measured snow for at least a year earlier, the older winters are carried into its
+  history and charts. Its own readings always win; the borrowed winters only fill the years
+  before it started. Under the station name a line says where its own readings start and
+  which closed station the older winters come from, how far away, and for which years, with
+  a link to that station's own record. FMI's open daily snow data starts in 1959.
+
 ## 0.85.1
 
 - **Graphs show their values under a finger or the mouse**, the same way everywhere: a line
