@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.85.1
+
+- **Graphs show their values under a finger or the mouse**, the same way everywhere: a line
+  down the graph and a small box with the time and values at that point. New on the station
+  card's 24 hours (wind and gusts, waves, sea) and week (each hour's temperature with the
+  day's snow and rain), the logbook's speed and depth profile, the stats bars on a phone,
+  and the passages-by-day squares on a phone. In the large view every graph reads out in a
+  bar above it as the finger moves, the snow and climate charts, stripes and bars included.
+  A finger moving sideways on a graph reads it; up and down still scrolls the page.
+
 ## 0.85.0
 
 - **Every graph opens large, the same way everywhere.** A small ⤢ button in the corner of

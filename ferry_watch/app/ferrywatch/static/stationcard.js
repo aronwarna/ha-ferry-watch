@@ -160,7 +160,28 @@
       const label = last && today ? "Today" : utc(iso).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" }).slice(0, 2);
       out += `<text x="${f1(xc(i))}" y="${H - 2}" class="g-day${last ? " g-last" : ""}">${label}</text>`;
     });
-    return `<svg class="sc-graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${grid}${out}</svg>`;
+    // What a finger or the mouse over the graph reads out (chartzoom.js): each hour of the
+    // line where there are hours, else each day, with that day's snow and rain.
+    const dayName = (i) => utc(days[i]).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+    const extras = (i) => [cm[i] != null ? `snow ${num(cm[i])} cm` : "", rain[i] != null ? `rain ${num(rain[i], rain[i] < 10 ? 1 : 0)} mm` : ""].filter(Boolean);
+    const scrub = [];
+    if (hours) {
+      const h0 = t.h0;
+      hours.forEach((v, k) => {
+        if (v == null) return;
+        const i = Math.min(n - 1, Math.floor(k / 24));
+        const clock = h0 ? new Date((h0 + k * 3600) * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "";
+        scrub.push([+(PAD_L + (k / 24) * cw).toFixed(1), [`${dayName(i)} ${clock}`, `${num(v, 1)}°`, ...extras(i)].join(" · ")]);
+      });
+    } else {
+      for (let i = 0; i < n; i++) {
+        const temp = hi[i] != null && lo[i] != null ? `${num(lo[i])}…${num(hi[i])}°` : t?.t?.[i] != null ? `${num(t.t[i], 1)}°` : "";
+        const bits = [temp, ...extras(i)].filter(Boolean);
+        if (bits.length) scrub.push([+xc(i).toFixed(1), [dayName(i), ...bits].join(" · ")]);
+      }
+    }
+    const data = scrub.length ? ` data-scrub="${esc(JSON.stringify(scrub))}"` : "";
+    return `<svg class="sc-graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true"${data}>${grid}${out}</svg>`;
   }
 
   // What a station measures right now (the card's "live" side): the wind, the waves, the sea.
