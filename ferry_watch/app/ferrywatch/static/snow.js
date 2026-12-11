@@ -944,6 +944,7 @@
       const years = report.seasons.length ? `${report.seasons[0].y}–${report.seasons[report.seasons.length - 1].y + 1}` : "";
       return `<div class="snow-pick">
           <button type="button" class="snow-pick-button" aria-haspopup="listbox"><strong>${esc(st.n)}</strong><span>${src(st.src)[0]} · ${years}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          ${st.joined?.length ? `<p class="snow-joined">Its own readings from ${st.own0}; before that ${st.joined.map((j) => `<button type="button" class="snow-joined-k" data-k="${esc(j.k)}">${esc(j.n)}</button> (${j.km} km away, ${j.y0}–${j.y1 + 1})`).join(", then ")}, a station that has since closed.</p>` : ""}
           <div class="snow-pick-list" hidden>
             <input type="search" placeholder="Find a station" aria-label="Find a station">
             <ul role="listbox"></ul>
@@ -984,6 +985,7 @@
         list.hidden = true;
         loadReport(li.dataset.k);
       });
+      wrap.querySelectorAll(".snow-joined-k").forEach((b) => b.addEventListener("click", () => loadReport(b.dataset.k)));
     }
 
     function hero() {

@@ -2123,3 +2123,7 @@ svg[data-scrub], .cz-wrap > svg, .cz-wrap > canvas { touch-action: pan-y; }
 .cz-read .snow-tip-sub, .cz-read small { color: #94a3b8; }
 .cz-vline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgba(255, 255, 255, 0.7); pointer-events: none; }
 .cz-pan { position: relative; }
+
+/* --- 0.85.2: a snow station's record carried back by a closed station nearby --- */
+.snow-joined { margin: 6px 4px 0; color: var(--wx-muted); font-size: 12.5px; line-height: 1.4; }
+.snow-joined-k { border: 0; padding: 0; background: none; color: #93c5fd; font: inherit; text-decoration: underline; cursor: pointer; }
