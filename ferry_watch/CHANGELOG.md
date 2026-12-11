@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.85.0
+
+- **Every graph opens large, the same way everywhere.** A small ⤢ button in the corner of
+  each graph (the station card's 24 hours and week, the snow and climate views' charts,
+  stripes, bars and maps, the stats and the logbook) opens it full screen, with its heading
+  and description above it. On a phone held upright a wide graph turns sideways to use the
+  whole screen (⟳ turns it back); pinch or double-tap zooms, a drag moves it, and ✕, Esc or
+  the phone's back button closes it. The graphs keep their own taps (a winter to compare, a
+  bar's details).
+
 ## 0.84.9
 
 - **One station card for every station.** A weather station, wave buoy, snow post or climate
