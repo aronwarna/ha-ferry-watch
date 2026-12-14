@@ -391,3 +391,28 @@ def test_closed_station_nearby_carries_a_short_record_back(tmp_path):
     assert rep["station"]["joined"][0]["k"] == "fi1" and rep["station"]["own0"] == 2013
     assert rep["seasons"][0]["y"] == 1989
     assert "joined" not in s.station("fi1")["station"]  # the closed one is shown as it was
+
+
+def test_usual_depth_is_made_once_per_winter_and_kept(tmp_path):
+    """The map's "against the usual" comes from finished winters only: today's reading
+    doesn't make it again (that made the map take 5-10 s on the NAS), older history coming
+    in does, and it is kept on disk for a restart."""
+    today = date(2026, 12, 10)
+    s = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=lambda: today)
+    s.cat["fi1"] = {"k": "fi1", "src": "fmi", "id": 1, "n": "Here", "lat": 60.2, "lon": 24.9}
+    days = {snow.day_index(date(y, 1, 1)) + k: 20 for y in range(2015, 2026) for k in range(-40, 120)}
+    days |= {snow.day_index(date(y, 7, 1)) + k: 0 for y in range(2014, 2026) for k in range(0, 123)}
+    days |= {snow.day_index(date(y, 5, 1)) + k: 0 for y in range(2015, 2026) for k in range(0, 61)}
+    s.put("fi1", days)
+    s._note("fi1", days)
+    first = s._median("fi1")
+    assert first[snow.dos_of(date(2026, 1, 15))] == 20
+    s.put("fi1", {snow.day_index(today): 7})  # today's reading
+    assert s._median("fi1") is first
+    s.map_run()
+    again = snow.SnowHistory(tmp_path, None, simsnow.fake_get, today=lambda: today)
+    assert (tmp_path / snow.MEDIANS_FILE).exists()
+    assert list(again._median("fi1")) == list(first)
+    assert again._medians_dirty is False  # read back, not made again
+    s.put("fi1", {snow.day_index(date(2016, 1, 15)) + k: 60 for k in range(-3, 4)} | {snow.day_index(date(y, 1, 15)): 60 for y in range(2016, 2026)})
+    assert s._median("fi1")[snow.dos_of(date(2026, 1, 15))] == 60  # older history changed it

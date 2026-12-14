@@ -6801,8 +6801,8 @@
     }
     for (const [id, mark] of stationMarks) {
       if (seen.has(id)) continue;
-      mark.remove();
-      mark.look.remove();
+      stationsLayer.removeLayer(mark);
+      stationsLayer.removeLayer(mark.look);
       stationMarks.delete(id);
     }
     if (!map.hasLayer(stationsLayer)) {
@@ -6830,8 +6830,11 @@
         mark.addTo(stationsLayer);
         mark.look.addTo(stationsLayer);
       } else if (!show && stationsLayer.hasLayer(mark) && !mark.isPopupOpen()) {
-        mark.remove();
-        mark.look.remove();
+        // Out of the group, not only off the map: a mark taken off with mark.remove() stays
+        // in the group, which then never put it back (stations gone for good after a zoom
+        // out and in, or a tap that zoomed the map).
+        stationsLayer.removeLayer(mark);
+        stationsLayer.removeLayer(mark.look);
       }
     }
   }
