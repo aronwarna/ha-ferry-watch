@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.85.3
+
+- **Weather stations no longer vanish after zooming out and back in.** Zoomed out, stations
+  too close together give way to their neighbours; those never came back when zooming in
+  again, so the coast's stations (and the snow depths shown on their markers, Helsinki
+  Kaisaniemi and Espoo Tapiola among them) were gone until the page was reloaded. This was
+  also why a station could disappear after tapping others: it could still be tapped but
+  not seen.
+- **The snow layer opens faster.** The usual depth for each day, which each station's
+  reading is held against, was worked out again for every station whenever that day's
+  readings came in, which took the map 5–10 s on the NAS. It only depends on past winters,
+  so it is now worked out once a winter (or when older history comes in) and kept on disk
+  between restarts.
+
 ## 0.85.2
 
 - **Snow records reach further back where a station has moved.** When an FMI snow station
