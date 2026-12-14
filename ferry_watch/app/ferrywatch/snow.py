@@ -27,11 +27,14 @@ every 6 hours.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import math
 import os
 import time
+import zlib
 from array import array
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
@@ -62,6 +65,7 @@ SMHI_DONOR_KM = 5.0
 # measured before it began (ben, Dec 2026: Tapiola only from 2013), nearest first
 FMI_JOIN_KM = 10.0
 FMI_JOIN_MIN_DAYS = 365  # a closed station must add at least this much older history
+MEDIANS_FILE = "medians.json"  # each station's usual depth by day, kept between restarts
 SMHI_MIN_YEARS = 10  # a patch's station must have this much history, with its donors
 FROST = "https://frost.met.no"
 FROST_ELEMENT = "surface_snow_thickness"
@@ -585,7 +589,8 @@ class SnowHistory:
         self.state: dict[str, Any] = self._load("state.json", {})
         self._kept: OrderedDict[str, tuple[float, array]] = OrderedDict()
         self._reports: OrderedDict[str, tuple[float, str, dict]] = OrderedDict()
-        self._medians: dict[str, tuple[str, array]] = {}
+        self._medians: dict[str, tuple[str, array]] | None = None  # loaded when first needed
+        self._medians_dirty = False
         self._change: tuple[str, dict] | None = None
         self.error: str | None = None
         self._fail = 0
@@ -1010,6 +1015,7 @@ class SnowHistory:
                     row["u"] = med[dos_of(day_of(m["cm_d"]))]
             rows.append(row)
         rows.sort(key=lambda r: r["n"])
+        self._save_medians()
         return {"stations": rows, "progress": self.progress(), "attribution": ATTRIBUTION}
 
     def joined(self, key: str) -> tuple[array, list[dict[str, Any]]]:
@@ -1075,21 +1081,29 @@ class SnowHistory:
         return out
 
     def _median(self, key: str) -> array | None:
-        """A station's usual depth by day of the winter (for the map's "against normal"),
-        worked out once a day."""
-        # Made again each day, and when this station's own file changed (not whenever any
-        # station's history grew: during the first downloads that remade all of them on
-        # every look at the map, which made the latest day slow).
+        """A station's usual depth by day of the winter (for the map's "against normal").
+        Only the finished winters count, so it is worked out again only when they change
+        (a new winter begins, or older history came in), not with each day's reading: on
+        the NAS remaking several hundred of them took the map 5-10 s (ben, Dec 2026). Kept
+        on disk too, so a restart doesn't make them all again."""
+        cur = season_of(self.today())
+        cut = 2 * max(0, day_index(date(cur, 7, 1)))
         try:
-            st = self._path(key).stat()
-            stamp = f"{self.today()}|{st.st_mtime_ns}|{st.st_size}"
+            with open(self._path(key), "rb") as f:
+                past = f.read(cut)
         except OSError:
-            stamp = f"{self.today()}|-"
+            past = b""
+        # (a short file is the same as one filled out with days not measured: writing today's
+        # reading fills the summer and autumn in between with those)
+        past += array("h", [MISSING]).tobytes() * ((cut - len(past)) // 2)
+        stamp = f"{cur}|{zlib.crc32(past):08x}"
+        if self._medians is None:
+            self._medians = self._load_medians()
         got = self._medians.get(key)
         if got and got[0] == stamp:
             return got[1]
-        arr = self.series(key)
-        cur = season_of(self.today())
+        arr = array("h")
+        arr.frombytes(past[: len(past) // 2 * 2])
         seasons = {}
         for y in range(season_of(day_of(self.cat.get(key, {}).get("first", 0))), cur):
             vals = season_values(arr, y, bridge=False)
@@ -1104,7 +1118,30 @@ class SnowHistory:
             if len(vals) >= 5:
                 med[d] = round(_pct(vals, 0.5))
         self._medians[key] = (stamp, med)
+        self._medians_dirty = True
         return med
+
+    def _load_medians(self) -> dict[str, tuple[str, array]]:
+        out: dict[str, tuple[str, array]] = {}
+        for key, (stamp, packed) in self._load(MEDIANS_FILE, {}).items():
+            try:
+                arr = array("h")
+                arr.frombytes(base64.b64decode(packed, validate=True))
+            except (TypeError, ValueError, binascii.Error):
+                continue
+            if len(arr) == 365:
+                out[key] = (stamp, arr)
+        return out
+
+    def _save_medians(self) -> None:
+        """The medians to disk, when some were made again (after a map run)."""
+        if not self._medians_dirty or self._medians is None:
+            return
+        self._medians_dirty = False
+        try:
+            self._save(MEDIANS_FILE, {k: [s, base64.b64encode(a.tobytes()).decode()] for k, (s, a) in self._medians.items() if k in self.cat})
+        except OSError as err:
+            _LOGGER.debug("Could not keep the snow medians: %s", err)
 
     def change(self) -> dict[str, Any]:
         """Snow over the decades, for the "Over the decades" maps: per station, for each
@@ -1214,6 +1251,7 @@ class SnowHistory:
             names.append(m["n"])
             rows.append(list(zip(vals, meds, ages)))
         values = {str(t): [[r[j][0], r[j][1], r[j][2]] for r in rows] for j, t in enumerate(times)}
+        self._save_medians()
         return {"times": times, "fields": ["cm", "normal", "age"], "points": points, "values": values,
                 "info": {"keys": keys, "names": names,
                          "latest": {src: days[j].isoformat() for src, j in latest.items()}}}
@@ -1289,6 +1327,7 @@ class SnowHistory:
             for c in cols:
                 row.extend(c[j])
             values.append(row)
+        self._save_medians()
         return {"fields": ["cm", "normal"], "points": points, "values": values, "info": {"keys": keys, "names": names}}
 
     def history_info(self, now: float) -> dict[str, Any]:
@@ -1308,7 +1347,7 @@ class SnowHistory:
                 "points": [[*p, *v] for p, v in zip(run["points"], run["values"][str(t)])], "info": run["info"]}
 
     def memory_bytes(self) -> int:
-        return sum(len(a) * 2 for _, a in self._kept.values()) + sum(len(a) * 2 for _, a in self._medians.values())
+        return sum(len(a) * 2 for _, a in self._kept.values()) + sum(len(a) * 2 for _, a in (self._medians or {}).values())
 
 
 def _abroad(ring: list[float]) -> bool:
