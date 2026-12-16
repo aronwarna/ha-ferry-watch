@@ -47,6 +47,10 @@ RETRY = 120
 TEMP_MAX_AGE = 1800  # a card's hourly temperatures are asked for again after this
 TEMP_KEEP = 40
 TEMP_SPAN = 167 * 3600  # FMI's longest observation request is 168 hours
+SERIES_HOURS = (24, 168, 720)  # the sea and wind view's spans: a day, a week, 30 days
+SERIES_MAX_AGE = 1200  # a span's hours are asked for again after this
+SERIES_KEEP = 30
+NEAR_KM = 120  # the furthest a wind station (or buoy) is offered for the other's graph
 TIMEOUT = 15
 MAX_BYTES = 4 * 1024 * 1024
 MERGE_M = 3000  # a buoy or mareograph this close to a weather station is shown on its marker
@@ -237,6 +241,8 @@ def build_stations(weather: tuple, wave: tuple | None = None, sea: tuple | None 
                 continue
             v = latest_values(s_fields, rows)
             entry = extras.setdefault(fmisid, {"id": fmisid, "name": name, "lat": round(lat, 5), "lon": round(lon, 5)})
+            if parsed is wave and any(field in v for _, field in keys):
+                entry["buoy"] = True  # its history is asked from the wave query
             for key, field in keys:
                 if field in v and key not in entry:
                     entry[key], entry[f"{key}_ts"] = round(v[field][0], 1), v[field][1]
@@ -250,6 +256,9 @@ def build_stations(weather: tuple, wave: tuple | None = None, sea: tuple | None 
                 if key in entry and key not in near:
                     near[key], near[f"{key}_ts"] = entry[key], entry[f"{key}_ts"]
             near["sea_from"] = entry["name"]
+            near.setdefault("sea_id", fmisid)
+            if entry.get("buoy"):
+                near.setdefault("sea_buoy", True)
         elif fmisid not in stations:
             entry["ts"] = max(entry.get("sea_ts", 0), entry.get("wave_ts", 0))
             stations[fmisid] = entry
@@ -269,6 +278,7 @@ class Stations:
         self._sea_history: dict[int, list[list[Any]]] = {}  # buoys and sea stations: [[time, wave, sea], ...]
         self.sea_history_fetched = 0.0
         self._temps: dict[tuple[int, int], tuple[float, list[float | None]]] = {}  # (fmisid, since) -> (at, hourly °C)
+        self._series: dict[tuple[str, int, int], tuple[float, dict[int, dict[str, float]]]] = {}
         self._lock = asyncio.Lock()
         self._history_lock = asyncio.Lock()
 
@@ -436,6 +446,121 @@ class Stations:
         if len(self._temps) >= TEMP_KEEP:
             self._temps.pop(min(self._temps, key=lambda k: self._temps[k][0]))
         self._temps[key] = (now, out)
+        return out
+
+    async def _hours(self, query: str, params: str, fmisid: int, since: int, now: float) -> dict[int, dict[str, float]] | None:
+        """One station's hourly values from FMI, from `since` to now: {hour: {field: value}},
+        asked in weeks (FMI's longest request); None when FMI can't be read. Kept a while."""
+        key = (query, fmisid, since)
+        got = self._series.get(key)
+        if got and now - got[0] < SERIES_MAX_AGE:
+            return got[1]
+        out: dict[int, dict[str, float]] = {}
+        start = since
+        while start < now:
+            end = min(now, start + TEMP_SPAN)
+            ask = {"service": "WFS", "version": "2.0.0", "request": "getFeature", "storedquery_id": query,
+                   "fmisid": fmisid, "parameters": params, "timestep": 60,
+                   "starttime": time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(start)),
+                   "endtime": time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(end))}
+            try:
+                text = await self.fetch(ask)
+                _, series, fields = await asyncio.to_thread(parse_multipoint, text, params)
+                del text
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, ET.ParseError) as err:
+                _LOGGER.info("Could not read station %s's hours from FMI: %s", fmisid, err)
+                return got[1] if got else None
+            rows = series.get(fmisid) or (next(iter(series.values()), []) if len(series) == 1 else [])
+            for ts, values in rows:
+                if ts % 3600 or not since <= ts <= now:
+                    continue
+                for field, v in zip(fields, values):
+                    if v is not None:
+                        out.setdefault(int(ts), {})[field] = round(v, 1)
+            start = end + 3600
+        if len(self._series) >= SERIES_KEEP:
+            self._series.pop(min(self._series, key=lambda k: self._series[k][0]))
+        self._series[key] = (now, out)
+        return out
+
+    def _nearest(self, st: dict[str, Any], want: str, count: int = 3) -> list[dict[str, Any]]:
+        """The stations nearest to st that measure `want` ("ws" or "wave"), within NEAR_KM."""
+        rows = []
+        for other in self.stations.values():
+            if other is st or want not in other:
+                continue
+            km = distance_m(st["lat"], st["lon"], other["lat"], other["lon"]) / 1000
+            if km <= NEAR_KM:
+                rows.append({"id": other["id"], "name": other["name"], "km": round(km, 1)})
+        return sorted(rows, key=lambda r: r["km"])[:count]
+
+    async def series(self, fmisid: int, hours: int = 168, wind_id: int | None = None) -> dict[str, Any] | None:
+        """The sea and wind view: a station's waves, sea temperature and wind, hour by hour
+        over the past `hours` (a day, a week or 30 days), from FMI's open data, which keeps
+        them for years (nothing is stored here). A buoy or sea station without wind gets the
+        wind of the nearest wind station (or wind_id, one of the three nearest) beside its
+        waves, and a wind station without waves the nearest buoy's (ben, Dec 2026). Arrays
+        are one value per hour from t0 (None where missing)."""
+        st = self.stations.get(fmisid)
+        if st is None:
+            return None
+        hours = min(SERIES_HOURS, key=lambda h: abs(h - hours))
+        now = time.time()
+        end = int(now // 3600 * 3600)
+        t0 = end - (hours - 1) * 3600
+        out: dict[str, Any] = {"id": fmisid, "name": st["name"], "lat": st["lat"], "lon": st["lon"],
+                               "t0": t0, "n": hours, "spans": list(SERIES_HOURS)}
+        arrays = {k: [None] * hours for k in ("wave", "sea", "ws", "wg", "wd")}
+
+        def put(got: dict[int, dict[str, float]] | None, pairs: tuple[tuple[str, str], ...]) -> bool:
+            if not got:
+                return False
+            any_value = False
+            for ts, vals in got.items():
+                k = (ts - t0) // 3600
+                if 0 <= k < hours:
+                    for name, field in pairs:
+                        if field in vals and arrays[name][k] is None:
+                            arrays[name][k] = vals[field]
+                            any_value = True
+            return any_value
+
+        def sea_source(s: dict[str, Any]) -> tuple[int, bool] | None:
+            if "ws" in s:  # a weather station: a buoy or mareograph merged into it, if any
+                return (s["sea_id"], bool(s.get("sea_buoy"))) if s.get("sea_id") else None
+            return (s["id"], bool(s.get("buoy"))) if ("wave" in s or "sea" in s) else None
+
+        async def sea_of(s: dict[str, Any], waves_only: bool = False) -> bool:
+            src = sea_source(s)
+            if not src:
+                return False
+            sid, buoy = src
+            if buoy:
+                got = await self._hours(WAVE_QUERY, WAVE_PARAMS, sid, t0, now)
+                return put(got, (("wave", "wavehs"),) if waves_only else (("wave", "wavehs"), ("sea", "twater")))
+            if waves_only:
+                return False
+            got = await self._hours(SEA_QUERY, SEA_PARAMS, sid, t0, now)
+            return put(got, (("sea", "tw_pt1h_avg"),))
+
+        wind_pairs = (("ws", "windspeedms"), ("wg", "windgust"), ("wd", "winddirection"))
+        ok = True
+        if "ws" in st:
+            ok = put(await self._hours(WEATHER_QUERY, HISTORY_PARAMS + ",winddirection", fmisid, t0, now), wind_pairs)
+            await sea_of(st)
+            if "wave" not in st:  # waves from the nearest buoy
+                near = self._nearest(st, "wave", 1)
+                if near and await sea_of(self.stations[near[0]["id"]], waves_only=True):
+                    out["waves"] = near[0]
+        else:
+            ok = await sea_of(st)
+            winds = self._nearest(st, "ws")
+            out["winds"] = winds
+            pick = next((w for w in winds if w["id"] == wind_id), winds[0] if winds else None)
+            if pick and put(await self._hours(WEATHER_QUERY, HISTORY_PARAMS + ",winddirection", pick["id"], t0, now), wind_pairs):
+                out["wind"] = pick
+        out.update(arrays)
+        out["ok"] = ok
         return out
 
     def memory_bytes(self) -> int:

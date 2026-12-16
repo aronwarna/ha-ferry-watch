@@ -390,6 +390,7 @@ class Web:
         r.add_get("/api/fairways", self.fairways)
         r.add_get("/api/stations", self.stations)
         r.add_get("/api/stations/{fmisid}/history", self.station_history)
+        r.add_get("/api/stations/{fmisid}/series", self.station_series)
         r.add_get("/api/harbours", self.harbours)
         r.add_get("/api/ashore", self.ashore)
         r.add_get("/api/reserves", self.reserves)
@@ -1528,6 +1529,19 @@ class Web:
         if points is None:
             raise web.HTTPNotFound()
         return web.json_response({"points": points})
+
+    async def station_series(self, request: web.Request) -> web.Response:
+        """The sea and wind view: hours=24|168|720, wind=<fmisid> (a buoy's wind station)."""
+        try:
+            fmisid = int(request.match_info["fmisid"])
+            hours = int(request.query.get("hours", "168"))
+            wind = int(request.query["wind"]) if request.query.get("wind") else None
+        except ValueError:
+            raise web.HTTPBadRequest(text="hours=24|168|720") from None
+        data = await self.fw.stations.series(fmisid, hours, wind)
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.json_response(data, dumps=lambda o: json.dumps(o, separators=(",", ":")))
 
     async def harbours(self, request: web.Request) -> web.Response:
         """Harbours in a box (bbox=west,south,east,north), or by name (q=..., near=lat,lon)."""
