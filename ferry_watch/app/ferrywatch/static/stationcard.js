@@ -191,7 +191,8 @@
      everywhere): the boxes first, the wind, waves, temperature, snow and rain where there
      are any; under them the past 24 hours of the wind (or waves) and the week of temperature,
      snow and rain, a tab each. A box that has a big view of its own opens it (marked ›);
-     the wind's and the waves' boxes show their 24 hours. tab: "live" or "week". */
+     the wind's, waves' and sea's boxes open them large, up to 30 days back, with the
+     nearest station's wind over a buoy's waves (seaview.js). tab: "live" or "week". */
   function html(d, tab = "week") {
     const days = d.snow?.days || d.temp?.days || [];
     const last = days[days.length - 1];
@@ -199,10 +200,10 @@
     const stats = [];
     const n = today ? d.now : null, live = liveKind(n);
     if (n?.ws != null) {
-      stats.push(stat("live", "k-wind", n.wd != null ? `Wind, ${DIRS[Math.round(n.wd / 45) % 8]}` : "Wind", `${num(n.ws, 1)} m/s`,
-        n.wg != null ? `gusts ${num(n.wg, 1)}` : "", ""));
+      stats.push(stat("sea", "k-wind", n.wd != null ? `Wind, ${DIRS[Math.round(n.wd / 45) % 8]}` : "Wind", `${num(n.ws, 1)} m/s`,
+        n.wg != null ? `gusts ${num(n.wg, 1)}` : "", "waves and wind"));
     }
-    if (n?.wave != null) stats.push(stat("live", "k-wave", "Waves", `${num(n.wave, 1)} m`, "wave height", ""));
+    if (n?.wave != null) stats.push(stat("sea", "k-wave", "Waves", `${num(n.wave, 1)} m`, "wave height", "waves and wind"));
     if (d.snow) {
       const got = latest(d.snow.cm);
       let big = "–", sub = "no reading", label = "Snow";
@@ -254,7 +255,7 @@
       // No thermometer with a history near: the temperature now, still opening the climate view
       stats.push(stat("temp", "k-temp", "Air", `${num(n.t, 1)}°`, "now", "climate history"));
     }
-    if (n?.sea != null && stats.length < 4) stats.push(stat("live", "k-sea", "Sea", `${num(n.sea, 1)}°`, "water", ""));
+    if (n?.sea != null && stats.length < 4) stats.push(stat("sea", "k-sea", "Sea", `${num(n.sea, 1)}°`, "water", "waves and wind"));
     const notes = [];
     if (n && n.name && n.name !== d.n && n.m > 0) notes.push(`Now from ${esc(n.name)}, ${num(n.m / 1000, 1)} km away.`);
     if (n?.sea_from && n.sea_from !== (n.name || d.n)) notes.push(`Sea from ${esc(n.sea_from)}.`);
@@ -293,7 +294,7 @@
 
   /* api(path): fetch JSON; map: the Leaflet map; day(): the time bar's day as an ISO date,
      or null for today; openSnow(key) / openClimate(key): the big views. */
-  function create({ api, map, day = () => null, openSnow, openClimate, liveGraph = null }) {
+  function create({ api, map, day = () => null, openSnow, openClimate, openSea = null, liveGraph = null }) {
     let popup = null, asked = 0;
     const liveKept = new Map(); // station id -> [ms, points]
     let lastTab = "live"; // the tab chosen last, for the next card (wherever it was opened from)
@@ -363,8 +364,10 @@
         if (tb) { setTab(tb.dataset.tab); return; }
         const b = ev.target.closest(".sc-row");
         if (!b) return;
-        if (b.dataset.go === "live") { setTab("live"); return; }
+        if (b.dataset.go === "live" || (b.dataset.go === "sea" && !openSea)) { setTab("live"); return; }
         map.closePopup(popup);
+        // the wind, waves and sea: days to weeks of them, large (seaview.js)
+        if (b.dataset.go === "sea") { openSea(d.now.id, d.now.name || d.n); return; }
         if (b.dataset.go === "snow") openSnow(d.snow?.k || key);
         else openClimate(d.temp?.k || key);
       });

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.85.4
+
+- **Waves and wind, large, up to 30 days back.** On a station card, the Waves, Sea and Wind
+  boxes (marked ›) now open a full-screen view of the past 24 hours, 7 days or 30 days,
+  hour by hour. The readings come from FMI when the view opens, since FMI keeps them for
+  years, so nothing more is stored on the NAS. A buoy's waves have the wind and gusts of
+  the nearest wind station drawn over them, on their own scale at the right. Below them
+  the wind's direction is shown hour by hour, then the sea temperature. You can turn each
+  line on or off, or take the wind from another of the three nearest stations. A wind
+  station's view has the nearest buoy's waves under its wind.
+- Above the graph: the highest waves with the wind at that hour, the average, the
+  strongest gust and how much the sea has warmed or cooled. Under it, when the waves
+  clearly follow the wind, how many hours behind they build (from how the two lines go
+  together over the span). A finger or the mouse on the graph reads out every value at that
+  hour, and ⤢ opens it sideways full screen like every other graph.
+
 ## 0.85.3
 
 - **Weather stations no longer vanish after zooming out and back in.** Zoomed out, stations
