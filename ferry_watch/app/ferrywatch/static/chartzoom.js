@@ -12,7 +12,7 @@
 
   // The graphs: SVG charts and the canvases of stripes and maps.
   const SELECTOR = [
-    "svg.snow-chart", "svg.snow-bars", "svg.sc-graph", "svg.sm-year", "svg.wx-rose", "svg.lb-profile",
+    "svg.snow-chart", "svg.snow-bars", "svg.sc-graph", "svg.sv-chart", "svg.sm-year", "svg.wx-rose", "svg.lb-profile",
     "#stats-chart > svg", ".time-strip > svg",
     "canvas.snow-stripes", "canvas.climate-stripes", "canvas.climate-grid", "canvas.snow-pic",
   ].join(",");

@@ -47,8 +47,9 @@ def _value(name: str, fmisid: int, base: float, lat: float, ts: float) -> float:
         return (210 + 40 * drift + phase * 3) % 360
     if name == "temperature":
         return 9.5 - (lat - 60) * 1.5 + 1.2 * math.sin(ts / 14000)
-    if name == "WaveHs":
-        return 0.6 + 0.4 * (drift + 1)
+    if name == "WaveHs":  # built by Kalbådagrund's wind, two hours later
+        ws = _value("windspeedms", 101022, 9.5, lat, ts - 7200)
+        return 0.15 + 0.011 * ws ** 2
     if name in ("TWATER", "TW_PT1H_AVG"):
         return 11.8 - (lat - 60) * 1.2
     return math.nan
@@ -65,6 +66,10 @@ def fake_multipoint(params: dict[str, Any], now: float | None = None) -> str:
         sites = SIM_STATIONS
     names, start, step = _params(params)
     now = now or time.time()
+    if params.get("fmisid"):  # one station asked by its id
+        sites = [s for s in sites if s[0] == int(params["fmisid"])]
+    if params.get("endtime"):
+        now = min(now, datetime.fromisoformat(str(params["endtime"]).replace("Z", "+00:00")).timestamp() + 1)
     first = start - start % step + step
     times = [t for t in range(int(first), int(now), step)]
     locations, points, rows, values = [], [], [], []

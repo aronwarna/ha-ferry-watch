@@ -230,3 +230,42 @@ def test_temp_hours_hourly_from_midnight_and_cached():
         raise ValueError("down")
 
     assert asyncio.run(Stations(None, fetch=broken).temp_hours(fmisid, since)) is None
+
+
+def test_waves_and_wind_view_reaches_back_weeks_with_the_nearest_wind():
+    """The sea and wind view (ben, Dec 2026): a buoy's waves hour by hour for up to 30 days
+    from FMI, asked a week at a time by its fmisid, with the nearest wind station's wind
+    (or another of the three nearest); a wind station gets the nearest buoy's waves."""
+    calls = []
+
+    async def fetch(params):
+        calls.append(dict(params))
+        return fake_multipoint(params)
+
+    async def run():
+        s = Stations(None, fetch)
+        await s.latest()
+        calls.clear()
+        d = await s.series(134221, 720)
+        assert d["n"] == 720 and len(d["wave"]) == 720 and len(d["ws"]) == 720
+        assert sum(v is not None for v in d["wave"]) > 600 and sum(v is not None for v in d["ws"]) > 600
+        assert d["t0"] % 3600 == 0 and d["t0"] + 719 * 3600 <= time.time()
+        assert d["wind"]["id"] == d["winds"][0]["id"] and len(d["winds"]) == 3
+        assert d["winds"] == sorted(d["winds"], key=lambda w: w["km"])
+        asked = [(c["storedquery_id"], c["fmisid"]) for c in calls]
+        assert asked.count((stations_mod.WAVE_QUERY, 134221)) == 5  # 30 days in weeks
+        assert all(c["fmisid"] in (134221, d["wind"]["id"]) for c in calls)
+        n = len(calls)
+        await s.series(134221, 720)
+        assert len(calls) == n  # kept a while
+        other = d["winds"][1]["id"]
+        d2 = await s.series(134221, 168, wind_id=other)
+        assert d2["n"] == 168 and d2["wind"]["id"] == other
+        windy = d["wind"]["id"]
+        d3 = await s.series(windy, 24)
+        assert d3["waves"]["id"] == 134221 and any(v is not None for v in d3["wave"]) and "winds" not in d3
+        assert all(v is None for v in d3["sea"])  # the buoy's sea temperature isn't the station's
+        assert await s.series(999999, 24) is None
+        assert (await s.series(134221, 100))["n"] == 168  # the nearest span
+
+    asyncio.run(run())

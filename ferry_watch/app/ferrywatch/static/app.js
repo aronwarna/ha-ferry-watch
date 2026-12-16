@@ -4191,12 +4191,16 @@
   }
   // A tap on a snow or climate station: a small card on the map with its week (snow,
   // temperature, rain, and the weather now), each row opening the big view.
+  // Waves and wind, large (seaview.js): a station card's Waves, Sea or Wind box opens it.
+  const seaView = FerrySeaView.create({ api });
+  window.ferrySea = seaView;
   const stationCard = FerryStationCard.create({
     api,
     map,
     day: () => (overlays.time ? new Date(overlays.time * 1000).toISOString().slice(0, 10) : null),
     openSnow: (k) => snowView.open(k),
     openClimate: (k) => climateView.open(k),
+    openSea: (id, name) => seaView.open(id, name),
     liveGraph: (points, kind) => stationGraph(points, kind), // a weather station's or buoy's 24 hours
   });
   // A snow station where a weather station's marker already stands: its depth goes on that

@@ -2127,3 +2127,39 @@ svg[data-scrub], .cz-wrap > svg, .cz-wrap > canvas { touch-action: pan-y; }
 /* --- 0.85.2: a snow station's record carried back by a closed station nearby --- */
 .snow-joined { margin: 6px 4px 0; color: var(--wx-muted); font-size: 12.5px; line-height: 1.4; }
 .snow-joined-k { border: 0; padding: 0; background: none; color: #93c5fd; font: inherit; text-decoration: underline; cursor: pointer; }
+
+/* 0.85.4: waves and wind, large (seaview.js) */
+.sea-view .snow-title h2 span[aria-hidden] { color: #5eead4; }
+.sv-card { display: grid; gap: 10px; }
+.sv-card.loading { opacity: 0.55; transition: opacity 0.2s; }
+.sv-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.sv-stats .sc-stat { padding: 8px 10px; border-radius: 12px; background: rgba(148, 163, 184, 0.08); display: grid; gap: 2px; }
+.sv-stats .sc-label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.sv-stats .sc-big { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sv-stats .sc-sub { font-size: 12px; color: var(--muted); }
+.sv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sv-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 11px; border-radius: 999px;
+  border: 1px solid var(--border); background: rgba(15, 23, 42, 0.5); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.sv-chip[aria-pressed="false"] { opacity: 0.5; }
+.sv-chip[aria-pressed="false"] .sc-key { background: transparent; border-top: 2px dashed currentColor; height: 0; }
+.sv-chip .sc-key { width: 14px; display: inline-block; border-radius: 2px; }
+.sv-chart { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; --wx-muted: #94a3b8; }
+.sv-chart .g-ax, .sv-chart .g-day { font-size: 10.5px; }
+.sv-ax-wave { fill: #5eead4 !important; }
+.sv-ax-wind { fill: #7dd3fc !important; }
+.sv-ax-sea { fill: #fca5a5 !important; }
+.sv-midnight { stroke: rgba(255, 255, 255, 0.07); stroke-width: 1; }
+.sv-wave { fill: none; stroke: #5eead4; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.sv-wave-fill { fill: rgba(94, 234, 212, 0.13); stroke: none; }
+.sv-wave-d { fill: #5eead4; stroke: #0b1220; stroke-width: 1.5; }
+.sv-wave-t { fill: #5eead4; font: 700 11px system-ui, -apple-system, sans-serif; text-anchor: middle; }
+.sv-wind { fill: none; stroke: #7dd3fc; stroke-width: 1.6; stroke-linejoin: round; opacity: 0.95; }
+.sv-gust { fill: rgba(125, 211, 252, 0.16); stroke: none; }
+.sv-dir { fill: #7dd3fc; opacity: 0.85; }
+.sv-sea { fill: none; stroke: #fca5a5; stroke-width: 1.8; stroke-linejoin: round; }
+.sv-pick, .sv-note, .sv-credit { margin: 0; font-size: 12.5px; color: #cbd5e1; }
+.sv-note { padding: 8px 12px; border-radius: 10px; background: rgba(94, 234, 212, 0.09); color: #ccfbf1; }
+.sv-credit { color: var(--muted); font-size: 11.5px; }
+.sv-chart .sv-start { text-anchor: start; }
+.sv-chart .sv-end { text-anchor: end; }
+.sv-stats .sc-sub { white-space: normal; overflow: visible; text-overflow: clip; }

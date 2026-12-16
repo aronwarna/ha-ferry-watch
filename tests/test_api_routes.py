@@ -68,6 +68,10 @@ def test_stations_and_history(tmp_path):
         assert len(hist["points"]) >= 24 and len(hist["points"][0]) == 3
         assert (await client.get("/api/stations/1/history")).status == 404
         assert (await client.get("/api/stations/x/history")).status == 404
+        sea = await (await client.get("/api/stations/134221/series?hours=24")).json()
+        assert sea["n"] == 24 and len(sea["wave"]) == 24 and sea["wind"]["km"] > 0
+        assert (await client.get("/api/stations/134221/series?hours=x")).status == 400
+        assert (await client.get("/api/stations/1/series")).status == 404
 
     run_with_client(tmp_path, body)
 
