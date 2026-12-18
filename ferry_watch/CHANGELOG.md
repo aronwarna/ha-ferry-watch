@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.85.9
+
+- **A tap on the snow field tells the depth there.** Away from the stations a tap used to
+  give nothing. It now says how much snow there is about there (worked out from the
+  stations around, as the colours are), or "No snow here", with the nearest station's
+  reading, its distance and a link to open its winters. With *Against the usual* on, it
+  says how much more or less snow there is than usual. A tap right on a station still
+  opens its winters.
+- **The chart without a grid.** On screens with a fractional scale (many phones, and
+  Windows at 125 or 150 %) the drawn chart, the sharpened old photos and the sea's
+  pictures showed a faint line at every tile edge across the white sea. The tiles now
+  meet without one.
+- **Historic images:** the *Compare with* list keeps the capitals in place names ("1917–1918
+  map of Helsinki", "Estonian topographic map"), and *Enhance*, which only works on aerial
+  photos, is hidden while old maps are shown.
+- **Smaller things:** *Wind* sits next to *Wind gusts* in the weather sheet (it was last);
+  the colour legend and the tap box blur what lies under them, so ship names don't read
+  through; a ship that has just reported says "Last report just now" (not "0 s ago"), and
+  "2 h ago" drops its "0 min".
+
 ## 0.85.8
 
 - **New: Forecast here.** A large chart of the next 48 hours at any one place: from a long
