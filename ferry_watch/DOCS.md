@@ -572,7 +572,10 @@ for its class, concentration and thickness.
 
 **Tap the map** while a layer is on to read its value there (temperature, gusts,
 cloud at each height, the wave height, period and swell, the sky's brightness...).
-The popup gives way to the ship and chart marks when you tap one of those.
+The popup gives way to the ship and chart marks when you tap one of those. On the
+snow depth layer a tap on a station opens its winters; a tap anywhere else on land
+gives the depth about there (worked out from the stations around, as the colours
+are), the nearest station's reading and how far it is, with a link to that station.
 
 While a layer with more than one time is on, a dark time bar sits above the ship
 chips, with the days marked: play, pause, step a frame back or forward, or drag to a

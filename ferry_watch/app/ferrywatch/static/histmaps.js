@@ -678,9 +678,12 @@
 
     // --- years here --------------------------------------------------------------------
     const yearText = (e) => (e.to ? `${e.year}–${e.to}` : String(e.year || e.key));
+    // "1917–1918 map of Helsinki": the label's first word in small letters after the year,
+    // unless it names a people ("Estonian topographic map"), and the places in it as written.
+    const lowerFirst = (text) => (/^(Estonian|Soviet|Swedish|Russian|Finnish|German)\b/.test(text) ? text : text.charAt(0).toLowerCase() + text.slice(1));
     function entryTitle(e) {
       const labels = [...new Set(e.rows.map((r) => r.label))];
-      return `${yearText(e)} ${labels.length === 1 && kind === "map" ? labels[0].toLowerCase() : (kind === "photo" ? "photo" : "map")}`;
+      return `${yearText(e)} ${labels.length === 1 && kind === "map" ? lowerFirst(labels[0]) : (kind === "photo" ? "photo" : "map")}`;
     }
     function here(k) {
       const z = map.getZoom();
@@ -700,6 +703,7 @@
       }
       const next = [...byKey.values()].sort((a, b) => (a.year || 9999) - (b.year || 9999) || (a.to || 0) - (b.to || 0) || a.key.localeCompare(b.key));
       const same = next.length === entries.length && next.every((e, i) => e.key === entries[i].key && e.rows.length === entries[i].rows.length);
+      $b(".hb-enhance").hidden = kind !== "photo"; // it evens out photos only: on old maps it did nothing
       bar.querySelectorAll("[data-kind]").forEach((b) => {
         b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
         const n = new Set(here(b.dataset.kind).map((r) => `${r.year}-${r.year_to}`)).size;

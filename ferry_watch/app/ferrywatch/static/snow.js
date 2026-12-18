@@ -370,7 +370,7 @@
   // marker's key or null; shared.set(Map key -> {cm, v, rgb, ink, age, diff}) hands the snow
   // over to those markers to draw as a small tag on their own corner.
   function mapRenderer(onStation, api, shared = null) {
-    let layer = null, data = null, mapRef = null, style = { mode: "colour" }, ctl = null;
+    let layer = null, data = null, mapRef = null, style = { mode: "colour" }, ctl = null, drawn = null;
     let mode = store.get("fw-snow-map-mode") === "diff" ? "diff" : "depth";
     let summaryEl = null, box = null;
     const at = (name) => 2 + data.fields.indexOf(name);
@@ -380,6 +380,7 @@
 
     function draw(ctx, w, h, mp, masks) {
       hits = [];
+      drawn = masks?.land ? { land: masks.land, zoom: mp.getZoom(), corner: mp.containerPointToLatLng([0, 0]) } : null;
       if (!data) return;
       const ic = at("cm"), keys = data.info?.keys || [], names = data.info?.names || [];
       const ia = data.fields.includes("age") ? at("age") : -1; // days old: today's not in yet
@@ -636,6 +637,70 @@
       return best;
     }
 
+    // Whether a spot is land on the picture last drawn (the snow is cut to it): null when
+    // the map has moved since, or there's no mask to ask.
+    function onLand(latlng, mp) {
+      if (!drawn || mp.getZoom() !== drawn.zoom || !mp.containerPointToLatLng([0, 0]).equals(drawn.corner, 1e-7)) return null;
+      const q = mp.latLngToContainerPoint(latlng), x = Math.round(q.x), y = Math.round(q.y);
+      if (x < 0 || y < 0 || x >= drawn.land.width || y >= drawn.land.height) return null;
+      try { return drawn.land.getContext("2d").getImageData(x, y, 1, 1).data[3] > 96; } catch { return null; }
+    }
+
+    // The field at a spot, worked out as the picture is (the same weights, in km), and the
+    // nearest station with a reading, for a tap away from the stations.
+    function fieldAt(lat, lon) {
+      const ic = at("cm"), diff = mode === "diff";
+      const kmY = 111.2, kmX = 111.2 * Math.cos(lat * Math.PI / 180);
+      const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
+      let sw = 0, sv = 0, sb = 0, best = Infinity, near = -1;
+      data.points.forEach((p, i) => {
+        if (p[ic] == null || (diff && p[ic + 1] == null)) return;
+        const kx = (p[1] - lon) * kmX, ky = (p[0] - lat) * kmY, d2 = kx * kx + ky * ky;
+        if (d2 < best) { best = d2; near = i; }
+        if (d2 >= R2) return;
+        const wgt = Math.exp(-d2 * inv2s2) / (d2 + MAP_CORE * MAP_CORE);
+        sw += wgt;
+        sv += wgt * (diff ? p[ic] - p[ic + 1] : p[ic]);
+        if (p[ic] >= 1) sb += wgt;
+      });
+      if (near < 0) return null;
+      const km = Math.sqrt(best);
+      const f = Math.max(0, Math.min(1, (km - FULL_KM) / (REACH_KM - FULL_KM)));
+      const cover = 1 - f * f * (3 - 2 * f);
+      return { v: sw ? sv / sw : null, share: sw ? sb / sw : 0, cover, near, km };
+    }
+
+    function tapLines(latlng, mp) {
+      const land = onLand(latlng, mp);
+      if (land === false) return null; // the sea: the snow is drawn on land only
+      const got = fieldAt(latlng.lat, latlng.lng);
+      if (!got) return null;
+      const ic = at("cm"), ia = data.fields.includes("age") ? at("age") : -1;
+      const p = data.points[got.near], name = data.info?.names?.[got.near] || "the nearest station";
+      const key = data.info?.keys?.[got.near];
+      const km = got.km < 10 ? got.km.toFixed(1) : Math.round(got.km);
+      const age = ia >= 0 ? p[ia] || 0 : 0;
+      const old = age === 1 ? " yesterday" : age > 1 ? ` ${age} days ago` : "";
+      const past = pastDay();
+      const on = past != null ? ` on ${longDay(past)}` : "";
+      let main;
+      if (got.v == null || got.cover < 0.35) {
+        main = "Snow: no station near enough to tell";
+      } else if (mode === "diff") {
+        const d = Math.round(got.v);
+        main = Math.abs(got.v) < 1 ? `About the usual snow${on}` : `About ${Math.abs(d)} cm ${d > 0 ? "more" : "less"} snow than usual${on}`;
+      } else {
+        const g = Math.max(0, Math.min(1, (got.share - 0.25) / 0.5));
+        const bare = got.v < 1 || g * g * (3 - 2 * g) < 0.15;
+        main = bare ? `No snow here${on}` : `Snow about ${Math.round(got.v)} cm${on}`;
+      }
+      const usual = mode === "diff" && p[ic + 1] != null ? ` (usually ${p[ic + 1]})` : "";
+      const lines = [main, got.v != null && got.cover >= 0.35 ? "worked out from the stations around" : null,
+        `Nearest: ${name}, ${p[ic]} cm${old}${usual} · ${km} km`];
+      if (key) lines.go = { label: `Open ${name} ›`, run: () => onStation(key, [p[0], p[1]], name) };
+      return lines;
+    }
+
     function redraw() { layer?.redraw(); summaryEl && (summaryEl.textContent = summaryText()); }
 
     function summaryText() {
@@ -728,14 +793,15 @@
           layer.redraw();
         }
       },
-      hide() { layer?.remove(); layer = null; data = null; hits = []; shared?.set(new Map()); },
+      hide() { layer?.remove(); layer = null; data = null; hits = []; drawn = null; shared?.set(new Map()); },
       refresh() { if (layer && data) layer.redraw(); }, // the weather stations moved or changed
       valueAt(latlng, map) {
+        if (!data) return null;
         const i = nearest(latlng, map);
-        if (i == null) return null;
+        if (i == null) return tapLines(latlng, map); // the field there, and the nearest reading
         const key = data.info?.keys?.[i];
         const p = data.points[i];
-        if (key) setTimeout(() => onStation(key, [p[0], p[1]]), 0);
+        if (key) setTimeout(() => onStation(key, [p[0], p[1]], data.info?.names?.[i]), 0);
         return null; // the history opens instead of a popup
       },
       linesKey() { return mode === "diff" ? "cm against the usual, dashed where less" : "depth lines, the snow edge bold"; },
