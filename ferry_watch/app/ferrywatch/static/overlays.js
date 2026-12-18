@@ -448,15 +448,24 @@
         };
         entries.set(ov.id, e);
       }
+      // A new forecast run (the NAS showed the old one while it fetched this): the frames
+      // asked for come again, and are drawn again on the next render.
+      if (ov.run && e.ov.run !== ov.run && e.data.size) { e.data.clear(); e.loaded.clear(); }
       e.ov = ov;
       return e;
     }
 
     // Times are only asked for for the overlays that are on: an overlay that is off
     // costs the NAS nothing.
+    let asked = new Set(), askAgain = false; // what the list on its way asks times for
     function load(first = true) {
-      if (loading) return loading;
+      if (loading) {
+        // Switched on while a list is on its way that doesn't ask for it: asked again after.
+        if ([...entries.values()].some((e) => e.on && !asked.has(e.ov.id))) askAgain = true;
+        return loading;
+      }
       const on = [...entries.values()].filter((e) => e.on).map((e) => e.ov.id);
+      asked = new Set(on);
       loading = fetch(`api/overlays?times=${encodeURIComponent(on.join(","))}`)
         .then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.statusText))))
         .then((data) => {
@@ -503,7 +512,9 @@
         .catch((err) => { console.error("Overlays:", err); return false; })
         .then((again) => {
           loading = null;
-          if (again && first) return load(false);
+          const more = askAgain && [...entries.values()].some((e) => e.on && !asked.has(e.ov.id));
+          askAgain = false;
+          if ((again && first) || more) return load(false);
           scheduleRefresh();
           return undefined;
         });
@@ -798,7 +809,7 @@
       if (!e.data.has(ft)) {
         // Switched off, the requests still on their way are dropped (see hide).
         const ctl = e.abort || (e.abort = new AbortController());
-        e.data.set(ft, fetch(`api/overlay/${e.ov.id}/${ft}`, { signal: ctl.signal })
+        e.data.set(ft, fetch(`api/overlay/${e.ov.id}/${ft}${e.ov.run ? `?run=${e.ov.run}` : ""}`, { signal: ctl.signal })
           .then((res) => (res.ok ? res.json() : null))
           .catch(() => null)
           .then((data) => { if (!ctl.signal.aborted) e.loaded.add(ft); return data; }));

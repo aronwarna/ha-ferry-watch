@@ -577,6 +577,14 @@
     return `${DAY_NAMES[(d.getDay() + 6) % 7]} ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`;
   };
   const fmtWhen = (ts) => `${fmtDay(ts)}, ${clock(ts)}`;
+  // A time as briefly as is still clear: "10:12" today, "Tue 10:12" within six days either
+  // way, "Tue 8 Dec, 10:12" further off (a ship in port since last week isn't "since 10:12").
+  const whenShort = (ts) => {
+    const d = new Date(ts * 1000), n = new Date(now() * 1000);
+    if (d.toDateString() === n.toDateString()) return clock(ts);
+    const days = Math.round(Math.abs(new Date(d).setHours(12, 0, 0, 0) - new Date(n).setHours(12, 0, 0, 0)) / 86400000);
+    return days < 7 ? `${DAY_NAMES[(d.getDay() + 6) % 7]} ${clock(ts)}` : fmtWhen(ts);
+  };
 
   function ago(ts) {
     const s = Math.max(0, Math.round(now() - ts));
@@ -601,7 +609,7 @@
     const p = info.position;
     if (!p) return "No position yet";
     if (info.in_port) {
-      const since = info.stopped_since ? ` since ${clock(info.stopped_since)}` : "";
+      const since = info.stopped_since ? ` since ${whenShort(info.stopped_since)}` : "";
       return `In port${info.port ? ` in ${info.port}` : ""}${since}`;
     }
     const parts = [];
@@ -1540,12 +1548,9 @@
   function etaText(info) {
     const parts = [];
     if (info.eta_ais) {
-      const d = new Date(info.eta_ais * 1000);
-      const sameDay = d.toDateString() === new Date(now() * 1000).toDateString();
-      const day = sameDay ? "" : `${DAY_NAMES[(d.getDay() + 6) % 7]} `;
       const legs = (info.destination || "").split(/<>|\s*-?>\s*/).filter(Boolean);
       const place = legs.length ? placeName(legs[legs.length - 1]) : "";
-      parts.push(`ETA ${place ? `${place} ` : ""}${day}${clock(info.eta_ais)} (AIS)`);
+      parts.push(`ETA ${place ? `${place} ` : ""}${whenShort(info.eta_ais)} (AIS)`);
     }
     if (info.draught) parts.push(`${parts.length ? "draught" : "Draught"} ${info.draught.toFixed(1)} m`);
     return parts.join(" · ");
@@ -1598,12 +1603,15 @@
     }
     setText($("card-voyage"), voyage);
     setText($("card-seen"), info.position ? `Last report ${ago(info.position.ts)}` : "Waiting for the first report");
-    const speeds = (focused.points || []).map((p) => p[3]).filter((v) => v != null);
-    $("card-speed").hidden = speeds.length < 2;
-    if (speeds.length >= 2) {
+    // (a loop, not Math.max(...): a long voyage has more points than a call takes arguments)
+    let moves = 0, top = 0;
+    for (const p of focused.points || []) if (p[3] != null) { moves++; if (p[3] > top) top = p[3]; }
+    // A track that never moved (lying in port) has no speeds to colour.
+    $("card-speed").hidden = moves < 2 || top < 0.5;
+    if (!$("card-speed").hidden) {
       $("card-speed-bar").style.background = SPEED_GRADIENT;
       $("card-speed-max").textContent = `${SPEED_MAX}+ kn`;
-      $("card-speed-top").textContent = `Top ${Math.max(...speeds).toFixed(1)} kn`;
+      $("card-speed-top").textContent = `Top ${top.toFixed(1)} kn`;
     }
     const fleet = info.fleet && lastState?.fleets?.find((f) => f.id === info.fleet);
     $("card-fleet").hidden = !fleet;
@@ -1664,10 +1672,7 @@
   function portClock(t, verb) {
     const el = document.createElement("span");
     el.className = "port-time";
-    const d = new Date(t.ts * 1000);
-    const sameDay = d.toDateString() === new Date(now() * 1000).toDateString();
-    const day = sameDay ? "" : `${DAY_NAMES[(d.getDay() + 6) % 7]} `;
-    el.textContent = `${verb} ${t.actual ? "" : "≈"}${day}${clock(t.ts)}`;
+    el.textContent = `${verb} ${t.actual ? "" : "≈"}${whenShort(t.ts)}`;
     if (!t.actual) el.classList.add("expected");
     el.title = t.actual ? (t.src === "portnet" ? "Reported to the port" : "Seen from its AIS positions") : PORT_SRC_TITLE[t.src] || "";
     return el;
@@ -1677,7 +1682,7 @@
   function portRowCells(r, t = now()) {
     const name = document.createElement("span");
     name.className = "port-name";
-    name.textContent = r.port;
+    name.textContent = placeName(r.port); // AIS gives "STOCKHOLM" or "SESTO"; Portnet "Helsinki"
     const times = document.createElement("span");
     times.className = "port-times";
     const parts = [];

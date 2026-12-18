@@ -357,6 +357,65 @@ def test_a_slow_source_never_holds_up_the_list(tmp_path, monkeypatch):
     asyncio.run(main())
 
 
+
+def test_an_old_weather_run_shows_at_once_while_the_new_one_comes(tmp_path, monkeypatch):
+    """Opening the panel hours later: the old run's frames answer at once (FMI takes seconds),
+    the new run is fetched once behind them, and the list's run stamp tells the panel to ask
+    its frames again. A time only the new run has waits for it; a run days old isn't shown."""
+    monkeypatch.setattr(ovmod, "LIST_WAIT", 0.5)
+    monkeypatch.setattr(ovmod, "LIST_WAIT_OLD", 0.05)
+    calls = []
+    slow = {"s": 0.0}
+
+    async def wind(session, now):
+        calls.append(now)
+        await asyncio.sleep(slow["s"])
+        run = await fake_wind_run(session, now)
+        run["values"] = {t: [[float(len(calls)), 9.0, 210.0] for _ in v] for t, v in run["values"].items()}
+        return run
+
+    async def main():
+        ov = Overlays(tmp_path / "overlays", None)
+        ov.register(Overlay(id="wind", title="Wind", kind="points", points=wind, attribution="", max_age=3 * 3600))
+        o = ov.registry["wind"]
+        first = (await ov.listing({"wind"}, T0))[0]
+        assert len(first["times"]) == 48 and first["run"] == T0 and len(calls) == 1
+        ts = first["times"][1]
+        ov._runs.clear()  # the panel closed long ago: only the disk has it
+
+        slow["s"] = 0.3
+        later = T0 + 4 * 3600
+        t_start = time.monotonic()
+        listed = (await ov.listing({"wind"}, later))[0]
+        assert listed["loading"] and listed["times"] == first["times"] and listed["run"] == T0
+        frame = await ov.points("wind", ts, later)
+        assert time.monotonic() - t_start < 0.25  # neither waited for the fetch
+        assert frame["points"][0][2] == 1.0  # the old run's
+        assert len(calls) == 2  # one fetch, the list's, not a second one for the frame
+        await asyncio.sleep(0.4)
+        done = (await ov.listing({"wind"}, later))[0]
+        assert not done["loading"] and done["run"] == later and done["times"][0] == T0 + 5 * 3600
+        assert (await ov.points("wind", ts + 4 * 3600, later))["points"][0][2] == 2.0
+
+        # A frame asked for straight away (no list first) fetches the new run behind it too.
+        ov._runs.clear()
+        even_later = later + 4 * 3600
+        frame = await ov.points("wind", done["times"][4], even_later)
+        await asyncio.sleep(0.01)
+        assert frame["points"][0][2] == 2.0 and len(calls) == 3
+        # Asking again while it comes doesn't fetch twice; a time only the new run has waits.
+        assert (await ov.points("wind", done["times"][4], even_later))["points"][0][2] == 2.0 and len(calls) == 3
+        newest = int(even_later // 3600 + 48) * 3600
+        assert (await ov.points("wind", newest, even_later))["points"][0][2] == 3.0 and len(calls) == 3
+
+        # A run a day past its age isn't shown: the frame waits for the new one.
+        days = even_later + 3 * 3600 + ovmod.OLD_SHOWN + 3600
+        slow["s"] = 0.0
+        frame = await ov.points("wind", int(days // 3600 + 2) * 3600, days)
+        assert frame["points"][0][2] == 4.0 and len(calls) == 4
+        assert o.id in ov._runs
+    asyncio.run(main())
+
 PLAYER_SCRIPT = """
 const O = require(process.argv[1]);
 const D = 86400, U = (y, m, d) => Date.UTC(y, m, d) / 1000;
