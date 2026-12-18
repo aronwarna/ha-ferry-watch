@@ -1392,8 +1392,11 @@
     stopPlayback();
     if (historyView.isOpen()) historyView.close();
     focused?.line?.remove();
+    const before = focused && focused.mmsi !== mmsi && ships.get(focused.mmsi);
+    if (before) { before.marker?.setZIndexOffset(before.info.fleet ? -500 : 0); liftShip(before, false); }
     const mine = { mmsi, line: null, points: [] };
     focused = mine;
+    liftShip(entry, true);
     applyDimming();
     // On a phone the card opens low, so the map and the ship stay in sight; drag it up for more.
     setCardState(phone() && view !== "fit" ? "peek" : "full", { animate: false });
@@ -1469,12 +1472,28 @@
     if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { ...cardPadding(), maxZoom: 11 });
   }
 
+  // The chosen ship is drawn over the weather stations' discs (which otherwise sit over
+  // the ships, so a station by the fairway stays easy to tap).
+  function liftShip(entry, on) {
+    const marker = entry?.marker, pane = on ? "shipFocus" : "markerPane";
+    if (!marker || marker.options.pane === pane) return;
+    if (!map.getPane("shipFocus")) map.createPane("shipFocus").style.zIndex = 645;
+    const shown = map.hasLayer(marker);
+    if (shown) marker.remove();
+    marker.options.pane = pane;
+    if (!shown) return;
+    marker.addTo(map); // a new icon from the one made at its last change: turn it to the course now
+    const svg = marker.getElement()?.querySelector("svg");
+    if (svg) svg.style.transform = `rotate(${entry.rotation}deg)`;
+  }
+
   function unfocus() {
     stopPlayback();
     resetCardSheet();
     if (focused?.line) focused.line.remove();
     const entry = focused && ships.get(focused.mmsi);
     entry?.marker?.setZIndexOffset(entry.info.fleet ? -500 : 0);
+    liftShip(entry, false);
     focused = null;
     applyDimming();
     $("card").hidden = true;

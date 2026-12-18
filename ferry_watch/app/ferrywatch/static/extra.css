@@ -904,8 +904,8 @@ button.danger:hover { background: rgba(220, 38, 38, 0.08); }
 .wx-legend-bar { height: 8px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
 .wx-legend-ticks { position: relative; height: 13px; color: var(--wx-muted); font-variant-numeric: tabular-nums; }
 .wx-legend-ticks span { position: absolute; top: 2px; transform: translateX(-50%); }
-.wx-legend-ticks span:first-child { transform: none; }
-.wx-legend-ticks span:last-child { transform: translateX(-100%); }
+.wx-legend-ticks span.at-start { transform: none; }
+.wx-legend-ticks span.at-end { transform: translateX(-100%); }
 body:has(.timebar:not([hidden])) .wx-legend { bottom: calc(max(22px, var(--safe-b)) + var(--strip-room) + var(--tb-h, 62px) + 26px); }
 @media (min-width: 900px) {
   /* Beside the time bar on a wide screen, not over it (above it while the side panel
