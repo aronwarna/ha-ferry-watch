@@ -48,6 +48,8 @@ PRUNE_EVERY = 1800  # s between removals of expired frames while overlays are in
 WARM_MAX = 120  # tiles waiting to have their other frames fetched (Overlay.warm), at most
 WARM_PARALLEL = 4  # of those fetches at a time (the tile cache allows 6 a source)
 LIST_WAIT = 1.5  # s the list waits for a slow source before answering without its new times
+LIST_WAIT_OLD = 0.3  # s it waits when an older run of a points layer can be shown meanwhile
+OLD_SHOWN = 12 * 3600  # s past its max_age that a points run is still shown while the new one comes
 RUN_KEPT = 60  # s a points run stays parsed in memory after it was last asked for
 MISSING = -32768  # no value, in a binary run
 HISTORY_STEPS = ("day", "week", "month", "year")
@@ -248,6 +250,7 @@ class Overlays:
         self._pruned = time.time()  # housekeeping prunes at start; this is for in between
         self._prune_task: asyncio.Task | None = None
         self._loads: dict[str, asyncio.Task] = {}  # time lists being fetched for the list
+        self._renew: dict[str, asyncio.Task] = {}  # points runs being fetched behind an old one
         self._warm_q: dict[tuple[str, int, int, int], None] = {}  # tiles whose other frames to fetch (Overlay.warm)
         self._warm_task: asyncio.Task | None = None
 
@@ -357,6 +360,7 @@ class Overlays:
                 "forecast_from": o.future_from() if o.future_from and times is not None else None,
                 "history": self._history_info(o, now) if times is not None else None,
                 "hold": o.hold, "surface": o.surface, "lines": o.lines,
+                "run": self.run_stamp(o) if o.kind == "points" and times is not None else None,
             })
         return out
 
@@ -389,8 +393,18 @@ class Overlays:
             task = asyncio.ensure_future(self.times(o, now))
             self._loads[o.id] = task
             task.add_done_callback(lambda t, i=o.id: self._loaded(i, t))
+        wait = LIST_WAIT
+        if o.kind == "points":
+            src = self._source(o)
+            run = self._runs.get(src.id)
+            try:
+                fetched = run["fetched"] if run else self._run_path(src).stat().st_mtime
+            except OSError:
+                fetched = None
+            if fetched is not None and now - fetched < src.max_age + OLD_SHOWN:
+                wait = LIST_WAIT_OLD
         try:
-            return await asyncio.wait_for(asyncio.shield(task), LIST_WAIT), False
+            return await asyncio.wait_for(asyncio.shield(task), wait), False
         except asyncio.TimeoutError:
             return await self._known_times(o), True
 
@@ -407,6 +421,9 @@ class Overlays:
             return cached[1] if cached else []
         src = self._source(o)
         run = self._runs.get(src.id) or await asyncio.to_thread(_read_run, self._run_path(src))
+        if run and src.id not in self._runs:  # what the panel is shown meanwhile (see run_stamp)
+            self._runs[src.id] = run
+            self._keep(src.id)
         return list(run["times"]) if run else []
 
     async def _check_view(self, o: Overlay, run: dict[str, Any], now: float) -> dict[str, Any] | None:
@@ -538,12 +555,23 @@ class Overlays:
     def _run_path(self, overlay: Overlay) -> Path:
         return self.dir / "points" / f"{overlay.id}.json"
 
-    async def _run(self, overlay: Overlay, now: float) -> dict[str, Any] | None:
-        """The overlay's latest run: from memory, the disk, or fetched when old."""
+    async def _run(self, overlay: Overlay, now: float, old_ok: bool = False) -> dict[str, Any] | None:
+        """The overlay's latest run: from memory, the disk, or fetched when old. With old_ok an
+        old run answers at once and the new one is fetched behind it: the weather layers show
+        when the panel opens instead of after FMI's few seconds (an old run is what a failed
+        fetch leaves anyway)."""
         run = self._runs.get(overlay.id)
         if run and now - run["fetched"] < overlay.max_age:
             self._keep(overlay.id)
             return run
+        if old_ok:
+            run = run or await asyncio.to_thread(_read_run, self._run_path(overlay))
+            if run and now - run["fetched"] < overlay.max_age + OLD_SHOWN:
+                self._runs[overlay.id] = run
+                self._keep(overlay.id)
+                if now - run["fetched"] >= overlay.max_age:
+                    self._renew_soon(overlay, now)
+                return run
         async with self._lock(overlay.id):
             path = self._run_path(overlay)
             run = self._runs.get(overlay.id) or await asyncio.to_thread(_read_run, path)
@@ -569,6 +597,27 @@ class Overlays:
                 self._keep(overlay.id)
             return run
 
+    def _renew_soon(self, overlay: Overlay, now: float) -> None:
+        """Fetch the overlay's new run in the background, once at a time."""
+        task = self._renew.get(overlay.id)
+        if task and not task.done():
+            return
+        task = asyncio.ensure_future(self._run(overlay, now))
+        self._renew[overlay.id] = task
+
+        def done(t: asyncio.Task, oid: str = overlay.id) -> None:
+            if self._renew.get(oid) is t:
+                del self._renew[oid]
+            if not t.cancelled() and t.exception():  # _run keeps a source's errors; this is a bug
+                _LOGGER.warning("New run of the %s overlay failed", oid, exc_info=t.exception())
+        task.add_done_callback(done)
+
+    def run_stamp(self, overlay: Overlay) -> int | None:
+        """When the run a points overlay shows now was fetched: the panel asks for its frames
+        with it, so a new run is never answered from the browser's cache of the old one."""
+        run = self._runs.get(self._source(overlay).id)
+        return int(run["fetched"]) if run else None
+
     def _keep(self, overlay_id: str) -> None:
         """Keep a parsed run for RUN_KEPT seconds after it was last used, then let it go."""
         handle = self._drop.pop(overlay_id, None)
@@ -586,15 +635,13 @@ class Overlays:
         if not o or o.kind != "points":
             return None
         src = self._source(o)
-        run = await self._run(src, now or time.time())
-        if not run:
-            return None
-        if run.get("binary"):
-            if ts not in run["times"]:
-                return None
-            values = await asyncio.to_thread(_read_values, self._run_path(src), ts, run)
-        else:
-            values = run["values"].get(str(ts))
+        now = now or time.time()
+        run = await self._run(src, now, old_ok=True)
+        values = await self._values(src, run, ts)
+        if values is None and run and now - run["fetched"] >= src.max_age:
+            # A time only the new run has (or one it just removed): wait for it.
+            run = await self._run(src, now)
+            values = await self._values(src, run, ts)
         if values is None:
             return None
         fields = run["fields"]
@@ -607,6 +654,15 @@ class Overlays:
             pairs = ((p, v) for p, v in pairs if any(x is not None for x in v))
         return {"time": ts, "fields": fields, "points": [[*p, *v] for p, v in pairs],
                 **({"info": run["info"]} if run.get("info") else {})}
+
+    async def _values(self, src: Overlay, run: dict[str, Any] | None, ts: int) -> list | None:
+        if not run:
+            return None
+        if run.get("binary"):
+            if ts not in run["times"]:
+                return None
+            return await asyncio.to_thread(_read_values, self._run_path(src), ts, run)
+        return run["values"].get(str(ts))
 
     def run_now(self, overlay_id: str) -> dict[str, Any] | None:
         """A run already in memory, without fetching (for one overlay drawing on another's)."""
