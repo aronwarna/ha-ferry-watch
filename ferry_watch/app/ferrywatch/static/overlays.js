@@ -1258,10 +1258,12 @@
       }
       // None closer than a label's width: a short first month (the ice chart's twice-weekly
       // November) gives way to the next.
+      // A label is about 40 px wide whatever the bar's width (a phone's is narrow).
+      const gap = daysEl.clientWidth > 120 ? Math.max(0.075, 44 / daysEl.clientWidth) : 0.12;
       const kept = [];
       for (const m of shown) {
         const prev = kept[kept.length - 1];
-        if (prev && (m[0] - prev[0]) / n < 0.075) { if (kept.length === 1) kept[0] = m; continue; }
+        if (prev && (m[0] - prev[0]) / n < gap) { if (kept.length === 1) kept[0] = m; continue; }
         kept.push(m);
       }
       shown = kept;
@@ -1747,7 +1749,8 @@
         const lg = renderers[e.ov.id].legend(styles[e.ov.id]);
         if (!lg) continue;
         const cut = styles[e.ov.id]?.cut;
-        const ticks = lg.ticks.map(([p, v]) => `<span style="left:${p}%">${esc(String(v))}</span>`).join("");
+        // Only a tick at the very end is held inside the bar; the rest sit centred on their value.
+        const ticks = lg.ticks.map(([p, v]) => `<span style="left:${p}%"${p <= 4 ? ' class="at-start"' : p >= 96 ? ' class="at-end"' : ""}>${esc(String(v))}</span>`).join("");
         const when = [statusText(e), lg.fresh].filter(Boolean).join(" · ");
         parts.push(`<div class="wx-legend-block"><div class="wx-legend-head"><strong>${esc(e.ov.title)}${cut ? ` <em>(${cut})</em>` : ""}</strong><span>${esc(lg.unit)}${lg.note ? `<span${lg.hint ? ' class="wx-legend-hint"' : ""}> · ${esc(lg.note)}</span>` : ""}</span></div>`
           + `<div class="wx-legend-bar" style="background:${lg.gradient}"></div><div class="wx-legend-ticks">${ticks}</div>`
