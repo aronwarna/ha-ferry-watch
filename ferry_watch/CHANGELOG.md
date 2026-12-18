@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.85.6
+
+- **The chosen ship is drawn over the weather stations.** A station's wind disc next to
+  the fairway could hide the ship whose card was open; the chosen ship now sits on top
+  (the others still sit under the stations, so those stay easy to tap).
+- The weather scale's numbers no longer run into each other ("-20-10" on the temperature
+  scale), and the day names under the weather timeline keep apart on a phone instead of
+  overlapping ("Fri 18Sat 19").
+
 ## 0.85.5
 
 - **Smoother panning with the snow or wind layer on.** A layer that takes a while to draw
