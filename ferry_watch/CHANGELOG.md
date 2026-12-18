@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.85.7
+
+- **Weather layers show at once.** Opening the panel a few hours later, the temperature,
+  wind, rain, clouds, waves and snow layers used to wait for FMI's new forecast (a few
+  seconds) before drawing anything. They now draw the last forecast straight away and
+  switch to the new one as soon as it has come, without a reload. A forecast more than
+  half a day past its time is still waited for, as before.
+- **A layer switched on while the panel was still starting** could stay empty for up to
+  half an hour (its times weren't asked for). It now shows as soon as they come.
+- **Ship card times say the day when it isn't today.** "In port in Helsinki since 10:12"
+  for a ship that has been there since last Tuesday now reads "since Tue 8 Dec, 10:12",
+  and so do the port times and the AIS ETA. Port names from AIS no longer shout
+  ("STOCKHOLM" is "Stockholm"), and a ship lying in port no longer shows a speed scale
+  with "Top 0.0 kn".
+
 ## 0.85.6
 
 - **The chosen ship is drawn over the weather stations.** A station's wind disc next to
