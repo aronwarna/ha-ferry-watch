@@ -590,9 +590,13 @@
 
   function ago(ts) {
     const s = Math.max(0, Math.round(now() - ts));
+    if (s < 10) return "just now"; // not "0 s ago"
     if (s < 60) return `${s} s ago`;
-    if (s < 3600) return `${Math.round(s / 60)} min ago`;
-    if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min ago`;
+    if (s < 3570) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) {
+      const h = Math.floor((s + 30) / 3600), m = Math.round((s - h * 3600) / 60);
+      return m > 0 ? `${h} h ${m} min ago` : `${h} h ago`; // not "2 h 0 min ago"
+    }
     return fmtWhen(ts);
   }
 

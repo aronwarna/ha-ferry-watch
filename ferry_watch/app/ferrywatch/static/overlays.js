@@ -1696,6 +1696,9 @@
       grid.setAttribute("role", "group");
       grid.setAttribute("aria-label", "Colour layer");
       const fields = [...entries.values()].filter((e) => e.ov.group === "field");
+      // Wind next to its gusts, not last (the server lists it after the weather model's layers).
+      const wind = fields.findIndex((e) => e.ov.id === "wind"), gusts = fields.findIndex((e) => e.ov.id === "gusts");
+      if (wind > gusts && gusts >= 0) fields.splice(gusts, 0, ...fields.splice(wind, 1));
       for (const e of fields) {
         const b = document.createElement("button");
         b.type = "button";
@@ -1801,14 +1804,25 @@
       const quiet = parts.every((p) => p.quiet);
       const fc = openForecast && !quiet && latlng.lat >= 55.5 && latlng.lat <= 66.9 && latlng.lng >= 13.4 && latlng.lng <= 32.6
         ? '<button type="button" class="wx-pick-fc">48-hour forecast here ›</button>' : "";
-      const html = parts.map(([main, ...rest], i) => `<div class="wx-pick${i ? " more" : ""}"><strong>${esc(main)}</strong>${rest.filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`).join("") + when + fc;
+      // A layer can offer one step on from its value (the snow: the nearest station's winters).
+      const go = (p, i) => (p.go ? `<button type="button" class="wx-pick-go" data-i="${i}">${esc(p.go.label)}</button>` : "");
+      const html = parts.map((p, i) => {
+        const [main, ...rest] = p;
+        return `<div class="wx-pick${i ? " more" : ""}"><strong>${esc(main)}</strong>${rest.filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}${go(p, i)}</div>`;
+      }).join("") + when + fc;
       picker = L.popup({ className: "wx-popup", offset: [0, -4], autoPan: false, closeButton: false })
         .setLatLng(latlng).setContent(html).openOn(map);
-      picker.getElement()?.querySelector(".wx-pick-fc")?.addEventListener("click", (ev) => {
+      const el = picker.getElement();
+      el?.querySelector(".wx-pick-fc")?.addEventListener("click", (ev) => {
         L.DomEvent.stop(ev);
         map.closePopup(picker);
         openForecast(latlng.lat, latlng.lng);
       });
+      el?.querySelectorAll(".wx-pick-go").forEach((b) => b.addEventListener("click", (ev) => {
+        L.DomEvent.stop(ev);
+        map.closePopup(picker);
+        parts[Number(b.dataset.i)]?.go?.run();
+      }));
       // Nothing there (no ice, no value worth keeping): the box goes away by itself.
       clearTimeout(pickerTimer);
       if (quiet) {

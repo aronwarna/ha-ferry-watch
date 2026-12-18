@@ -769,14 +769,19 @@ def _fake_chart_layer(key: str, bbox) -> list[dict]:
             feats.append({"geometry": {"type": "LineString", "coordinates": _sim_line(line)},
                           "properties": {"VALDCO": depth}})
     elif key == "sounding":
-        rnd = random.Random(int(minx) ^ int(miny))
+        # One on each 800 m square, the same whichever box asks: neighbouring blocks'
+        # margins then hold the same soundings, as Traficom's real ones do (made up per box,
+        # they differed, and soundings on the blocks' edges were drawn cut in half).
         from .foreign import in_finland_m
-        for _ in range(400):
-            x, y = rnd.uniform(minx, maxx), rnd.uniform(miny, maxy)
-            if not in_finland_m(x, y):
-                continue  # Traficom's soundings end at the sea border too
-            feats.append({"geometry": {"type": "Point", "coordinates": [x, y]},
-                          "properties": {"DEPTH": round(rnd.uniform(4, 60), 1)}})
+        cell = 800.0
+        for cx in range(math.floor(minx / cell), math.floor(maxx / cell) + 1):
+            for cy in range(math.floor(miny / cell), math.floor(maxy / cell) + 1):
+                rnd = random.Random(cx * 1_000_003 + cy)
+                x, y = (cx + rnd.random()) * cell, (cy + rnd.random()) * cell
+                if not (minx <= x <= maxx and miny <= y <= maxy) or not in_finland_m(x, y):
+                    continue  # Traficom's soundings end at the sea border too
+                feats.append({"geometry": {"type": "Point", "coordinates": [x, y]},
+                              "properties": {"DEPTH": round(rnd.uniform(4, 60), 1)}})
     elif key == "fline":
         feats.append({"geometry": {"type": "LineString", "coordinates": _sim_line(SIM_FAIRWAY)},
                       "properties": {"mitoitussyvays": 10.0, "jnro": 4070}})
