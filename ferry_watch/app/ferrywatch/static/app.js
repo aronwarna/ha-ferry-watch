@@ -1848,7 +1848,13 @@
       return;
     }
     card.style.height = "";
-    slideCard(from, card.offsetHeight);
+    slideCard(from, card.offsetHeight, afterSlide);
+  }
+
+  // Once the card has grown, the ship it is about comes out from under it (ben, Dec 2026:
+  // the card covered the ship on a phone).
+  function afterSlide() {
+    if (cardState === "full" && focused) keepShipInSight(ships.get(focused.mmsi));
   }
 
   function resetCardSheet() {
@@ -1925,7 +1931,7 @@
     cardState = target[0];
     card.classList.toggle("peek", cardState === "peek");
     $("card-collapse").setAttribute("aria-expanded", String(cardState === "full"));
-    slideCard(h, target[1]);
+    slideCard(h, target[1], afterSlide);
   };
   $("card").addEventListener("pointerup", endDrag);
   $("card").addEventListener("pointercancel", endDrag);
