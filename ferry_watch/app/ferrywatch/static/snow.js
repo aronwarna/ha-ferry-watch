@@ -941,7 +941,9 @@
 
     function picker() {
       const st = report.station;
-      const years = report.seasons.length ? `${report.seasons[0].y}–${report.seasons[report.seasons.length - 1].y + 1}` : "";
+      // "since 1970" while it still measures (not "1970–2027": the winter 2026–27 is this one)
+      const ys = report.seasons, lastY = ys.length ? ys[ys.length - 1].y : null;
+      const years = !ys.length ? "" : lastY >= thisSeason() - 1 ? `since ${ys[0].y}` : `${ys[0].y}–${lastY + 1}`;
       return `<div class="snow-pick">
           <button type="button" class="snow-pick-button" aria-haspopup="listbox"><strong>${esc(st.n)}</strong><span>${src(st.src)[0]} · ${years}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
           ${st.joined?.length ? `<p class="snow-joined">Its own readings from ${st.own0}; before that ${st.joined.map((j) => `<button type="button" class="snow-joined-k" data-k="${esc(j.k)}">${esc(j.n)}</button> (${j.km} km away, ${j.y0}–${j.y1 + 1})`).join(", then ")}, a station that has since closed.</p>` : ""}
