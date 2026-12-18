@@ -653,6 +653,31 @@ the switch turns them off. The forecast is fetched at most every 3 hours, only w
 the switch is on. When the weather stations have been read, **Settings →
 Troubleshooting** says how far the forecast is from their latest readings.
 
+### Forecast here
+
+**48-hour forecast here** opens a large chart of the weather to come at one place: tap
+**48 h forecast** in a long press's *What's here*, **48-hour forecast here** under the
+values a tap on the map shows while a weather layer is on, or the same line at the foot of
+a weather station's card. It asks FMI for its HARMONIE forecast for that very spot (the
+model's own 2.5 km grid; the colour layers use points about 30 km apart, too coarse for an
+island's wind or a bay's frost), or Open-Meteo's if FMI doesn't answer, and shows hour by
+hour for 48 hours:
+
+- the **temperature**, with the warmest and coldest hours marked;
+- the **wind** with its gusts as a band over it and its direction as arrows under it, the
+  strongest gust marked;
+- **rain**, or snow where it's freezing, in mm an hour;
+- **cloud** high, middle and low, darker the more of the sky it covers;
+- **waves**, on or by the sea (Open-Meteo's marine forecast).
+
+Before *Now*, thin and dashed, are what the nearest weather station (within 40 km)
+measured over the past 24 hours, so you can see whether the model has the wind and the
+temperature about right today. The night is shaded. Over the chart: this hour, the next
+24 hours' lowest and highest temperature, the strongest gust, the rain to come and the
+highest waves. A finger or the mouse on the chart reads every value at that hour, and ⤢
+turns it sideways full screen. The add-on asks FMI only when the chart opens and keeps
+each place's answer for half an hour.
+
 ### Rain radar forecast
 
 With the rain radar on, the time bar runs from an hour back to two hours ahead.

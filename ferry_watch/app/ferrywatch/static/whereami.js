@@ -115,7 +115,7 @@
     try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { toast(text); }
   }
 
-  function create({ map, api, store, phoneFix, busy, onChange, localRows, onPick, canvas, harbourPoints }) {
+  function create({ map, api, store, phoneFix, busy, onChange, localRows, onPick, canvas, harbourPoints, openForecast = null }) {
     // --- buttons on the map ---------------------------------------------------------
     const fabs = document.createElement("div");
     fabs.className = "map-fabs";
@@ -253,7 +253,7 @@
       const box = document.createElement("div");
       box.className = "here-box";
       box.innerHTML = `${head}<div class="here-facts small muted">Looking it up…</div>
-        <div class="here-actions"><button type="button" class="chip-btn here-pin">Save as pin</button>
+        <div class="here-actions">${openForecast ? '<button type="button" class="chip-btn here-fc">48 h forecast</button>' : ""}<button type="button" class="chip-btn here-pin">Save as pin</button>
         <button type="button" class="chip-btn here-copy2">Copy</button>
         <button type="button" class="chip-btn here-link" title="A link that opens the app here">Link</button>
         <a class="chip-btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lon.toFixed(6)}">Google Maps</a></div>`;
@@ -265,6 +265,7 @@
         else copy(url);
       });
       box.querySelector(".here-pin").addEventListener("click", () => editPin({ lat, lon, kind: "pin", name: title || "" }));
+      box.querySelector(".here-fc")?.addEventListener("click", () => { map.closePopup(); openForecast(lat, lon, title || ""); });
       herePopup = L.popup({ className: "aid-popup here-popup", maxWidth: 320, offset: [0, -4], ...PAD }).setLatLng(latlng).setContent(box).openOn(map);
       try {
         const res = await api(`api/here?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`);

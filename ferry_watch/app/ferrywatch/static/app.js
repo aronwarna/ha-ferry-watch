@@ -224,6 +224,7 @@
     // A tap shows the weather there, unless it was for the route tool or a chart mark.
     canTap: (latlng) => !route.on && !(activeLayer === layers.chart && chartStyle === "drawn" && map.getZoom() >= 11
       && FerryChart.aidAt(map, latlng)) && !trackPointAt(latlng),
+    openForecast: (lat, lon, name) => forecastView.open(lat, lon, name),
     onChange() {
       renderWeather();
       renderSettings();
@@ -393,6 +394,7 @@
     canvas: sharedCanvas,
     harbourPoints: () => (harbourLayer && map.hasLayer(harbourLayer)
       ? [...harbourMarks.values()].filter((m) => !m.options.hidden).map((m) => m.getLatLng()) : []),
+    openForecast: (lat, lon, name) => forecastView.open(lat, lon, name),
   });
   FerryHist.compactPicker(document.querySelector('.segmented[aria-label="Map type"]'));
   // Phones: the chart style sits under the weather pill (the map buttons run down the right
@@ -4224,6 +4226,9 @@
   // Waves and wind, large (seaview.js): a station card's Waves, Sea or Wind box opens it.
   const seaView = FerrySeaView.create({ api });
   window.ferrySea = seaView;
+  // The forecast for one place, large (forecastview.js): from a long press, a weather tap or a station.
+  const forecastView = FerryForecastView.create({ api });
+  window.ferryForecast = forecastView;
   const stationCard = FerryStationCard.create({
     api,
     map,
@@ -4231,6 +4236,7 @@
     openSnow: (k) => snowView.open(k),
     openClimate: (k) => climateView.open(k),
     openSea: (id, name) => seaView.open(id, name),
+    openForecast: (lat, lon, name) => forecastView.open(lat, lon, name),
     liveGraph: (points, kind) => stationGraph(points, kind), // a weather station's or buoy's 24 hours
   });
   // A snow station where a weather station's marker already stands: its depth goes on that
