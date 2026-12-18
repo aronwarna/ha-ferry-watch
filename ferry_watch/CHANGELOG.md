@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.85.5
+
+- **Smoother panning with the snow or wind layer on.** A layer that takes a while to draw
+  isn't drawn again in the middle of a drag, when it made the whole map stutter. It now
+  catches up as soon as the finger pauses or lets go. Layers that draw quickly still
+  follow along as you drag. In a test drag with the snow layer, the stuttering frames
+  went from 142 to 15.
+- **The ship stays in sight when its card opens up** on a phone. Dragging the card up or
+  tapping ⌄ used to cover the ship; the map now moves it into the part above the card.
+- The snow view's station picker says "since 1970" for a station still measuring, instead
+  of "1970–2027".
+
 ## 0.85.4
 
 - **Waves and wind, large, up to 30 days back.** On a station card, the Waves, Sea and Wind

@@ -295,6 +295,10 @@
   const LABEL_GAP = 70; // px between numbers on the map
   const LABEL_ZOOM = 6;
   const PAN_MS = 120; // how often a pan redraws the weather canvas
+  // A layer whose picture takes longer than this to draw (the snow, the wind particles' field
+  // on a slower phone) isn't drawn again while the finger is still moving, which made the
+  // whole map stutter, but as soon as it pauses for PAN_PAUSE_MS (and when it lets go).
+  const PAN_SLOW_MS = 35, PAN_PAUSE_MS = 160;
 
   // A canvas over the view in the weather pane that follows the map: draw(ctx, w, h) after
   // each pan and zoom, scaled with the map while it zooms. With prepare(map, w, h), a
@@ -311,7 +315,7 @@
         // caught up when the finger let go).
         // move: a pan draws as it goes, a few times a second, instead of leaving the newly
         // shown part empty until the finger lets go (ben, Dec 2026).
-        this._events = { moveend: this.redraw, resize: this.redraw, zoomanim: this._anim, zoom: this._pinch, move: this._pan };
+        this._events = { moveend: this._end, resize: this.redraw, zoomanim: this._anim, zoom: this._pinch, move: this._pan };
         map.on(this._events, this);
         this.redraw();
       },
@@ -322,6 +326,7 @@
         this._canvas.remove();
         this._canvas = null;
       },
+      _end() { clearTimeout(this._panTimer); this._panTimer = null; this.redraw(); },
       setOpacity(a) { this._alpha = a; if (this._canvas) this._canvas.style.opacity = String(a); return this; },
       _anim(e) {
         this._follow(e.zoom, e.center);
@@ -331,8 +336,12 @@
       },
       _pan() {
         const map = this._map;
-        if (!map || map._animatingZoom || map.getZoom() !== this._zoom || this._panTimer) return;
-        this._panTimer = setTimeout(() => { this._panTimer = null; if (this._map && this._map.getZoom() === this._zoom) this.redraw(); }, PAN_MS);
+        if (!map || map._animatingZoom || map.getZoom() !== this._zoom) return;
+        const slow = (this._cost || 0) > PAN_SLOW_MS;
+        if (this._panTimer && !slow) return;
+        clearTimeout(this._panTimer); // a slow one waits for the finger to pause
+        this._panTimer = setTimeout(() => { this._panTimer = null; if (this._map && this._map.getZoom() === this._zoom) this.redraw(); },
+          slow ? PAN_PAUSE_MS : PAN_MS);
       },
       _follow(zoom, center) {
         if (!this._topLeft || !this._canvas) return;
@@ -363,7 +372,11 @@
         if (this._alpha != null) c.style.opacity = String(this._alpha);
         const ctx = c.getContext("2d");
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const t0 = performance.now();
         draw.call(this, ctx, size.x, size.y, map, ready);
+        // how long a picture takes (smoothed), for the pans above
+        const ms = performance.now() - t0;
+        this._cost = this._cost == null ? ms : 0.6 * this._cost + 0.4 * ms;
       },
     });
     return new Layer();
