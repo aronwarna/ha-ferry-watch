@@ -78,6 +78,34 @@ async def fetch_run(session: aiohttp.ClientSession | None, now: float,
     return b.run(min_share=0.3, info={"source": "open-meteo"})
 
 
+POINT_KM = 12  # how far the model's sea cell may be from the place asked about
+
+
+async def point(lat: float, lon: float, now: float, get_json: GetJson) -> dict[str, Any] | None:
+    """The marine forecast at one place for the forecast view: {"times", field: [...]} with
+    the wave height in metres and the sea level in cm, or None when the model's nearest sea
+    cell is more than POINT_KM away (inland)."""
+    from .geo import distance_m
+    start = int(now // 3600 * 3600)
+    params = {"latitude": f"{lat:.3f}", "longitude": f"{lon:.3f}", "hourly": ",".join(PARAMS.values()),
+              "timeformat": "unixtime", "timezone": "GMT", "forecast_hours": str(HOURS + 1), "cell_selection": "sea"}
+    answer = await get_json(URL, params)
+    place = answer[0] if isinstance(answer, list) else answer
+    cell = (place.get("latitude"), place.get("longitude"))
+    if None in cell or distance_m(lat, lon, *cell) > POINT_KM * 1000:
+        return None
+    hourly = place.get("hourly") or {}
+    times = [int(t) for t in hourly.get("time") or [] if int(t) >= start]
+    if not times:
+        return None
+    out: dict[str, Any] = {"times": times}
+    first = len(hourly["time"]) - len(times)
+    for f, name in PARAMS.items():
+        col = (hourly.get(name) or [])[first:first + len(times)]
+        out[f] = [None if v is None else round(v * 100 if f in CM else v, 2) for v in col]
+    return out
+
+
 LAYERS = [
     ("waves", "Waves", ["wave", "wdir", "period", "swell", "sdir"], "#0369a1", "waves",
      "Significant wave height with moving swell lines in the direction the waves travel. Tap for period and swell."),

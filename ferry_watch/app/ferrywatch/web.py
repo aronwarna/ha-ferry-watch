@@ -391,6 +391,7 @@ class Web:
         r.add_get("/api/stations", self.stations)
         r.add_get("/api/stations/{fmisid}/history", self.station_history)
         r.add_get("/api/stations/{fmisid}/series", self.station_series)
+        r.add_get("/api/forecast-here", self.forecast_here)
         r.add_get("/api/harbours", self.harbours)
         r.add_get("/api/ashore", self.ashore)
         r.add_get("/api/reserves", self.reserves)
@@ -1542,6 +1543,30 @@ class Web:
         if data is None:
             raise web.HTTPNotFound()
         return web.json_response(data, dumps=lambda o: json.dumps(o, separators=(",", ":")))
+
+    async def forecast_here(self, request: web.Request) -> web.Response:
+        """The forecast view: lat=&lon= gives the weather model's next 48 hours there (FMI's
+        point forecast, waves by the sea) and the nearest station's last 24 hours."""
+        from .forecast import BOUNDS
+        try:
+            lat, lon = float(request.query["lat"]), float(request.query["lon"])
+        except (KeyError, ValueError):
+            raise web.HTTPBadRequest(text="lat=&lon=") from None
+        if not (BOUNDS[0] <= lat <= BOUNDS[2] and BOUNDS[1] <= lon <= BOUNDS[3]):
+            raise web.HTTPNotFound(text="outside the weather model's area")
+        fc, obs = await asyncio.gather(self.fw.points.at(lat, lon), self.fw.stations.observed(lat, lon),
+                                       return_exceptions=True)
+        if isinstance(fc, BaseException) or fc is None:
+            if isinstance(fc, BaseException):
+                _LOGGER.warning("Forecast here failed", exc_info=fc)
+            raise web.HTTPServiceUnavailable(text="the forecast could not be fetched just now",
+                                             headers={"Cache-Control": "no-store"})
+        if isinstance(obs, BaseException):
+            _LOGGER.info("Readings for the forecast view: %s", obs)
+            obs = None
+        return web.json_response({**fc, "lat": lat, "lon": lon, "obs": obs},
+                                 dumps=lambda o: json.dumps(o, separators=(",", ":")),
+                                 headers={"Cache-Control": "max-age=300"})
 
     async def harbours(self, request: web.Request) -> web.Response:
         """Harbours in a box (bbox=west,south,east,north), or by name (q=..., near=lat,lon)."""

@@ -330,7 +330,7 @@
      builder; canvas(): the shared canvas for points; onChange(): the list or its errors
      changed (re-render the menu); strip: the ship chips, which the bar sits above and
      gives way with (a card, a replay or the area editor has the bottom then). */
-  function create({ map, store, switchRow, canvas, onChange = () => {}, strip = null, canTap = () => true }) {
+  function create({ map, store, switchRow, canvas, onChange = () => {}, strip = null, canTap = () => true, openForecast = null }) {
     const pane = map.createPane("weather");
     pane.style.zIndex = 350; // over the chart tiles, under tracks and ships
     pane.style.pointerEvents = "none";
@@ -1797,12 +1797,21 @@
       if (!parts.length) return;
       const daily = active().every((e) => (e.ov.valid_for || 0) >= 86400);
       const when = t != null && active().length && !daily ? `<div class="wx-pick-time">${esc(timeLabel(t, now()).clock)}</div>` : "";
-      const html = parts.map(([main, ...rest], i) => `<div class="wx-pick${i ? " more" : ""}"><strong>${esc(main)}</strong>${rest.filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`).join("") + when;
+      // The weather model's next 48 hours here, large (forecastview.js), inside its area.
+      const quiet = parts.every((p) => p.quiet);
+      const fc = openForecast && !quiet && latlng.lat >= 55.5 && latlng.lat <= 66.9 && latlng.lng >= 13.4 && latlng.lng <= 32.6
+        ? '<button type="button" class="wx-pick-fc">48-hour forecast here ›</button>' : "";
+      const html = parts.map(([main, ...rest], i) => `<div class="wx-pick${i ? " more" : ""}"><strong>${esc(main)}</strong>${rest.filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`).join("") + when + fc;
       picker = L.popup({ className: "wx-popup", offset: [0, -4], autoPan: false, closeButton: false })
         .setLatLng(latlng).setContent(html).openOn(map);
+      picker.getElement()?.querySelector(".wx-pick-fc")?.addEventListener("click", (ev) => {
+        L.DomEvent.stop(ev);
+        map.closePopup(picker);
+        openForecast(latlng.lat, latlng.lng);
+      });
       // Nothing there (no ice, no value worth keeping): the box goes away by itself.
       clearTimeout(pickerTimer);
-      if (parts.every((p) => p.quiet)) {
+      if (quiet) {
         const mine = picker;
         pickerTimer = setTimeout(() => { if (map.hasLayer(mine)) map.closePopup(mine); }, 2500);
       }

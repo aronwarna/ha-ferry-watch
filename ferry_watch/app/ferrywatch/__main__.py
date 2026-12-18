@@ -231,6 +231,11 @@ class FerryWatch:
                                lambda: {*self.tracker.ships, *self.fleet_tracker.ships}, fake_traffic)
         self.stations = Stations(self.session, fake_stations)
         self._register_weather_layers()
+        if os.environ.get("FW_SIMULATE") == "1":
+            from .simweather import fake_fmi_fetch, fake_marine_json
+            self.points = forecast.PointForecasts(self.session, fake_fmi_fetch, None, fake_marine_json)
+        else:
+            self.points = forecast.PointForecasts(self.session)
         # The wind is checked against the stations' readings (when they are read anyway); it
         # comes with the weather model's run.
         wind.register(self.overlays, self.stations, fake_forecast, shared=forecast.RUN_ID)

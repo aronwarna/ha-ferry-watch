@@ -34,6 +34,8 @@ BBOX = "19,59.3,30,66"  # lon/lat: all Finnish coastal and sea waters
 WEATHER_QUERY = "fmi::observations::weather::multipointcoverage"
 WEATHER_PARAMS = "windspeedms,windgust,winddirection,temperature"
 HISTORY_PARAMS = "windspeedms,windgust"
+OBS_HOURS = 24  # hours of readings before the forecast view's "now"
+OBS_NEAR_KM = 40  # how far a station may be to stand for a place's past
 WAVE_QUERY = "fmi::observations::wave::multipointcoverage"
 WAVE_PARAMS = "WaveHs,TWATER"
 SEA_QUERY = "fmi::observations::mareograph::multipointcoverage"
@@ -493,6 +495,36 @@ class Stations:
             if km <= NEAR_KM:
                 rows.append({"id": other["id"], "name": other["name"], "km": round(km, 1)})
         return sorted(rows, key=lambda r: r["km"])[:count]
+
+    async def observed(self, lat: float, lon: float, hours: int = OBS_HOURS) -> dict[str, Any] | None:
+        """The forecast view's past: the nearest station's wind and air temperature over the
+        last `hours`, hour by hour (None where missing), when one is within OBS_NEAR_KM."""
+        await self.latest()
+        best = None
+        for st in self.stations.values():
+            if "ws" not in st and "t" not in st:
+                continue
+            km = distance_m(lat, lon, st["lat"], st["lon"]) / 1000
+            if km <= OBS_NEAR_KM and (best is None or km < best[0]):
+                best = (km, st)
+        if best is None:
+            return None
+        km, st = best
+        now = time.time()
+        t0 = int(now // 3600 * 3600) - (hours - 1) * 3600
+        got = await self._hours(WEATHER_QUERY, WEATHER_PARAMS, st["id"], t0, now)
+        if not got:
+            return None
+        names = (("ws", "windspeedms"), ("wg", "windgust"), ("wd", "winddirection"), ("t", "temperature"))
+        arrays: dict[str, list[float | None]] = {k: [None] * hours for k, _ in names}
+        for ts, vals in got.items():
+            k = (ts - t0) // 3600
+            if 0 <= k < hours:
+                for key, field in names:
+                    if field in vals:
+                        arrays[key][k] = vals[field]
+        return {"id": st["id"], "name": st["name"], "km": round(km, 1), "lat": st["lat"], "lon": st["lon"],
+                "t0": t0, "n": hours, **arrays}
 
     async def series(self, fmisid: int, hours: int = 168, wind_id: int | None = None) -> dict[str, Any] | None:
         """The sea and wind view: a station's waves, sea temperature and wind, hour by hour

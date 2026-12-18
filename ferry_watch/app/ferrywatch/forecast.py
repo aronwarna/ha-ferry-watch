@@ -21,6 +21,7 @@ the panel only its own fields.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import time
@@ -266,3 +267,98 @@ def overlays(fetch: Fetch | None = None, get_json: Callable | None = None, **cha
 def register(registry: Overlays, fetch: Fetch | None = None, get_json: Callable | None = None, **changes: Any) -> None:
     for o in overlays(fetch, get_json, **changes):
         registry.register(o)
+
+
+# --- one place: the "Forecast here" view ------------------------------------------------------
+
+POINT_KEEP = 1800  # s a place's forecast is kept (FMI's runs come every 3 hours)
+POINT_PLACES = 40  # places kept at most
+
+
+async def fetch_fmi_point(lat: float, lon: float, now: float, fetch: Fetch, queries: list[str]) -> dict[str, Any]:
+    """FMI's own forecast for one place: the model at its 2.5 km grid point, not the colour
+    layers' points 33 km apart (an island's wind, a bay's temperature)."""
+    where = [(round(lat, 4), round(lon, 4))]
+    err: Exception | None = None
+    for query in list(queries):
+        for names in (FMI_PARAMS, FMI_PARAMS[:-1]):
+            b = RunBuilder(hours(now), FIELDS, where, SCALE)
+            try:
+                text = await fetch(WFS, request_params(query, [n for n, _ in names], where, now))
+                fields, rows = parse_coverage(text, ",".join(n for n, _ in names))
+                add_answer(b, 0, where, fields, rows, names)
+            except aiohttp.ClientResponseError as e:
+                err = e
+                if e.status != 400:
+                    raise
+                continue
+            return b.run(info={"source": "fmi"})
+    raise err or ValueError("no stored query answered")
+
+
+async def fetch_open_meteo_point(lat: float, lon: float, now: float, get_json: Callable) -> dict[str, Any]:
+    b = RunBuilder(hours(now), FIELDS, [(lat, lon)], SCALE)
+    params = {"latitude": f"{lat:.3f}", "longitude": f"{lon:.3f}", "hourly": ",".join(OM_PARAMS.values()),
+              "wind_speed_unit": "ms", "timeformat": "unixtime", "forecast_hours": str(HOURS + 1), "timezone": "GMT"}
+    add_open_meteo(b, 0, await get_json(OPEN_METEO, params))
+    return b.run(info={"source": "open-meteo"})
+
+
+def columns(run: dict[str, Any]) -> dict[str, Any]:
+    """A one-place run as {"times": [...], field: [value per time]} (None where missing)."""
+    from .overlays import MISSING
+    out: dict[str, Any] = {"times": list(run["times"])}
+    for j, f in enumerate(run["fields"]):
+        col = []
+        for t in run["times"]:
+            v = run["values"][str(t)][j]
+            col.append(None if v == MISSING else round(v / run["scale"][j], 2))
+        out[f] = col
+    return out
+
+
+class PointForecasts:
+    """The weather model's next 48 hours at one place, for the forecast view: FMI's point
+    forecast, Open-Meteo's if FMI fails, and the marine model's waves and sea temperature
+    when the place is on or by the sea. Asked only when the view opens; kept half an hour."""
+
+    def __init__(self, session: aiohttp.ClientSession | None, fetch: Fetch | None = None,
+                 get_json: Callable | None = None, marine_get: Callable | None = None):
+        text, js = http_getters(session)
+        self._fetch = fetch or text
+        self._get_json = get_json or js
+        self._marine_get = marine_get or js
+        self._queries = list(QUERIES)
+        self._kept: dict[tuple[float, float], tuple[float, dict[str, Any]]] = {}
+
+    async def at(self, lat: float, lon: float, now: float | None = None) -> dict[str, Any] | None:
+        now = now or time.time()
+        key = (round(lat, 2), round(lon, 2))  # about a kilometre
+        kept = self._kept.get(key)
+        if kept and now - kept[0] < POINT_KEEP:
+            return kept[1]
+        from . import marine
+        weather, sea = await asyncio.gather(self._weather(lat, lon, now), marine.point(lat, lon, now, self._marine_get),
+                                            return_exceptions=True)
+        if isinstance(weather, BaseException):
+            _LOGGER.info("Forecast for %.3f, %.3f: %s", lat, lon, weather)
+            return kept[1] if kept else None
+        if isinstance(sea, BaseException):
+            _LOGGER.debug("Marine forecast for %.3f, %.3f: %s", lat, lon, sea)
+            sea = None
+        out = {**weather, "sea": sea, "fetched": int(now)}
+        if len(self._kept) >= POINT_PLACES:
+            self._kept.pop(min(self._kept, key=lambda k: self._kept[k][0]))
+        self._kept[key] = (now, out)
+        return out
+
+    async def _weather(self, lat: float, lon: float, now: float) -> dict[str, Any]:
+        try:
+            run = await fetch_fmi_point(lat, lon, now, self._fetch, self._queries)
+        except Exception as err:  # noqa: BLE001 - the other source usually still works
+            _LOGGER.info("Forecast here: FMI failed (%s), trying Open-Meteo", err)
+            run = await fetch_open_meteo_point(lat, lon, now, self._get_json)
+        out = columns(run)
+        out["source"] = run["info"]["source"]
+        return out
+
