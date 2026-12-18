@@ -294,7 +294,7 @@
 
   /* api(path): fetch JSON; map: the Leaflet map; day(): the time bar's day as an ISO date,
      or null for today; openSnow(key) / openClimate(key): the big views. */
-  function create({ api, map, day = () => null, openSnow, openClimate, openSea = null, liveGraph = null }) {
+  function create({ api, map, day = () => null, openSnow, openClimate, openSea = null, openForecast = null, liveGraph = null }) {
     let popup = null, asked = 0;
     const liveKept = new Map(); // station id -> [ms, points]
     let lastTab = "live"; // the tab chosen last, for the next card (wherever it was opened from)
@@ -351,6 +351,10 @@
       const content = document.createElement("div");
       content.innerHTML = html(d, tab);
       const card = content.firstElementChild;
+      // the weather model's next 48 hours here, with this station's last 24 (forecastview.js)
+      if (openForecast && d.lat != null && d.lon != null) {
+        card.insertAdjacentHTML("beforeend", '<button type="button" class="sc-row sc-fc" data-go="forecast">48-hour forecast here<span class="sc-more" aria-hidden="true">›</span></button>');
+      }
       const setTab = (t) => {
         if (!content.querySelector(`.sc-${t}`)) return;
         card.dataset.tab = t;
@@ -368,6 +372,7 @@
         map.closePopup(popup);
         // the wind, waves and sea: days to weeks of them, large (seaview.js)
         if (b.dataset.go === "sea") { openSea(d.now.id, d.now.name || d.n); return; }
+        if (b.dataset.go === "forecast") { openForecast(d.lat, d.lon, d.n); return; }
         if (b.dataset.go === "snow") openSnow(d.snow?.k || key);
         else openClimate(d.temp?.k || key);
       });

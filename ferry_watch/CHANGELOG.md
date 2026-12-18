@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.85.8
+
+- **New: Forecast here.** A large chart of the next 48 hours at any one place: from a long
+  press's *What's here* (**48 h forecast**), from the values a tap on the map shows while
+  a weather layer is on, or from a weather station's card. Temperature, wind with gusts
+  and direction, rain or snow, cloud at three heights and, by the sea, the waves, hour by
+  hour with the night shaded. It is FMI's forecast for that very spot (2.5 km), not the
+  colour layers' points 30 km apart. Before "Now", the nearest weather station's last 24
+  hours run into it, so you can see how well the model is doing today. Over it: this
+  hour, the next day's low and high, the strongest gust, the rain to come and the highest
+  waves.
+
 ## 0.85.7
 
 - **Weather layers show at once.** Opening the panel a few hours later, the temperature,
