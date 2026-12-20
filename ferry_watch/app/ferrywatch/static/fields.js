@@ -300,11 +300,44 @@
   // whole map stutter, but as soon as it pauses for PAN_PAUSE_MS (and when it lets go).
   const PAN_SLOW_MS = 35, PAN_PAUSE_MS = 160;
 
+  // A padded picture (canvasLayer's { pad: true }) reaches PAD_PX past the view on each side,
+  // at most PAD_MAX_PX device pixels in all (its pixel ratio lowered past that).
+  const PAD_PX = 300, PAD_MAX_PX = 12e6;
+
+  // The map as a padded picture sees it: the map's own methods, but over a box PAD_PX larger
+  // than the view on each side, fixed where the view was when the drawing started (container
+  // points count from the box's corner, `corner` in absolute px at the map's zoom) whatever
+  // the map does meanwhile. `screen`: where the view is in the box.
+  function frameOf(map, pad) {
+    const zoom = map.getZoom(), size = map.getSize();
+    const corner = map.getPixelBounds().min.subtract([pad, pad]);
+    const W = size.x + 2 * pad, H = size.y + 2 * pad;
+    const at = (x, y) => map.unproject(corner.add([x, y]), zoom);
+    const f = Object.create(map);
+    return Object.assign(f, {
+      base: map, corner, zoom,
+      screen: { x: pad, y: pad, w: size.x, h: size.y },
+      getZoom: () => zoom,
+      getSize: () => L.point(W, H),
+      getPixelBounds: () => L.bounds(corner, corner.add([W, H])),
+      getBounds: () => L.latLngBounds(at(0, H), at(W, 0)),
+      getCenter: () => at(W / 2, H / 2),
+      latLngToContainerPoint: (ll) => map.project(ll, zoom).subtract(corner),
+      containerPointToLatLng: (p) => { const q = L.point(p); return at(q.x, q.y); },
+    });
+  }
+
   // A canvas over the view in the weather pane that follows the map: draw(ctx, w, h) after
   // each pan and zoom, scaled with the map while it zooms. With prepare(map, w, h), a
   // promise of what draw needs (its 5th argument): the picture stays where it is, moving with
   // the map, until that's there.
-  function canvasLayer(draw, prepare) {
+  // { pad: true }: the picture reaches past the view (frameOf; draw and prepare get that
+  // stand-in for the map and the box's size), so a pan brings in what's already drawn instead
+  // of a bare strip (ben, Dec 2026: "the underlying map loads fine but the snow layer
+  // doesn't"). It's drawn again only as the view nears its edge, or settles well off its
+  // middle; settled still well inside, draw runs again on the same box with what was
+  // prepared for it (the snow puts its badges where the view now is, its field kept).
+  function canvasLayer(draw, prepare, { pad = false } = {}) {
     const Layer = L.Layer.extend({
       onAdd(map) {
         this._canvas = L.DomUtil.create("canvas", "wx-canvas leaflet-zoom-animated");
@@ -325,8 +358,22 @@
         this._panTimer = null;
         this._canvas.remove();
         this._canvas = null;
+        this._frame = this._ready = this._corner = null;
       },
-      _end() { clearTimeout(this._panTimer); this._panTimer = null; this.redraw(); },
+      _end() {
+        clearTimeout(this._panTimer);
+        this._panTimer = null;
+        this._place();
+        const map = this._map, f = this._frame;
+        if (pad && f && this._inside(PAD_PX / 2)) {
+          // Settled well inside the picture: drawn again on the same box, for the view's place.
+          const v = map.getPixelBounds().min, s = map.getSize();
+          f.screen = { x: v.x - f.corner.x, y: v.y - f.corner.y, w: s.x, h: s.y };
+          this._draw(map, f, this._ready, true);
+          return;
+        }
+        this.redraw();
+      },
       setOpacity(a) { this._alpha = a; if (this._canvas) this._canvas.style.opacity = String(a); return this; },
       _anim(e) {
         this._follow(e.zoom, e.center);
@@ -337,11 +384,27 @@
       _pan() {
         const map = this._map;
         if (!map || map._animatingZoom || map.getZoom() !== this._zoom) return;
-        const slow = (this._cost || 0) > PAN_SLOW_MS;
+        // A padded picture: nothing to do while the view is well inside it.
+        if (pad && this._inside(PAD_PX / 4)) return;
+        const slow = ((pad ? this._panCost ?? this._cost : this._cost) || 0) > PAN_SLOW_MS;
         if (this._panTimer && !slow) return;
         clearTimeout(this._panTimer); // a slow one waits for the finger to pause
         this._panTimer = setTimeout(() => { this._panTimer = null; if (this._map && this._map.getZoom() === this._zoom) this.redraw(); },
           slow ? PAN_PAUSE_MS : PAN_MS);
+      },
+      // Whether the view, `margin` px wider each way, is all on the picture.
+      _inside(margin) {
+        const map = this._map, c = this._corner;
+        if (!map || !c || map.getZoom() !== this._zoom) return false;
+        const v = map.getPixelBounds();
+        return v.min.x - margin >= c.x && v.min.y - margin >= c.y && v.max.x + margin <= c.x + this._w && v.max.y + margin <= c.y + this._h;
+      },
+      // The picture where it belongs (the map's layer points start afresh when it jumps).
+      _place() {
+        const map = this._map;
+        if (map && this._canvas && this._corner && map.getZoom() === this._zoom) {
+          L.DomUtil.setTransform(this._canvas, this._corner.subtract(map.getPixelOrigin()), 1);
+        }
       },
       _follow(zoom, center) {
         if (!this._topLeft || !this._canvas) return;
@@ -352,19 +415,28 @@
       redraw() {
         const map = this._map;
         if (!map || !this._canvas) return;
-        if (!prepare) { this._draw(map, null); return; }
-        const token = (this._token || 0) + 1, size = map.getSize();
+        const view = pad ? frameOf(map, PAD_PX) : map;
+        if (!prepare) { this._draw(map, view, null); return; }
+        const token = (this._token || 0) + 1, size = view.getSize();
         this._token = token;
-        const go = (ready) => { if (token === this._token && this._map === map && this._canvas) this._draw(map, ready); };
-        Promise.resolve(prepare.call(this, map, size.x, size.y)).then(go, () => go(null));
+        const go = (ready) => {
+          if (token === this._token && this._map === map && this._canvas && map.getZoom() === view.getZoom()) this._draw(map, view, ready);
+        };
+        Promise.resolve(prepare.call(this, view, size.x, size.y)).then(go, () => go(null));
       },
-      _draw(map, ready) {
-        const size = map.getSize(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+      _draw(map, view, ready, again = false) {
+        const size = view.getSize();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2, pad ? Math.sqrt(PAD_MAX_PX / (size.x * size.y)) : 2);
         const c = this._canvas;
-        const pos = map.containerPointToLayerPoint([0, 0]);
-        this._topLeft = map.containerPointToLatLng([0, 0]);
-        this._zoom = map.getZoom();
-        L.DomUtil.setTransform(c, pos, 1);
+        const zoom = view.getZoom(), same = zoom === this._zoom;
+        this._corner = pad ? view.corner : map.getPixelBounds().min;
+        this._w = size.x;
+        this._h = size.y;
+        this._topLeft = view.containerPointToLatLng([0, 0]);
+        this._zoom = zoom;
+        this._frame = pad ? view : null;
+        this._ready = ready;
+        L.DomUtil.setTransform(c, this._corner.subtract(map.getPixelOrigin()), 1);
         c.width = Math.round(size.x * dpr);
         c.height = Math.round(size.y * dpr);
         c.style.width = `${size.x}px`;
@@ -373,10 +445,13 @@
         const ctx = c.getContext("2d");
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         const t0 = performance.now();
-        draw.call(this, ctx, size.x, size.y, map, ready);
-        // how long a picture takes (smoothed), for the pans above
+        draw.call(this, ctx, size.x, size.y, view, ready);
+        if (again) return;
+        // how long a picture takes (smoothed), for the pans above; a padded one's redraws on
+        // a pan (the snow keeps what it worked out) apart from the first at a zoom
         const ms = performance.now() - t0;
         this._cost = this._cost == null ? ms : 0.6 * this._cost + 0.4 * ms;
+        if (pad && same) this._panCost = this._panCost == null ? ms : 0.6 * this._panCost + 0.4 * ms;
       },
     });
     return new Layer();
@@ -1487,5 +1562,5 @@
   for (const id of Object.keys(LAYERS)) if (!renderers[id] && id !== "wind") renderers[id] = fieldRenderer(id);
 
   return { SCALES, LAYERS, colourAt, lut, grid, cell, sample, nearest, fogVis, contours, joinSegments, isolines, tempLevels, extremes, legendFor, fieldRenderer,
-    canvasLayer, renderers, cutTileToWater, waterMask, compass, strikeColour, kpSummary, sunsetWhy, sunWord };
+    canvasLayer, frameOf, renderers, cutTileToWater, waterMask, compass, strikeColour, kpSummary, sunsetWhy, sunWord };
 });

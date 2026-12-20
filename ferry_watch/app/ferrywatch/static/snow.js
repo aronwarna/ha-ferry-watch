@@ -105,6 +105,109 @@
   const PIC_SIGMA = 170, PIC_CORE = 35, PIC_FULL = 170, PIC_REACH = 320; // Decades pictures (km)
   const CELL = 6; // CSS px per field cell
 
+  // The blend at each cell of the field, kept between drawings: it depends only on where the
+  // cell is (on a grid fixed to the map, cellPx apart at the zoom), so a pan works out only
+  // the cells it brings in. In blocks of BLOCK x BLOCK cells, each with the stations that can
+  // reach it, until the readings, the zoom or the mode change. stations: [{lat, lon, v, cm}];
+  // project/unproject: the map's, between lat/lon and px at the zoom.
+  const BLOCK = 16, KEEP_BLOCKS = 900;
+  // The weight of a station d km off (d2 = d * d): Gaussian, sharpened near a station so its
+  // own reading wins there (a bare station isn't tinted by the snow 100 km away). Looked up
+  // (by d2, between WEIGHTS steps): twice as quick as working it out each time.
+  const WEIGHTS = 4096;
+  const weight = (d2) => Math.exp(-d2 / (2 * SIGMA_KM * SIGMA_KM)) / (d2 + MAP_CORE * MAP_CORE);
+  let weights = null;
+  // CSS px a side of a cell at a zoom: CELL px to zoom 7 (about 3.4 km there), about 3.4 km
+  // on to zoom 9 (24 px), then 24 px: the field is a spread between stations tens of km
+  // apart, which finer cells don't make any sharper, only slower to work out.
+  const cellPx = (zoom) => CELL * 2 ** Math.max(0, Math.min(2, zoom - 7));
+  function fieldCells(stations, zoom, project, unproject) {
+    const pxKmEq = 256 * 2 ** zoom / 40075.016, CPX = cellPx(zoom);
+    const R2 = REACH_KM * REACH_KM, perD2 = WEIGHTS / R2;
+    if (!weights) {
+      weights = new Float64Array(WEIGHTS + 2);
+      for (let i = 0; i < weights.length; i++) weights[i] = weight(i / perD2);
+    }
+    const lut = weights;
+    const kmPxAt = (lat) => Math.cos(lat * Math.PI / 180) / pxKmEq; // km per px
+    const st = stations.map((p) => {
+      const q = project([p.lat, p.lon]);
+      return { X: q.x, Y: q.y, kmPx: kmPxAt(p.lat), v: p.v, snow: p.cm >= 1 };
+    });
+    const blocks = new Map();
+    let worked = 0; // cells worked out (for the tests)
+    function block(bx, by, keep) {
+      const key = `${bx},${by}`;
+      let b = blocks.get(key);
+      if (b) { blocks.delete(key); blocks.set(key, b); return b; } // the latest used last
+      if (blocks.size >= keep) for (const k of [...blocks.keys()].slice(0, Math.ceil(keep / 4))) blocks.delete(k);
+      const n = BLOCK * BLOCK, kmPx = new Float64Array(BLOCK);
+      for (let r = 0; r < BLOCK; r++) kmPx[r] = kmPxAt(unproject([0, (by * BLOCK + r) * CPX]).lat);
+      // The stations within reach of any of its cells (in px, at the scale that makes the
+      // most of a km on either side).
+      const X0 = bx * BLOCK * CPX, Y0 = by * BLOCK * CPX, X1 = X0 + (BLOCK - 1) * CPX, Y1 = Y0 + (BLOCK - 1) * CPX;
+      const kmin = Math.min(kmPx[0], kmPx[BLOCK - 1]);
+      const cand = st.filter((p) => {
+        const reach = REACH_KM / Math.min(kmin, p.kmPx);
+        const dx = p.X < X0 ? X0 - p.X : p.X > X1 ? p.X - X1 : 0, dy = p.Y < Y0 ? Y0 - p.Y : p.Y > Y1 ? p.Y - Y1 : 0;
+        return dx * dx + dy * dy < reach * reach;
+      });
+      b = { v: new Float32Array(n), share: new Float32Array(n), km: new Float32Array(n), done: new Uint8Array(n), left: n, kmPx, cand };
+      blocks.set(key, b);
+      return b;
+    }
+    function work(b, i, X, Y, row) {
+      const kmPx = b.kmPx[row];
+      let sw = 0, sv = 0, sb = 0, best = Infinity;
+      for (const p of b.cand) {
+        // km between the cell and the station, at the latitude between them
+        const k = (kmPx + p.kmPx) / 2, kx = (p.X - X) * k, ky = (p.Y - Y) * k;
+        const d2 = kx * kx + ky * ky;
+        if (d2 >= R2) continue;
+        if (d2 < best) best = d2;
+        const t = d2 * perD2, j = t | 0, wgt = lut[j] + (lut[j + 1] - lut[j]) * (t - j);
+        sw += wgt;
+        sv += wgt * p.v;
+        if (p.snow) sb += wgt;
+      }
+      b.v[i] = sw ? sv / sw : NaN;
+      b.share[i] = sw ? sb / sw : 0;
+      b.km[i] = Math.sqrt(best);
+      b.done[i] = 1;
+      worked++;
+      if (--b.left === 0) b.cand = null; // all worked out: the stations aren't needed again
+    }
+    // The cells GX0.. x GY0.. (gw x gh, a cell's centre at px GX * cellPx, GY * cellPx):
+    // their value (NaN: no station within reach), the share of it from stations with snow,
+    // and the km to the nearest station.
+    function cells(GX0, GY0, gw, gh) {
+      const v = new Float32Array(gw * gh), share = new Float32Array(gw * gh), km = new Float32Array(gw * gh);
+      const bx0 = Math.floor(GX0 / BLOCK), bx1 = Math.floor((GX0 + gw - 1) / BLOCK);
+      const by0 = Math.floor(GY0 / BLOCK), by1 = Math.floor((GY0 + gh - 1) / BLOCK);
+      const keep = Math.max(KEEP_BLOCKS, 2 * (bx1 - bx0 + 1) * (by1 - by0 + 1)); // a big screen's too
+      for (let by = by0; by <= by1; by++) {
+        for (let bx = bx0; bx <= bx1; bx++) {
+          const b = block(bx, by, keep);
+          const x0 = Math.max(GX0, bx * BLOCK), x1 = Math.min(GX0 + gw - 1, bx * BLOCK + BLOCK - 1);
+          const y0 = Math.max(GY0, by * BLOCK), y1 = Math.min(GY0 + gh - 1, by * BLOCK + BLOCK - 1);
+          for (let GY = y0; GY <= y1; GY++) {
+            const row = GY - by * BLOCK;
+            for (let GX = x0; GX <= x1; GX++) {
+              const i = row * BLOCK + GX - bx * BLOCK;
+              if (!b.done[i]) work(b, i, GX * CPX, GY * CPX, row);
+              const o = (GY - GY0) * gw + GX - GX0;
+              v[o] = b.v[i];
+              share[o] = b.share[i];
+              km[o] = b.km[i];
+            }
+          }
+        }
+      }
+      return { v, share, km };
+    }
+    return { cells, get blocks() { return blocks.size; }, get worked() { return worked; } };
+  }
+
   // Russia, east of the Finnish and Norwegian border: the border line from Natural Earth's
   // 1:10m land boundaries (public domain), Gulf of Finland to the Barents Sea, ~330 points.
   const RUSSIA = [
@@ -378,9 +481,89 @@
     // The day shown, when it isn't today's readings (a day picked, or the player in the past).
     const pastDay = () => (data?.time != null && isoDay(data.time) < todayIso() ? data.time : null);
 
+    // The field's cells worked out so far (fieldCells): for these readings, zoom and mode.
+    let kept = null;
+    // The coloured field cut to land, as last drawn, and what for: drawn again on the same
+    // box (the map settled inside it), only the badges are placed afresh.
+    let pic = null, picCanvas = null, cellCanvas = null;
+
+    // The field between the stations (worked out in km, on a grid fixed to the map, so
+    // panning doesn't change it), coloured and cut to land, onto picCanvas: at the canvas's
+    // own pixel ratio as lines, else at 1 px a CSS px (a smooth spread, stretched over cells
+    // cellPx wide anyway, cut by a land mask that size: the same look for a quarter of the
+    // pixels, which a padded picture has a lot of).
+    function paintField(w, h, mp, masks, { zoom, corner, pts, diff, lines, dpr }) {
+      if (!kept || kept.data !== data || kept.zoom !== zoom || kept.mode !== mode) {
+        kept = { data, zoom, mode, field: fieldCells(pts, zoom, (ll) => mp.project(ll, zoom), (q) => mp.unproject(q, zoom)) };
+      }
+      const C = cellPx(zoom);
+      const GX0 = Math.floor(corner.x / C + 1e-9), GY0 = Math.floor(corner.y / C + 1e-9);
+      const offX = corner.x - GX0 * C, offY = corner.y - GY0 * C;
+      const gw = Math.ceil(w / C) + 2, gh = Math.ceil(h / C) + 2;
+      const { v: V, share: SH, km: KM } = kept.field.cells(GX0, GY0, gw, gh);
+      const img = lines ? null : new ImageData(gw, gh);
+      const vals = lines ? new Float32Array(gw * gh).fill(NaN) : null;
+      const rgbOf = diff ? diffRgb : mapRgb, tint = new Map(); // colours by 0.1 cm
+      for (let o = 0; o < gw * gh; o++) {
+        const v = V[o];
+        if (Number.isNaN(v)) continue;
+        // How much of the blend comes from stations with snow: where the nearby stations
+        // read 0, the snow 30-50 km away doesn't tint the ground around them.
+        const share = SH[o];
+        const f = Math.max(0, Math.min(1, (KM[o] - FULL_KM) / (REACH_KM - FULL_KM)));
+        const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
+        if (lines) { if (cover >= 0.35) vals[o] = v; continue; }
+        let alpha;
+        if (diff) {
+          if (Math.abs(v) < 1) continue;
+          alpha = Math.min(0.85, 0.3 + Math.abs(v) / 25);
+        } else {
+          if (v < 1) continue; // under 1 cm counts as bare: no colour
+          const g = Math.max(0, Math.min(1, (share - 0.25) / 0.5));
+          alpha = Math.min(1, (v - 0.5) / 3) * (0.52 + 0.36 * Math.min(1, v / 40)) * g * g * (3 - 2 * g);
+          if (alpha < 0.03) continue;
+        }
+        const t = Math.round(v * 10);
+        let rgb = tint.get(t);
+        if (!rgb) tint.set(t, (rgb = rgbOf(t / 10)));
+        const j = 4 * o;
+        img.data[j] = rgb[0]; img.data[j + 1] = rgb[1]; img.data[j + 2] = rgb[2];
+        img.data[j + 3] = Math.round(255 * alpha * cover);
+      }
+      // On a canvas of its own, so cutting it to land leaves the station marks alone.
+      const k = lines ? dpr : 1;
+      picCanvas ||= document.createElement("canvas");
+      picCanvas.width = Math.round(w * k); // (also clears it)
+      picCanvas.height = Math.round(h * k);
+      const fc = picCanvas.getContext("2d");
+      fc.setTransform(k, 0, 0, k, 0, 0);
+      if (lines) {
+        globalThis.FerryFields?.isolines(fc, { vals, nx: gw, ny: gh, x0: -offX, y0: -offY, step: C },
+          diff ? DIFF_LINES : DEPTH_LINES, { w, h });
+      } else {
+        cellCanvas ||= document.createElement("canvas");
+        cellCanvas.width = gw;
+        cellCanvas.height = gh;
+        cellCanvas.getContext("2d").putImageData(img, 0, 0);
+        fc.imageSmoothingEnabled = true;
+        fc.imageSmoothingQuality = "high";
+        fc.drawImage(cellCanvas, -offX - C / 2, -offY - C / 2, gw * C, gh * C);
+      }
+      if (masks?.land) { // snow lies on land: Natural Earth's land is kept
+        fc.globalCompositeOperation = "destination-in";
+        fc.drawImage(masks.land, 0, 0, w, h);
+        fc.globalCompositeOperation = "source-over";
+      }
+    }
+
     function draw(ctx, w, h, mp, masks) {
       hits = [];
-      drawn = masks?.land ? { land: masks.land, zoom: mp.getZoom(), corner: mp.containerPointToLatLng([0, 0]) } : null;
+      const zoom = mp.getZoom();
+      // The canvas's corner in px at the zoom: where the badges and the land are, whatever
+      // the map does after.
+      const corner = mp.project(mp.containerPointToLatLng([0, 0]), zoom);
+      hitZoom = zoom;
+      drawn = masks?.land ? { land: masks.land, zoom, x: corner.x, y: corner.y } : null;
       if (!data) return;
       const ic = at("cm"), keys = data.info?.keys || [], names = data.info?.names || [];
       const ia = data.fields.includes("age") ? at("age") : -1; // days old: today's not in yet
@@ -390,134 +573,54 @@
         if (p[ic] == null) return;
         if (diff && p[ic + 1] == null) return;
         const s = mp.latLngToContainerPoint([p[0], p[1]]);
-        pts.push({ x: s.x, y: s.y, lat: p[0], lon: p[1], kmPx: Math.cos(p[0] * Math.PI / 180) / (256 * 2 ** mp.getZoom() / 40075.016),
+        pts.push({ x: s.x, y: s.y, lat: p[0], lon: p[1],
           cm: p[ic], normal: p[ic + 1], key: keys[i], name: names[i], age: ia >= 0 ? p[ia] || 0 : 0,
           v: diff ? p[ic] - p[ic + 1] : p[ic] });
       });
       if (!pts.length) return;
-      // Worked out in km, on a grid fixed to the map (not the screen), so panning doesn't
-      // change it: the cells' distances use each row's own scale (Mercator stretches north).
-      const zoom = mp.getZoom();
       const pxKmEq = 256 * 2 ** zoom / 40075.016;
-      const origin = mp.project(mp.containerPointToLatLng([0, 0]), zoom);
-      const offX = ((origin.x % CELL) + CELL) % CELL, offY = ((origin.y % CELL) + CELL) % CELL;
-      const north = mp.containerPointToLatLng([0, 0]).lat;
-      const pxKmMax = pxKmEq / Math.cos(Math.min(85, Math.abs(north)) * Math.PI / 180);
-      const Rpx = REACH_KM * pxKmMax;
-      const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
       const lines = style.mode === "lines";
       if (REACH_KM * pxKmEq * 2 > CELL * 1.5) {
-        const gw = Math.ceil(w / CELL) + 2, gh = Math.ceil(h / CELL) + 2;
-        const img = new ImageData(gw, gh);
-        const vals = lines ? new Float32Array(gw * gh).fill(NaN) : null;
-        // Stations in buckets Rpx wide, so each cell looks only at the 3 x 3 round it.
-        const buckets = new Map();
-        for (const p of pts) {
-          if (p.x < -Rpx || p.y < -Rpx || p.x > w + Rpx || p.y > h + Rpx) continue;
-          const k = `${Math.floor(p.x / Rpx)},${Math.floor(p.y / Rpx)}`;
-          if (!buckets.has(k)) buckets.set(k, []);
-          buckets.get(k).push(p);
+        const dpr = ctx.getTransform().a || 1;
+        const key = [data, zoom, mode, style.mode, corner.x, corner.y, w, h, masks?.land || null, dpr];
+        if (!pic || pic.some((k, i) => k !== key[i])) {
+          paintField(w, h, mp, masks, { zoom, corner, pts, diff, lines, dpr });
+          pic = key;
         }
-        let near = [], nearKey = "";
-        for (let gy = 0; gy < gh; gy++) {
-          const y = gy * CELL - offY;
-          const lat = mp.containerPointToLatLng([0, y]).lat;
-          const kmPx = Math.cos(lat * Math.PI / 180) / pxKmEq; // km per px on this row
-          for (let gx = 0; gx < gw; gx++) {
-            const x = gx * CELL - offX;
-            const bx = Math.floor(x / Rpx), by = Math.floor(y / Rpx), key = `${bx},${by}`;
-            if (key !== nearKey) {
-              nearKey = key;
-              near = [];
-              for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-                const got = buckets.get(`${bx + dx},${by + dy}`);
-                if (got) near = near.concat(got);
-              }
-            }
-            let sw = 0, sv = 0, sb = 0, best = Infinity;
-            for (const p of near) {
-              // km between the cell and the station, at the latitude between them
-              const kx = (p.x - x) * (kmPx + p.kmPx) / 2, ky = (p.y - y) * (kmPx + p.kmPx) / 2;
-              const d2 = kx * kx + ky * ky;
-              if (d2 >= R2) continue;
-              if (d2 < best) best = d2;
-              // Gaussian, sharpened near a station so its own reading wins there (a
-              // bare station isn't tinted by the snow 100 km away).
-              const wgt = Math.exp(-d2 * inv2s2) / (d2 + MAP_CORE * MAP_CORE);
-              sw += wgt;
-              sv += wgt * p.v;
-              if (p.cm >= 1) sb += wgt;
-            }
-            if (!sw) continue;
-            const v = sv / sw;
-            // How much of the blend comes from stations with snow: where the nearby stations
-            // read 0, the snow 30-50 km away doesn't tint the ground around them.
-            const share = sb / sw;
-            const dist = Math.sqrt(best);
-            const f = Math.max(0, Math.min(1, (dist - FULL_KM) / (REACH_KM - FULL_KM)));
-            const cover = 1 - f * f * (3 - 2 * f); // smoothstep: a soft edge, no ring
-            if (lines) { if (cover >= 0.35) vals[gy * gw + gx] = v; continue; }
-            let alpha;
-            if (diff) {
-              if (Math.abs(v) < 1) continue;
-              alpha = Math.min(0.85, 0.3 + Math.abs(v) / 25);
-            } else {
-              if (v < 1) continue; // under 1 cm counts as bare: no colour
-              const g = Math.max(0, Math.min(1, (share - 0.25) / 0.5));
-              alpha = Math.min(1, (v - 0.5) / 3) * (0.52 + 0.36 * Math.min(1, v / 40)) * g * g * (3 - 2 * g);
-              if (alpha < 0.03) continue;
-            }
-            const [r, g, bl] = diff ? diffRgb(v) : mapRgb(v);
-            const j = 4 * (gy * gw + gx);
-            img.data[j] = r; img.data[j + 1] = g; img.data[j + 2] = bl;
-            img.data[j + 3] = Math.round(255 * alpha * cover);
-          }
-        }
-        // On a canvas of its own, so cutting it to land leaves the station marks alone.
-        const field = document.createElement("canvas");
-        field.width = ctx.canvas.width; field.height = ctx.canvas.height;
-        const fc = field.getContext("2d");
-        fc.setTransform(ctx.getTransform());
-        if (lines) {
-          globalThis.FerryFields?.isolines(fc, { vals, nx: gw, ny: gh, x0: -offX, y0: -offY, step: CELL },
-            diff ? DIFF_LINES : DEPTH_LINES, { w, h });
-        } else {
-          const small = document.createElement("canvas");
-          small.width = gw; small.height = gh;
-          small.getContext("2d").putImageData(img, 0, 0);
-          fc.imageSmoothingEnabled = true;
-          fc.imageSmoothingQuality = "high";
-          fc.drawImage(small, -offX - CELL / 2, -offY - CELL / 2, gw * CELL, gh * CELL);
-        }
-        if (masks?.land) { // snow lies on land: Natural Earth's land is kept
-          fc.globalCompositeOperation = "destination-in";
-          fc.drawImage(masks.land, 0, 0, w, h);
-        }
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(field, 0, 0);
-        ctx.restore();
+        ctx.drawImage(picCanvas, 0, 0, w, h);
       }
       // The stations: one badge with the depth right on the station where there's room
       // (deepest first), ringed in its colour; a small dot for those crowded out.
       // Zoomed out, a few badges well apart (wider apart on a phone) and nothing else: the
       // colour field already shows the spread. The stations crowded out get a small dot
       // only from zoom 7, and bare ones only from zoom 8.
-      const phone = w < 600;
+      // A padded picture (fields.js) reaches past the view (`screen` in it): the view's
+      // stations are placed first, as without the margin, then the margin's, so a pan brings
+      // in badges already drawn.
+      const scr = mp.screen || { x: 0, y: 0, w, h };
+      const near = (p, m) => p.x > scr.x - m && p.y > scr.y - m && p.x < scr.x + scr.w + m && p.y < scr.y + scr.h + m;
+      const phone = scr.w < 600;
       const gapX = zoom <= 5 ? (phone ? 64 : 48) : zoom <= 6 ? (phone ? 52 : 40) : 30;
       const gapY = zoom <= 5 ? (phone ? 40 : 30) : zoom <= 6 ? (phone ? 32 : 24) : 18;
       const placed = [], dots = [];
       pts.sort((p, q) => q.cm - p.cm);
-      const onMarks = new Map();
+      const inView = [], around = [];
       for (const p of pts) {
         if (p.x < -20 || p.y < -20 || p.x > w + 20 || p.y > h + 20) continue;
+        (near(p, 20) ? inView : around).push(p);
+      }
+      const onMarks = new Map();
+      for (const p of inView.concat(around)) {
         const under = shared?.at(p.lat, p.lon, mp);
         if (under != null) { // its tag goes on the weather station's marker instead
           if (!onMarks.has(under)) onMarks.set(under, p);
           continue;
         }
-        // No half badges at the edge, nor under the button column on a phone.
-        const inside = p.x > 18 && p.x < w - (phone ? 72 : 18) && p.y > 12 && p.y < h - 12;
+        // No half badges at the view's edge, nor under the button column on a phone; in the
+        // margin, none at the picture's edge nor peeking into the view.
+        const inside = near(p, 20)
+          ? p.x > scr.x + 18 && p.x < scr.x + scr.w - (phone ? 72 : 18) && p.y > scr.y + 12 && p.y < scr.y + scr.h - 12
+          : p.x > 18 && p.x < w - 18 && p.y > 12 && p.y < h - 12 && !near(p, 40);
         const free = inside && placed.every((q) => Math.abs(q.x - p.x) > gapX || Math.abs(q.y - p.y) > gapY);
         // As lines over another layer's colours, the numbers only zoomed in.
         if (free && (lines ? zoom >= 7 : zoom >= 7 || p.cm > 0 || (diff && Math.abs(p.v) >= 1))) placed.push(p);
@@ -577,7 +680,7 @@
           ctx.moveTo(ax - 3, y + (up ? 2 : -2)); ctx.lineTo(ax + 3, y + (up ? 2 : -2)); ctx.lineTo(ax, y + (up ? -3 : 3));
           ctx.fill();
         }
-        if (p.key) hits.push({ x: p.x, y: p.y, hw: tw / 2 + 3, key: p.key, lat: p.lat, lon: p.lon, name: p.name });
+        if (p.key) hits.push({ x: corner.x + p.x, y: corner.y + p.y, hw: tw / 2 + 3, key: p.key, lat: p.lat, lon: p.lon, name: p.name });
       }
       if (shared) {
         const tags = new Map();
@@ -585,7 +688,7 @@
           const col = fillOf(p);
           tags.set(k, { cm: p.cm, v: p.v, diff, age: Boolean(p.age), rgb: col, ink: inkOn(col) });
           // A tap on that marker still opens the snow station's winters (as the badge did).
-          if (p.key) hits.push({ x: p.x, y: p.y, hw: 13, key: p.key, lat: p.lat, lon: p.lon, name: p.name });
+          if (p.key) hits.push({ x: corner.x + p.x, y: corner.y + p.y, hw: 13, key: p.key, lat: p.lat, lon: p.lon, name: p.name });
         }
         shared.set(tags);
       }
@@ -594,11 +697,13 @@
     // A tap on a badge opens that station's winters, even where a weather station's or a
     // ship's marker sits on the same spot (they would take the tap otherwise: the
     // FMI stations measure snow and weather at the same place).
-    let hits = [], hitMap = null;
+    // hits: where the badges are, in px at the zoom they were drawn at (hitZoom), so they
+    // still hold after a pan that didn't draw the picture again.
+    let hits = [], hitMap = null, hitZoom = null;
     function badgeAt(ev) {
-      if (!layer || !mapRef || !hits.length) return null;
-      const r = mapRef.getContainer().getBoundingClientRect();
-      const x = ev.clientX - r.left, y = ev.clientY - r.top;
+      if (!layer || !mapRef || !hits.length || mapRef.getZoom() !== hitZoom) return null;
+      const r = mapRef.getContainer().getBoundingClientRect(), o = mapRef.getPixelBounds().min;
+      const x = o.x + ev.clientX - r.left, y = o.y + ev.clientY - r.top;
       return hits.find((b) => Math.abs(b.x - x) <= b.hw && Math.abs(b.y - y) <= 11) || null;
     }
     function listenForBadges(map) {
@@ -622,7 +727,19 @@
       }, { passive: true });
     }
 
-    const prepare = async (mp, w, h) => (data ? { land: await landMask(api, mp, w, h) } : null);
+    // The land for the box drawn, kept for the next drawing of the same box (a day stepped
+    // through, the weather stations moved); zoomed in, where the chart's water sharpens the
+    // coast as it comes in, made afresh each time.
+    let landKept = null;
+    const prepare = async (mp, w, h) => {
+      if (!data) return null;
+      const zoom = mp.getZoom(), c = mp.project(mp.containerPointToLatLng([0, 0]), zoom);
+      const key = `${zoom}|${c.x}|${c.y}|${w}|${h}`;
+      if (zoom < SHARP_Z && landKept?.key === key) return { land: landKept.land };
+      const land = await landMask(api, mp, w, h);
+      landKept = zoom < SHARP_Z && land ? { key, land } : null;
+      return { land };
+    };
 
     function nearest(latlng, mp) {
       if (!data) return null;
@@ -638,10 +755,10 @@
     }
 
     // Whether a spot is land on the picture last drawn (the snow is cut to it): null when
-    // the map has moved since, or there's no mask to ask.
+    // the map has zoomed since, the spot is off it, or there's no mask to ask.
     function onLand(latlng, mp) {
-      if (!drawn || mp.getZoom() !== drawn.zoom || !mp.containerPointToLatLng([0, 0]).equals(drawn.corner, 1e-7)) return null;
-      const q = mp.latLngToContainerPoint(latlng), x = Math.round(q.x), y = Math.round(q.y);
+      if (!drawn || mp.getZoom() !== drawn.zoom) return null;
+      const q = mp.project(latlng, drawn.zoom), x = Math.round(q.x - drawn.x), y = Math.round(q.y - drawn.y);
       if (x < 0 || y < 0 || x >= drawn.land.width || y >= drawn.land.height) return null;
       try { return drawn.land.getContext("2d").getImageData(x, y, 1, 1).data[3] > 96; } catch { return null; }
     }
@@ -651,14 +768,14 @@
     function fieldAt(lat, lon) {
       const ic = at("cm"), diff = mode === "diff";
       const kmY = 111.2, kmX = 111.2 * Math.cos(lat * Math.PI / 180);
-      const inv2s2 = 1 / (2 * SIGMA_KM * SIGMA_KM), R2 = REACH_KM * REACH_KM;
+      const R2 = REACH_KM * REACH_KM;
       let sw = 0, sv = 0, sb = 0, best = Infinity, near = -1;
       data.points.forEach((p, i) => {
         if (p[ic] == null || (diff && p[ic + 1] == null)) return;
         const kx = (p[1] - lon) * kmX, ky = (p[0] - lat) * kmY, d2 = kx * kx + ky * ky;
         if (d2 < best) { best = d2; near = i; }
         if (d2 >= R2) return;
-        const wgt = Math.exp(-d2 * inv2s2) / (d2 + MAP_CORE * MAP_CORE);
+        const wgt = weight(d2);
         sw += wgt;
         sv += wgt * (diff ? p[ic] - p[ic + 1] : p[ic]);
         if (p[ic] >= 1) sb += wgt;
@@ -785,7 +902,7 @@
         style = st || { mode: "colour" };
         if (!layer) {
           const F = globalThis.FerryFields;
-          layer = F.canvasLayer(function (ctx, w, h, mp, ready) { draw(ctx, w, h, mp, ready); }, prepare);
+          layer = F.canvasLayer(function (ctx, w, h, mp, ready) { draw(ctx, w, h, mp, ready); }, prepare, { pad: true });
           layer.setOpacity(opacity);
           layer.addTo(map);
         } else {
@@ -793,7 +910,7 @@
           layer.redraw();
         }
       },
-      hide() { layer?.remove(); layer = null; data = null; hits = []; drawn = null; shared?.set(new Map()); },
+      hide() { layer?.remove(); layer = null; data = null; hits = []; hitZoom = null; drawn = null; kept = null; pic = null; picCanvas = null; cellCanvas = null; landKept = null; shared?.set(new Map()); },
       refresh() { if (layer && data) layer.redraw(); }, // the weather stations moved or changed
       valueAt(latlng, map) {
         if (!data) return null;
@@ -1576,5 +1693,5 @@
     return { open, close, isOpen: () => !box.hidden, button, renderer };
   }
 
-  return { create, depthColour, depthRgb, dosLabel, seasonLabel, niceMax, mapRenderer, landMask };
+  return { create, depthColour, depthRgb, dosLabel, seasonLabel, niceMax, mapRenderer, landMask, fieldCells, cellPx, weight };
 });

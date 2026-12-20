@@ -6768,9 +6768,10 @@
   }
 
   // Which weather station's marker stands where a snow station is (within a few pixels),
-  // and handing the snow tags to them.
+  // and handing the snow tags to them. mp: the map, or the stand-in a padded picture draws
+  // with (fields.js frameOf; its `base` is the map).
   snowShared.at = (lat, lon, mp) => {
-    if (!stationsLayer || !map.hasLayer(stationsLayer) || mp !== map) return null;
+    if (!stationsLayer || !map.hasLayer(stationsLayer) || (mp?.base || mp) !== map) return null;
     const p = map.latLngToContainerPoint([lat, lon]);
     for (const [id, mark] of stationMarks) {
       if (!stationsLayer.hasLayer(mark.look)) continue;

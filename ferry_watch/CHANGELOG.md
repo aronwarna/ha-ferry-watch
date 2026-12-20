@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.85.10
+
+- **The snow layer keeps up with a pan.** The snow was one picture the size of the screen,
+  drawn again only once the finger let go (about a quarter of a second a picture on a
+  phone-speed processor), so a pan showed bare map with a straight edge until the snow
+  popped in. It is now drawn 300 px past each side of the screen, so a pan brings in snow
+  (and badges) already there, and it is drawn again only when the view nears its edge or
+  settles well off its middle. The snow worked out so far is kept for the next picture,
+  which works out only the part a pan brought in; from zoom 8 in, the spread between the
+  stations is worked out on a grid of about 3.4 km instead of every 6 px, which looks the
+  same and is quicker. A short pan now costs about a tenth of the work it did, a long one
+  a little over half, and the same day drawn again (a weather station moved) almost
+  nothing. Taps on badges and on the field work wherever the map has moved since.
+
 ## 0.85.9
 
 - **A tap on the snow field tells the depth there.** Away from the stations a tap used to
