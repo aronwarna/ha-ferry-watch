@@ -817,8 +817,12 @@ real alert would go out where your phone is now.
 
 Before an alert, Ferry Watch reads your phone's location from Home Assistant.
 If it is older than `phone_max_age_minutes`, it asks the companion app for a
-fresh one and waits up to a minute. Alerts about positions more than 10
-minutes old (for example after a restart) are logged but not sent.
+fresh one and waits up to a minute. While Home Assistant is away (a restart or an
+update), the alert waits and is tried again every half a minute until the
+passage is 10 minutes old. Its minutes to you count from the passage, however
+late it arrives. Alerts about positions more than 10 minutes old are logged but
+not sent. A line crossed while Ferry Watch itself restarts still counts, if it
+was away for less than 20 minutes.
 
 The notification picture is saved in Home Assistant's media folder
 (`/media/ferry_watch`) and removed after 14 days.
@@ -867,6 +871,12 @@ location, other ships and faulty lights are only fetched while the panel is open
 Settings › Copy diagnostics also lists what kept the app busy: a small watcher
 notices whenever the app is occupied for more than a third of a second at a time and
 notes where in the program that was (a sleeping thread and a few kB).
+
+**Backups.** A Home Assistant backup takes along the ship tracks, stats, trips, areas,
+settings and photos, and leaves out what the app downloads again by itself (the chart, map
+tiles and weather layers). The app goes on during the backup but leaves its databases alone
+until the copy is made, so none is copied half way through a change. The log says so: "Backup:
+keeping the databases still" and, a little later, "Backup: done after 12 s".
 
 ## Running without Home Assistant
 

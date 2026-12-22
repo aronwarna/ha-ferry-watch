@@ -19,8 +19,10 @@ from pathlib import Path
 
 import aiohttp
 
+from . import diskfiles
 from .config import USER_AGENT
 from .mapsources import tile_box
+from .redact import reason
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -91,22 +93,20 @@ class Parcels:
             return None
         path = self._path(x, y)
         try:
-            if time.time() - path.stat().st_mtime < MAX_AGE:
+            st = path.stat()
+            if st.st_size and time.time() - st.st_mtime < MAX_AGE:
                 return path.read_bytes()
         except FileNotFoundError:
             pass
         try:
             rows = await self._fetch(s, w, n, e)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
-            self.failing = str(err) or type(err).__name__
+            self.failing = reason(err)
             _LOGGER.warning("Property ids: tile %s/%s failed: %s", x, y, self.failing)
-            return path.read_bytes() if path.exists() else None
+            return path.read_bytes() if diskfiles.filled(path) else None
         self.failing = None
         body = gzip.compress(json.dumps({"rows": rows}, separators=(",", ":")).encode(), 6)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(body)
-        tmp.replace(path)
+        diskfiles.write(path, body)
         return body
 
     async def _fetch(self, s: float, w: float, n: float, e: float) -> list[list]:

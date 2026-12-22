@@ -43,6 +43,7 @@ from typing import Any, Awaitable, Callable
 
 import aiohttp
 
+from . import diskfiles
 from .config import USER_AGENT
 from .stations import parse_multipoint
 
@@ -574,6 +575,24 @@ def _http(session: aiohttp.ClientSession | None) -> Fetch:
     return get
 
 
+async def each_station(stations: list[dict[str, Any]], refresh: Callable[[dict[str, Any]], Awaitable[None]]) -> list[str]:
+    """refresh(station) for every station. One that fails is passed over, so that it never
+    keeps the others from their latest days. Three in a row mean that the service itself is
+    down, and the error goes up. Returns the names of those passed over."""
+    passed: list[str] = []
+    in_a_row = 0
+    for meta in stations:
+        try:
+            await refresh(meta)
+            in_a_row = 0
+        except Exception:  # noqa: BLE001 - whatever is wrong with this one
+            in_a_row += 1
+            if in_a_row == 3:
+                raise
+            passed.append(meta["n"])
+    return passed
+
+
 class SnowHistory:
     def __init__(self, folder: Path, session: aiohttp.ClientSession | None, fetch: Fetch | None = None,
                  today: Callable[[], date] | None = None, pace: float = 1.0,
@@ -598,6 +617,9 @@ class SnowHistory:
         # Set when another collector (climate) already asks FMI's daily query and hands the
         # snow values over with feed_fmi(): then this one asks FMI for nothing itself.
         self.fmi_fed_by: Any = None
+        self._fresh: dict[str, float] = {}  # source -> when its latest days last came
+        self._passed: list[str] = []  # the stations passed over last time (each_station)
+        self._aside: dict[str, float] = {}  # a station whose history didn't come -> not before this
 
     # files
 
@@ -652,12 +674,45 @@ class SnowHistory:
                 arr[i] = cm
                 changed += 1
         if changed:
-            path = self._path(key)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(arr.tobytes())
-            os.replace(tmp, path)
+            diskfiles.write(self._path(key), arr.tobytes())
             self._kept.pop(key, None)
         return changed
+
+    def _lost(self, deep: bool) -> set[str]:
+        """Stations with values noted but an empty file; with ``deep`` also those whose file
+        lacks the first day noted for them."""
+        lost = set()
+        for key, meta in list(self.cat.items()):
+            first = meta.get("first")
+            if first is None:
+                continue
+            if not diskfiles.filled(self._path(key)):
+                lost.add(key)
+            elif deep:
+                arr = self.series(key)
+                if first >= len(arr) or arr[first] == MISSING:
+                    lost.add(key)
+        return lost
+
+    async def mend(self) -> None:
+        """At a start: a machine killed while a station was being collected leaves its file
+        empty (see diskfiles.py), though the station counts as done. Such stations are collected
+        again. Before 0.85.12 they only filled up from that day on, so the files are looked
+        into once."""
+        lost = await asyncio.to_thread(self._lost, not self.state.get("mended"))
+        if not lost and self.state.get("mended"):
+            return
+        if lost:
+            _LOGGER.warning("Snow: %s stations had lost their history, collecting it again", len(lost))
+        for done in ("se_done", "no_done"):
+            self.state[done] = [k for k in self.state.get(done, []) if k not in lost]
+        if any(self.cat[k]["src"] == "fmi" for k in lost):
+            if self.fmi_fed_by is not None:
+                self.fmi_fed_by.fmi_again()
+            else:
+                self.state["fi_backs"], self.state["recent"] = {}, 0
+        self.state["mended"] = 1
+        self._save("state.json", self.state)
 
     def _note(self, key: str, days: dict[int, int]) -> None:
         meta = self.cat[key]
@@ -784,12 +839,13 @@ class SnowHistory:
         return await asyncio.to_thread(parse_smhi_csv, text)
 
     async def smhi_backfill_step(self) -> bool:
-        done = set(self.state.get("se_done", []))
-        todo = [m for m in self.cat.values() if m["src"] == "smhi" and m["k"] not in done]
+        done, now = set(self.state.get("se_done", [])), time.time()
+        todo = [m for m in self.cat.values() if m["src"] == "smhi" and m["k"] not in done and now >= self._aside.get(m["k"], 0)]
         if not todo:
             return False
         meta = min(todo, key=lambda m: _km((m["lat"], m["lon"]), (60.1, 24.4)))
         key = meta["k"]
+        self._aside[key] = now + RETRY_MAX  # should it fail, the others come first
         try:
             days = await self._smhi_csv(meta["id"], "corrected-archive")
         except aiohttp.ClientResponseError as err:
@@ -889,6 +945,8 @@ class SnowHistory:
         return True
 
     async def _frost_recent(self) -> None:
+        if not self.frost_ready():
+            return
         done = [self.cat[k] for k in self.state.get("no_done", []) if k in self.cat]
         today = self.today()
         span = f"{(today - timedelta(days=RECENT_DAYS)).isoformat()}/{(today + timedelta(days=1)).isoformat()}"
@@ -913,30 +971,51 @@ class SnowHistory:
 
     # the last weeks
 
-    async def refresh_recent(self) -> None:
+    async def _fmi_recent(self) -> None:
         today = self.today()
         for band in FMI_BANDS if self.fmi_fed_by is None else ():
             await self._fmi(today - timedelta(days=RECENT_DAYS), today + timedelta(days=1), band=band)
-        for meta in [m for m in self.cat.values() if m["src"] == "smhi" and m["k"] in self.state.get("se_done", [])]:
+
+    async def _smhi_recent(self) -> None:
+        async def refresh(meta: dict[str, Any]) -> None:
             try:
                 days = await self._smhi_csv(meta["id"], "latest-months")
             except aiohttp.ClientResponseError as err:
                 if err.status == 404:
-                    continue
+                    return
                 raise
             if days:
                 await asyncio.to_thread(self.put, meta["k"], days)
                 self._note(meta["k"], days)
             await asyncio.sleep(1)
-        if self.frost_ready():
-            await self._frost_recent()
+        done = self.state.get("se_done", [])
+        passed = await each_station([m for m in self.cat.values() if m["src"] == "smhi" and m["k"] in done], refresh)
+        if passed and passed != self._passed:
+            _LOGGER.warning("Snow history: no answer for %s; the other stations go on", ", ".join(passed))
+        self._passed = passed
+
+    async def refresh_recent(self) -> None:
+        """The last weeks, from each source. One that fails doesn't keep the others from theirs,
+        and then only that one is asked again."""
+        error = None
+        for source, step in (("fmi", self._fmi_recent), ("smhi", self._smhi_recent), ("met", self._frost_recent)):
+            if time.time() - self._fresh.get(source, 0) < RECENT_EVERY:
+                continue
+            try:
+                await step()
+                self._fresh[source] = time.time()
+            except Exception as err:  # noqa: BLE001 - said below, once the others have had their turn
+                error = error or err
         self._save("stations.json", self.cat)
+        if error:
+            raise error
         self.state["recent"] = time.time()
         self._save("state.json", self.state)
 
     async def run(self) -> None:
         """Collects forever: the history once, slowly, then the latest days every 6 hours."""
         await asyncio.sleep(30 * self.pace)  # let the app settle after a start
+        await self.mend()
         wait = RETRY
         while True:
             try:

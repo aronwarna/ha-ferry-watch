@@ -131,3 +131,106 @@ def test_reflagged_ship_found_in_directory(tmp_path):
     asyncio.run(feed.resolve_reflagged())
     assert store.ship(265004000) and not store.ship(265999999)
     assert set(tracker.ships) == {265004000}
+
+
+def starting_feed(tmp_path, answer, ships=(230184000, 265004000)):
+    """A feed about to start, with its live connection and Digitraffic's answers made up."""
+    from ferrywatch.ais import DigitrafficFeed
+    from ferrywatch.store import Store
+    from ferrywatch.tracker import Tracker
+
+    store = Store(tmp_path / "t.db")
+    for mmsi in ships:
+        store.add_ship(mmsi, f"Ship {mmsi}", "#000")
+    tracker = Tracker(store)
+    tracker.load()
+    feed = DigitrafficFeed(None, None, store, tracker)
+    feed.order = []
+    feed._start_mqtt = lambda: feed.order.append("live")
+
+    async def get(url, params=None):
+        mmsi = params["mmsi"] if params else int(url.rsplit("/", 1)[1])
+        feed.order.append(mmsi)
+        return answer(mmsi, url)
+    feed._get_json = get
+    return feed, tracker
+
+
+def _latest(mmsi, url):
+    if url.endswith("/locations"):
+        return {"features": [{"geometry": {"coordinates": [24.9, 60.1]}, "properties": {
+            "sog": 12, "cog": 90, "heading": 90, "timestampExternal": 1_700_000_000_000}}]}
+    return {"destination": "HELSINKI", "timestamp": 1_700_000_000_000}
+
+
+def test_live_positions_start_before_the_look_ups(tmp_path):
+    import asyncio
+
+    feed, tracker = starting_feed(tmp_path, _latest)
+    asyncio.run(feed.start())
+    assert feed.order[0] == "live" and len(feed.order) == 5
+    assert tracker.ship_summary(265004000)["destination"] == "HELSINKI"
+
+
+def test_an_odd_answer_stops_neither_the_live_feed_nor_the_other_ships(tmp_path, caplog):
+    import asyncio
+
+    for i, odd in enumerate((None, [], "maintenance", ValueError("not JSON"))):
+        (tmp_path / str(i)).mkdir()
+
+        def answer(mmsi, url):
+            if mmsi != 230184000:
+                return _latest(mmsi, url)
+            if isinstance(odd, Exception):
+                raise odd
+            return odd
+        caplog.clear()
+        feed, tracker = starting_feed(tmp_path / str(i), answer)
+        asyncio.run(feed.start())
+        assert feed.order[0] == "live"
+        assert tracker.ship_summary(265004000)["position"], odd
+        assert "Could not look up the latest position of 1 of 2 ships" in caplog.text, odd
+
+
+def test_look_ups_stop_early_when_the_service_is_down(tmp_path, caplog):
+    import asyncio
+
+    import aiohttp
+
+    def down(mmsi, url):
+        raise aiohttp.ClientConnectionError("no route to host")
+    feed, _ = starting_feed(tmp_path, down, ships=range(230000001, 230000041))
+    asyncio.run(feed.start())
+    assert len(feed.order) == 1 + 5
+    assert caplog.text.count("Could not look up") == 1 and "no route to host" in caplog.text
+
+
+def test_a_ship_found_under_a_new_number_is_followed_live(tmp_path):
+    import asyncio
+
+    from ferrywatch.store import Store
+    from ferrywatch.tracker import Tracker
+
+    store = Store(tmp_path / "t.db")
+    store.add_ship(265999999, "Silja Symphony", "#000", auto_resolve=True)
+    tracker = Tracker(store)
+    tracker.load()
+    feed = make_feed(store, VESSEL_LIST, tracker)
+
+    class Live:
+        topics = []
+
+        def subscribe(self, topic, qos=0):
+            self.topics.append(topic)
+
+        def unsubscribe(self, topic):
+            self.topics.remove(topic)
+    feed.client, feed.connected = Live(), True
+    feed.sync_subscriptions()
+    assert Live.topics == ["vessels-v2/265999999/+"]
+
+    async def no_positions(url, params=None):
+        return {"features": []}
+    feed._get_json = no_positions
+    asyncio.run(feed.start())
+    assert Live.topics == ["vessels-v2/265004000/+"]

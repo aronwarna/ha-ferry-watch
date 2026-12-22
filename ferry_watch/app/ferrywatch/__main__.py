@@ -19,6 +19,7 @@ from .ais import DigitrafficFeed
 from .aircraft import AircraftWatcher
 from .airhistory import AircraftHistory
 from .autoroute import AutoRouter
+from .backup import Hold
 from .smartroute import SmartRouter
 from .charts import ENC_DEFAULT, chart_layers, enc_service, enc_tile_url
 from .faults import Faults
@@ -29,6 +30,7 @@ from .config import (DATA_DIR, DEFAULT_SHIPS, DEFAULT_ZONES, DEV, EXTRA_COLORS, 
 from .geo import sun_info
 from .ha import HAClient, HAPublisher, NextPassageSensor
 from .harbours import Harbours
+from .jobs import keep_running
 from .logbook import Logbook
 from .reserves import Reserves
 from .ice import IceWatch
@@ -47,6 +49,7 @@ from .buildings import Buildings
 from .here import Here
 from .pins import Places
 from .predict import Predictor
+from .redact import Formatter
 from .stations import Stations
 from .store import Store
 from .tilecache import TileCache
@@ -108,6 +111,7 @@ class FerryWatch:
         self.notifier = Notifier(self)
         self.aurora_watch = AuroraWatch(self)
         self.detector = Detector(self.store, self.notifier.on_passage)
+        self.detector.resume(s.last for s in self.tracker.ships.values() if s.last)
         if not self.store.kv_get("passages_timed"):
             # Passages from before 0.36.4 timed at their timing place off Porkkala too, from
             # the tracks still kept (once; older ones keep their own time in the stats).
@@ -249,6 +253,7 @@ class FerryWatch:
         self.reserves = Reserves(DATA_DIR / "reserves", self.session, fake_reserves, fake_syke)
         # Trips from ben's own Garmin plotter (GPX uploads); backed up with Home Assistant.
         self.logbook = Logbook(DATA_DIR / "logbook.db", self.harbours)
+        self.backup_hold = Hold(self.store.db, self.logbook.db)
         # Snow depth history of the Finnish and Swedish stations, and its map layer.
         from . import snow
         fake_snow = None
@@ -312,22 +317,25 @@ class FerryWatch:
             self.next_sensor = NextPassageSensor(self.ha)
         elif config.HA_TOKEN and not DEV:
             self.ha = HAClient(self.session, config.HA_TOKEN)
-            self.tasks.append(asyncio.create_task(self.notifier.watch_feed()))
-            self.tasks.append(asyncio.create_task(self._keep_ha_sensor()))
-            self.tasks.append(asyncio.create_task(self.notifier.get_panel_url()))  # for Settings' link
-            self.tasks.append(asyncio.create_task(self.aurora_watch.run()))  # northern lights where the phone is
+            self._run_job("The ship data watch", self.notifier.watch_feed)
+            self._run_job("The passage sensors", self._keep_ha_sensor)
+            self._run_job("The panel's address", self.notifier.get_panel_url)  # for Settings' link
+            self._run_job("The northern lights watch", self.aurora_watch.run)  # northern lights where the phone is
             if self.options.ha_entities:
                 self.next_sensor = NextPassageSensor(self.ha)
                 self.publisher = HAPublisher(self.ha, self.options.ha_update_interval, self)
                 self.tracker.subscribe(self.publisher.on_event)
-                self.tasks.append(asyncio.create_task(self.publisher.run()))
+                self._run_job("The ship trackers in Home Assistant", self.publisher.run)
 
         elif config.NTFY_URL and not DEV:  # no Home Assistant: feed warnings still go out, through ntfy
-            self.tasks.append(asyncio.create_task(self.notifier.watch_feed()))
+            self._run_job("The ship data watch", self.notifier.watch_feed)
         if config.STANDALONE:
             _LOGGER.info("Standalone: Home Assistant %s, ntfy %s, panel %s",
                          config.HA_URL if self.ha else "not set up", "set" if config.NTFY_URL else "not set",
                          "asks for the password" if config.PASSWORD else "open to anyone who reaches this port")
+
+        if self.ha or config.NTFY_URL:
+            self.notifier.resume()
 
         runner = web.AppRunner(self.web.app, access_log=None)
         await runner.setup()
@@ -347,23 +355,29 @@ class FerryWatch:
             self.tasks.append(asyncio.create_task(run_simulation(self.tracker, self.fleet_tracker)))
             self.tasks.append(asyncio.create_task(simulate_aircraft(self.aircraft)))
         else:
-            self.tasks.append(asyncio.create_task(self.aircraft.run()))
-            self.tasks.append(asyncio.create_task(self.feed.start()))
-            self.tasks.append(asyncio.create_task(self._load_chart()))
-            self.tasks.append(asyncio.create_task(self._refresh_fleets_daily()))
-        self.tasks.append(asyncio.create_task(self._housekeeping()))
-        self.tasks.append(asyncio.create_task(self.maps.run()))
-        self.tasks.append(asyncio.create_task(self._overlay_pruning()))
-        self.tasks.append(asyncio.create_task(self.ports.run()))
-        self.tasks.append(asyncio.create_task(self.ice.run()))
-        self.tasks.append(asyncio.create_task(self.snow.run()))
-        self.tasks.append(asyncio.create_task(self.climate.run()))
-        self.tasks.append(asyncio.create_task(self.outlook.run()))
-        self.tasks.append(asyncio.create_task(self.outlook.run_log()))
-        self.tasks.append(asyncio.create_task(self._while_panel_open(self._weather_tick)))
-        self.tasks.append(asyncio.create_task(self._while_panel_open(self._phone_tick)))
+            self._run_job("Aircraft", self.aircraft.run)
+            self._run_job("The live ship feed", self.feed.start)
+            self._run_job("The scanned chart list", self._load_chart)
+            self._run_job("The fleet lists", self._refresh_fleets_daily)
+        self._run_job("Housekeeping", self._housekeeping)
+        self._run_job("Old photos and maps", self.maps.run)
+        self._run_job("Clearing old radar pictures", self._overlay_pruning)
+        self._run_job("Port calls", self.ports.run)
+        self._run_job("The ice check", self.ice.run)
+        self._run_job("Snow history", self.snow.run)
+        self._run_job("Weather history", self.climate.run)
+        self._run_job("The route outlook", self.outlook.run)
+        self._run_job("The outlook's log", self.outlook.run_log)
+        self._run_job("The sea conditions", lambda: self._while_panel_open(self._weather_tick))
+        self._run_job("The phone's position", lambda: self._while_panel_open(self._phone_tick))
         if self.vchart_keep:
             self._start_keeping()
+
+    def _run_job(self, name: str, job) -> asyncio.Task:
+        """Start a background job that goes on until the app stops, whatever goes wrong in it."""
+        task = asyncio.create_task(keep_running(name, job))
+        self.tasks.append(task)
+        return task
 
     async def stop(self) -> None:
         for task in self.tasks:
@@ -376,10 +390,13 @@ class FerryWatch:
         self.logbook.close()
 
     async def _load_chart(self) -> None:
-        self.enc = await enc_service(self.session, self.store)
-        self.chart = await chart_layers(self.session, self.store)
-        if self.chart:
-            await self.web.broadcast_ships()
+        while True:  # both are kept for a week, and asked for again within the hour when they fail
+            self.enc = await enc_service(self.session, self.store)
+            chart = await chart_layers(self.session, self.store)
+            if chart != self.chart:
+                self.chart = chart
+                await self.web.broadcast_ships()
+            await asyncio.sleep(3600)
 
     async def _refresh_fleets_daily(self) -> None:
         while True:
@@ -413,7 +430,7 @@ class FerryWatch:
             await self.feed.bootstrap(new)
             await self.web.broadcast_ships()
         if new:
-            asyncio.create_task(self._fleet_photos())
+            self.spawn(self._fleet_photos())
 
     def _with_imo(self, ship: dict[str, Any]) -> dict[str, Any]:
         imo = self.store.vessel_info([ship["mmsi"]]).get(ship["mmsi"], {}).get("imo")
@@ -452,8 +469,7 @@ class FerryWatch:
 
     def _start_keeping(self) -> None:
         if self._keep_task is None or self._keep_task.done():
-            self._keep_task = asyncio.create_task(self.vchart.keep())
-            self.tasks.append(self._keep_task)
+            self._keep_task = self._run_job("Keeping the drawn chart", self.vchart.keep)
 
     async def set_vchart_keep(self, on: bool) -> None:
         """Keep the drawn chart of the whole Gulf of Finland on disk, or only what's been looked at."""
@@ -588,32 +604,46 @@ class FerryWatch:
             _LOGGER.debug("Could not update the next passage sensor: %s", err)
 
     async def _housekeeping(self) -> None:
+        """Every few hours: old positions, pictures and cached map pieces go, new photos come.
+        Each step on its own, so one that fails (a disk error, say) doesn't keep the rest from
+        being cleaned."""
+        steps = [("old positions", self._prune_positions), ("old aircraft positions", self._prune_aircraft),
+                 ("old notification pictures", self.notifier.cleanup_pictures),
+                 ("old port visits", self.ports.visits.prune)]
+        steps += [(name, lambda cache=cache: asyncio.to_thread(cache.prune)) for name, cache in (
+            ("chart tiles", self.tiles), ("satellite tiles", self.satellite.cache), ("Sentinel-2 tiles", self.recent),
+            ("old photos and maps", self.maps), ("building ages", self.buildings), ("property lines", self.parcels),
+            ("weather layers", self.overlays), ("the drawn chart", self.vchart))]
+        steps += [("ship photos", self._ship_photos), ("fleet photos", self._fleet_photos),
+                  ("the ship list", self.web.broadcast_ships)]
         while True:
-            cutoff = int(time.time()) - self.options.retention_days * 86400
-            removed = self.store.prune(cutoff)
-            if removed:
-                _LOGGER.info("Removed %s positions older than %s days", removed, self.options.retention_days)
-            self.store.prune_untracked(int(time.time()) - FLEET_KEEP)
-            if time.time() - self.store.kv_get("air_pruned", 0) >= 86400:  # once a day
-                removed = self.air_history.prune()
-                self.store.kv_set("air_pruned", int(time.time()))
-                if removed:
-                    _LOGGER.info("Removed %s aircraft positions older than a year", removed)
-            self.notifier.cleanup_pictures()
-            self.ports.visits.prune()
-            await asyncio.to_thread(self.tiles.prune)
-            await asyncio.to_thread(self.satellite.cache.prune)
-            await asyncio.to_thread(self.recent.prune)
-            await asyncio.to_thread(self.maps.prune)
-            await asyncio.to_thread(self.buildings.prune)
-            await asyncio.to_thread(self.parcels.prune)
-            await asyncio.to_thread(self.overlays.prune)
-            await asyncio.to_thread(self.vchart.prune)
-            for ship in self.store.ships():
-                await self.photos.ensure(self._with_imo(ship))
-            await self._fleet_photos()
-            await self.web.broadcast_ships()
+            for name, step in steps:
+                try:
+                    done = step()
+                    if asyncio.iscoroutine(done):
+                        await done
+                except Exception:  # noqa: BLE001 - the other steps still have to run
+                    _LOGGER.exception("Housekeeping: %s failed", name)
             await asyncio.sleep(HOUSEKEEPING_INTERVAL)
+
+    def _prune_positions(self) -> None:
+        now = int(time.time())
+        removed = self.store.prune(now - self.options.retention_days * 86400)
+        if removed:
+            _LOGGER.info("Removed %s positions older than %s days", removed, self.options.retention_days)
+        self.store.prune_untracked(now - FLEET_KEEP)
+
+    def _prune_aircraft(self) -> None:
+        if time.time() - self.store.kv_get("air_pruned", 0) < 86400:  # once a day
+            return
+        removed = self.air_history.prune()
+        self.store.kv_set("air_pruned", int(time.time()))
+        if removed:
+            _LOGGER.info("Removed %s aircraft positions older than a year", removed)
+
+    async def _ship_photos(self) -> None:
+        for ship in self.store.ships():
+            await self.photos.ensure(self._with_imo(ship))
 
     async def _overlay_pruning(self) -> None:
         """Radar frames leave the disk within half an hour of turning 6 hours old, whether
@@ -804,7 +834,7 @@ class FerryWatch:
         self.feed.sync_subscriptions()
         await self.web.broadcast_ships()
         await self.feed.bootstrap([mmsi])
-        asyncio.create_task(self._after_add(mmsi))
+        self.spawn(self._after_add(mmsi))
 
     async def _after_add(self, mmsi: int) -> None:
         ship = self.store.ship(mmsi)
@@ -817,7 +847,7 @@ class FerryWatch:
         self._send_reload()
 
     def _send_reload(self) -> None:
-        asyncio.create_task(self.web.broadcast_ships())
+        self.spawn(self.web.broadcast_ships())
 
     async def remove_ship(self, mmsi: int) -> None:
         self.store.remove_ship(mmsi)
@@ -829,10 +859,9 @@ class FerryWatch:
 
 async def main() -> None:
     options = load_options()
-    logging.basicConfig(
-        level=getattr(logging, str(options.log_level).upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    log = logging.StreamHandler()
+    log.setFormatter(Formatter(diagnostics.LOG_FORMAT))
+    logging.basicConfig(level=getattr(logging, str(options.log_level).upper(), logging.INFO), handlers=[log])
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
     logging.getLogger().addHandler(diagnostics.RING)  # the latest warnings, for Copy diagnostics
     stalls.WATCH.start(asyncio.get_running_loop())

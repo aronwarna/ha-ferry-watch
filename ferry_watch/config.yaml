@@ -1,5 +1,5 @@
 name: Ferry Watch
-version: "0.85.10"
+version: "0.85.16"
 slug: ferry_watch
 description: Live map of the Porkkala inner-route ferries, with alerts when one takes the inner route.
 url: https://github.com/aronwarna/ha-ferry-watch
@@ -33,6 +33,10 @@ backup_exclude:
   - "*/reserves"
   - "*/photos/others"
   - "*/maps"
+# Before and after its copy of the data, Home Assistant has the app keep the databases still,
+# so that none is copied half way through a change (see app/ferrywatch/backup.py).
+backup_pre: sh -c "cd /app && python3 -m ferrywatch.backup begin || true"
+backup_post: sh -c "cd /app && python3 -m ferrywatch.backup end || true"
 map:
   - type: media
     read_only: false

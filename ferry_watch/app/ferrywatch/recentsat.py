@@ -28,13 +28,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import os
 import time
 from collections import OrderedDict
 from pathlib import Path
 
 import aiohttp
 
+from . import diskfiles
 from .config import USER_AGENT
 from .tilecache import TileCache
 
@@ -264,7 +264,7 @@ class RecentSatellite:
         path = self.dir / source / str(z) / str(x) / f"{y}.webp"
         try:
             st = path.stat()
-            if time.time() - st.st_mtime < (FRESH_AGE if fresh else KEEP_AGE):
+            if time.time() - st.st_mtime < (FRESH_AGE if fresh else KEEP_AGE) and not diskfiles.lost(st):
                 return path if st.st_size else None
         except FileNotFoundError:
             pass
@@ -293,17 +293,9 @@ class RecentSatellite:
             except (aiohttp.ClientError, asyncio.TimeoutError) as err:
                 self.failing = f"pictures: {err or type(err).__name__}"
                 _LOGGER.warning("Recent satellite picture %s %s/%s/%s failed: %s", day, z, x, y, self.failing)
-                return path if path.exists() and path.stat().st_size else None
+                return path if diskfiles.filled(path) else None
             self.failing = None
-        tmp = path.with_suffix(".tmp")
-        for _ in range(2):  # prune() may remove the folder between the two steps
-            path.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                tmp.write_bytes(body)
-                os.replace(tmp, path)
-                break
-            except FileNotFoundError:
-                continue
+        diskfiles.write(path, body)
         return path if body else None
 
     async def _download(self, day: str, z: int, x: int, y: int) -> bytes:

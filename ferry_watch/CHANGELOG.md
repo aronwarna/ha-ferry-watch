@@ -1,5 +1,96 @@
 # Changelog
 
+## 0.85.16
+
+- **One broken station no longer stops the rest.** A single Swedish station whose file gave an
+  error kept every station after it, and all of Norway's, from getting the latest snow and
+  weather, and held up the collecting of everyone's history. It is now passed over, with a
+  line in the log, and asked again six hours later. When a whole service is down, the others
+  still get theirs.
+- **Wave buoys stay on the map.** When the Finnish Meteorological Institute answered for the
+  wind but not for the waves or the sea temperature, the buoys vanished for ten minutes and
+  their graphs were empty for an hour. The last reading now stays, for as long as it would
+  have shown anyway, and it is asked for again after two minutes. An answer without any
+  readings at all no longer empties the map of weather stations.
+- **The scanned charts stay.** When Traficom's list of them couldn't be read at the weekly
+  look, they were gone until a restart. The last good list now stays, and it is asked for
+  again within the hour.
+- **Building ages come back.** A square whose ages couldn't be fetched stayed empty for a day.
+
+## 0.85.15
+
+- **Ships move again as soon as you unlock the phone.** A phone that slept, or went from
+  Wi-Fi to mobile data, can keep a dead connection for many minutes without noticing. The
+  ships then stood still while the panel said "Live". After more than a minute's sleep the
+  connection is now made anew, and while the panel is open the app is asked every half a
+  minute whether it is still there.
+- **The map fills in by itself.** Whatever was asked for while the app restarted, the phone
+  had no network or Home Assistant's sign-in had run out used to stay missing until you moved
+  the map away and back: squares of the chart, the old photos and the satellite pictures, and
+  a whole weather, snow or satellite layer if you switched it on in that moment. All of it is
+  now asked for again after a few seconds, and at once when the app is back.
+
+## 0.85.14
+
+- **Newer picture library.** Pillow, which opens and draws the map pictures, goes from 12.3.0
+  to 13.0.0, which closes 42 known security holes. Every map square drawn with both came out
+  the same to the last pixel. Pictures from the map services are now opened only as the four
+  kinds they send, so the library's readers for forty other kinds, where most of the holes
+  were, never see them. That also saves 5 MB of memory the first time a service answers with
+  an error text in place of a picture.
+- **The Land Survey key stays out of sight.** When the Land Survey's aerial photos or property
+  ids failed, the error shown in Settings had the whole address in it, key included, and for
+  the property ids the log had it too. It now says `api-key=***`, and so does every line of
+  the log.
+
+## 0.85.13
+
+- **Backups with whole databases.** Home Assistant copies the app's data while the app goes on
+  writing, and a database copied half way through a change can come back damaged. In a test at
+  the app's usual pace that happened to about one copy in ten. The app now leaves its databases
+  alone while a backup is made (new ship positions wait beside them for that time).
+  The log shows it: "Backup: keeping the databases still", then "Backup: done after 12 s".
+
+## 0.85.12
+
+- **Map squares survive a hard stop.** When the NAS or the Home Assistant machine goes down
+  without a shutdown, the files written in the last half a minute keep their names but lose
+  their contents. The app took such an empty file for "the service has nothing here", so
+  those squares of the chart, the satellite pictures and the sea marks stayed blank for up to
+  a month, and those of the old photos for good. An empty file is now asked for again.
+  Squares that really have nothing are marked as such from now on; the ones kept from before
+  aren't, so they are asked for once more when you look at them.
+- **Stations get their history back.** A snow or weather station that was being collected at
+  such a moment counted as done with an empty file, and only filled up from that day on. At
+  the first start all stations are looked through, and a lost history is collected again in
+  the background (Finland's takes some hours, latest days first).
+- A forecast that lost one of its hours that way is fetched again, where the temperature,
+  wind and wave layers showed nothing until the next forecast.
+- A ship photo of your own is safely on the disk before the app says it is saved.
+
+## 0.85.11
+
+- **Inner-route alerts wait out a Home Assistant restart.** An alert was tried for about a
+  minute and then dropped, so a ferry that took the inner route while Home Assistant
+  restarted or updated went unannounced. It is now tried again every half a minute for as
+  long as the passage is fresh (10 minutes), also while Home Assistant is still starting
+  and doesn't know the phone yet, and across a restart of Ferry Watch itself. The minutes
+  until the ship passes you count from the passage, so a late alert has them right.
+- **A line crossed while Ferry Watch restarts still counts.** After an update the app knew
+  nothing of where the ships had just been, so a ferry that crossed the line in that
+  minute gave no alert and was missing from the stats.
+- **Live ships start at once.** At a start the app first looked up every followed ship (15
+  seconds or more with the fleets on) before it listened to the live positions, and one
+  odd answer in between, such as a maintenance page, left it without live ships or alerts
+  until the next restart, with nothing in the log. It now listens first, and an odd answer
+  costs only that ship's look-up.
+- **Background jobs go on after an error.** Aircraft, port calls, the Home Assistant
+  sensors, the clearing of old map pieces and others each stopped for good at the first
+  error nobody had thought of. They now say so in the log and start again, and each part
+  of the clearing up runs on its own.
+- A ship report dated in the future (a wrong clock at a shore station) no longer holds the
+  ship still on the map until that time comes.
+
 ## 0.85.10
 
 - **The snow layer keeps up with a pan.** The snow was one picture the size of the screen,

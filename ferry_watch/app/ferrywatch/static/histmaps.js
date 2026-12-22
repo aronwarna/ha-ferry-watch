@@ -89,7 +89,7 @@
     group.on("add", () => {
       active = true; bar.hidden = false; update(true); refreshBase(); renderSwipe(); pollCovers();
       // Where each old picture has anything (~60 kB) is only needed here: fetched on first use.
-      if (coversWanted !== coversRev) loadCovers(coversWanted).then(() => { if (active) update(true); });
+      openCovers();
     });
     group.on("remove", () => { active = false; bar.hidden = true; divider.hidden = true; pane.style.clip = ""; });
 
@@ -580,7 +580,9 @@
           done(null, tile);
         };
         img.onerror = (err) => done(err, tile);
-        img.src = this.getTileUrl(coords);
+        const src = this.getTileUrl(coords);
+        tile._again = () => { img.src = src; }; // (again.js)
+        img.src = src;
         return tile;
       },
     });
@@ -600,7 +602,13 @@
         coversRev = rev;
       } catch (err) {
         console.warn("map covers", err);
+        FerryAgain.later(openCovers);
       }
+    }
+    async function openCovers() {
+      if (!active || coversWanted === coversRev) return;
+      await loadCovers(coversWanted);
+      if (active) update(true);
     }
     // While the NAS is still working coverage out (the first hours after an update), look again now and then.
     let pollTimer = 0;
@@ -933,18 +941,19 @@
       const keys = [];
       for (let x = nw.x; x <= se.x; x++) for (let y = nw.y; y <= se.y; y++) keys.push(`${x}/${y}`);
       if (keys.length > 40) return;
-      let failed = 0;
+      let none = 0;
       await Promise.all(keys.map(async (k) => {
         if (Array.isArray(parcelTiles.get(k))) return;
         try {
           const r = await fetch(`api/parcels/${k}`);
+          if (r.status === 404) { none += 1; return; }
           if (!r.ok) throw new Error(String(r.status));
           parcelTiles.set(k, (await r.json()).rows || []);
           if (parcelTiles.size > 200) parcelTiles.delete(parcelTiles.keys().next().value);
-        } catch { failed += 1; }
+        } catch { FerryAgain.later(loadParcels); } // the app is away
       }));
       if (my !== parcelSeq || !overlayOn.get(parcelRow.id)) return;
-      if (failed === keys.length && keys.length) {  // no id points to be had: the picture tiles
+      if (none === keys.length && keys.length) {  // no id points to be had: the picture tiles
         parcelFallback = true;
         setOverlay(parcelRow, true);
         return;
@@ -1024,10 +1033,11 @@
       buildNote = "";
       await Promise.all(keys.map(async (k) => {
         if (buildTiles.has(k)) return buildTiles.get(k);
-        const p = fetch(`api/buildings/${k}`).then((r) => (r.ok ? r.json() : { rows: [] })).then((j) => j.rows || [])
-          .catch(() => []);
+        const p = fetch(`api/buildings/${k}`).then((r) => (r.ok ? r.json() : null)).then((j) => j && (j.rows || []))
+          .catch(() => null);
         buildTiles.set(k, p);
         const rows = await p;
+        if (!rows) { buildTiles.delete(k); FerryAgain.later(loadBuildings); return null; }
         buildTiles.set(k, rows);
         if (buildTiles.size > 300) buildTiles.delete(buildTiles.keys().next().value);
         return rows;
@@ -1129,6 +1139,7 @@
         }
       } catch (err) {
         console.warn("map sources", err);
+        FerryAgain.later(load);
       }
       for (const r of catalogue) {
         if (r.group === "overlay" && store.get(`fw-mo-${r.id}`) === "1" && !overlayOn.get(r.id)) setOverlay(r, true);

@@ -119,58 +119,68 @@ class AircraftWatcher:
                                         timeout=aiohttp.ClientTimeout(total=8)) as resp:
                 resp.raise_for_status()
                 data = await resp.json(content_type=None)
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+            if not isinstance(data, dict):
+                raise ValueError("an answer that isn't the usual list of aircraft")
+            self.update(data.get("ac") or data.get("aircraft") or [], time.time())
+        except Exception as err:  # noqa: BLE001 - an odd answer is tried again like a missing one
             if self.error is None:
-                _LOGGER.warning("Could not read aircraft from adsb.fi: %s", err)
+                _LOGGER.warning("Could not read aircraft from adsb.fi: %s", str(err) or type(err).__name__)
             self.error = str(err) or type(err).__name__
             return
         self.error = None
-        self.update(data.get("ac") or data.get("aircraft") or [], time.time())
         if self.watching():
             self.publish(self.snapshot())
 
     def update(self, rows: list[dict[str, Any]], now: float) -> None:
         for ac in rows:
-            if not interesting(ac) or ac.get("lat") is None or ac.get("lon") is None:
-                continue
-            hexid = str(ac.get("hex") or ac["r"]).lower()
-            reg = str(ac["r"]).upper()
-            flight = str(ac.get("flight") or "").strip()
-            alt = ac.get("alt_baro")
-            seen = now - float(ac.get("seen_pos") or 0)
-            entry = self.aircraft.setdefault(hexid, {"hex": hexid, "trail": []})
-            type_code = str(ac.get("t") or "").upper()
-            entry.update({
-                "reg": reg,
-                "callsign": flight or None,
-                "type": ac.get("t"),
-                "type_name": _title(ac.get("desc")) or TYPE_NAMES.get(type_code),
-                "owner": _title(ac.get("ownOp")),
-                "year": ac.get("year"),
-                "operator": operator(reg, flight),
-                "helicopter": ac.get("category") == "A7" or str(ac.get("t") or "").upper() in HELICOPTER_TYPES,
-                "lat": ac["lat"], "lon": ac["lon"],
-                "alt_ft": 0 if alt == "ground" else alt,
-                "gs_kn": ac.get("gs"),
-                "climb_fpm": ac.get("baro_rate"),
-                "squawk": ac.get("squawk"),
-                "emergency": ac.get("emergency") if ac.get("emergency") not in (None, "none") else None,
-                "track": ac.get("track"),
-                "ts": seen,
-            })
-            trail = entry["trail"]
-            if not trail or trail[-1][:2] != [ac["lat"], ac["lon"]]:
-                trail.append([ac["lat"], ac["lon"]])
-                del trail[:-TRAIL_POINTS]
-                if self.history:
-                    try:
-                        entry["flight_id"] = self.history.record(entry, seen)
-                    except Exception:  # noqa: BLE001 - the live map must keep working
-                        _LOGGER.exception("Could not store an aircraft position")
+            try:
+                self._see(ac, now)
+            except (AttributeError, KeyError, TypeError, ValueError) as err:
+                _LOGGER.debug("Skipped an odd aircraft row: %r", err)
         for hexid in [h for h, e in self.aircraft.items() if now - e["ts"] > FORGET_SECONDS]:
             del self.aircraft[hexid]
         if self.history:
             self.history.tick(now)
+
+    def _see(self, ac: dict[str, Any], now: float) -> None:
+        """One aircraft's row: where it is now, and its trail and history if it moved."""
+        if not interesting(ac) or ac.get("lat") is None or ac.get("lon") is None:
+            return
+        hexid = str(ac.get("hex") or ac["r"]).lower()
+        reg = str(ac["r"]).upper()
+        flight = str(ac.get("flight") or "").strip()
+        alt = ac.get("alt_baro")
+        seen = now - float(ac.get("seen_pos") or 0)
+        entry = self.aircraft.get(hexid) or {"hex": hexid, "trail": []}
+        type_code = str(ac.get("t") or "").upper()
+        entry.update({
+            "reg": reg,
+            "callsign": flight or None,
+            "type": ac.get("t"),
+            "type_name": _title(ac.get("desc")) or TYPE_NAMES.get(type_code),
+            "owner": _title(ac.get("ownOp")),
+            "year": ac.get("year"),
+            "operator": operator(reg, flight),
+            "helicopter": ac.get("category") == "A7" or str(ac.get("t") or "").upper() in HELICOPTER_TYPES,
+            "lat": ac["lat"], "lon": ac["lon"],
+            "alt_ft": 0 if alt == "ground" else alt,
+            "gs_kn": ac.get("gs"),
+            "climb_fpm": ac.get("baro_rate"),
+            "squawk": ac.get("squawk"),
+            "emergency": ac.get("emergency") if ac.get("emergency") not in (None, "none") else None,
+            "track": ac.get("track"),
+            "ts": seen,
+        })
+        self.aircraft[hexid] = entry
+        trail = entry["trail"]
+        if not trail or trail[-1][:2] != [ac["lat"], ac["lon"]]:
+            trail.append([ac["lat"], ac["lon"]])
+            del trail[:-TRAIL_POINTS]
+            if self.history:
+                try:
+                    entry["flight_id"] = self.history.record(entry, seen)
+                except Exception:  # noqa: BLE001 - the live map must keep working
+                    _LOGGER.exception("Could not store an aircraft position")
 
     def snapshot(self) -> list[dict[str, Any]]:
         return list(self.aircraft.values())

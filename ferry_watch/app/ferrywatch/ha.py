@@ -52,6 +52,16 @@ class HAClient:
         except (aiohttp.ClientError, asyncio.TimeoutError):
             return False
 
+    async def starting(self) -> bool:
+        """Whether Home Assistant answers but is still starting up: the phone and the notify
+        service come a while after the first answers do."""
+        try:
+            async with self.session.get(f"{config.HA_API}/core/state", headers=self.headers,
+                                        timeout=aiohttp.ClientTimeout(total=6)) as resp:
+                return resp.status == 200 and (await resp.json()).get("state") in ("NOT_RUNNING", "STARTING")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError):
+            return False
+
     async def get_state(self, entity: str) -> dict[str, Any] | None:
         async with self.session.get(f"{config.HA_API}/states/{entity}", headers=self.headers,
                                     timeout=self.timeout) as resp:

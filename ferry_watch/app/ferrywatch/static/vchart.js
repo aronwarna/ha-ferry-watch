@@ -2789,7 +2789,7 @@
       let shown = false;
       const show = (err) => {
         if (shown) return;
-        shown = true;
+        shown = !err;
         done(err, canvas);
       };
       controller.signal.addEventListener("abort", () => setWaiting(false));
@@ -2880,6 +2880,7 @@
           }
         });
       };
+      canvas._again = () => { if (!dead()) load(); }; // (again.js)
       load();
       return canvas;
     },
@@ -3105,7 +3106,9 @@
         done(null, canvas);
       };
       img.onerror = () => { canvas._img = null; done(new Error("no tile"), canvas); };
-      img.src = L.Util.template(this._url, { x: coords.x, y: coords.y, z: coords.z });
+      const src = L.Util.template(this._url, { x: coords.x, y: coords.y, z: coords.z });
+      canvas._again = () => { canvas._img = img; img.src = src; }; // (again.js)
+      img.src = src;
       return canvas;
     },
   });

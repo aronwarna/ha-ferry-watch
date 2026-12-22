@@ -67,8 +67,10 @@ import aiohttp
 
 from PIL import Image
 
+from . import diskfiles
 from .config import USER_AGENT
 from .histclean import Cover, box_merc, clean_tile, encode, footprint, lest_box_for, overview_size, reproject_lest, tile_merc, tone
+from .pictures import open_picture
 from .tilecache import TileCache
 
 _LOGGER = logging.getLogger(__name__)
@@ -1009,12 +1011,12 @@ class MapSources:
             lbox = lest_box_for(mbox)
             lsize = overview_size(lbox, max(size))
             body = await self._get(self._wms_url(src, row, lbox, lsize, "EPSG:3301"), 120)
-            return await asyncio.to_thread(lambda: reproject_lest(Image.open(io.BytesIO(body)), lbox, mbox, size))
+            return await asyncio.to_thread(lambda: reproject_lest(open_picture(body), lbox, mbox, size))
         if src["kind"] == "xyz":
             return await self._stitch(row, mbox, size)
         url = self._rest_url(src, row, mbox, size) if src["kind"] == "rest" else self._wms_url(src, row, mbox, size)
         body = await self._get(url, 120)
-        return await asyncio.to_thread(lambda: Image.open(io.BytesIO(body)).convert("RGBA"))
+        return await asyncio.to_thread(lambda: open_picture(body).convert("RGBA"))
 
     async def _stitch(self, row: dict, mbox, size: tuple[int, int], most: int = 16) -> Image.Image:
         """A plain-tile layer over a web-mercator box: the tiles of the deepest zoom that needs
@@ -1039,7 +1041,7 @@ class MapSources:
                     body = await self._get(self.tile_urls(row, z, tx, ty)[0], 60)
                 except (aiohttp.ClientResponseError, ValueError):
                     continue  # no tile here: nothing to paste
-                sheet.paste(Image.open(io.BytesIO(body)).convert("RGBA"), ((tx - a) * 256, (ty - b) * 256))
+                sheet.paste(open_picture(body).convert("RGBA"), ((tx - a) * 256, (ty - b) * 256))
         w = 2 * HALF / 2**z
         left, top = (x0 + HALF) / w - a, (HALF - y1) / w - b
         right, bottom = (x1 + HALF) / w - a, (HALF - y0) / w - b
@@ -1115,7 +1117,7 @@ class MapSources:
         lbox = lest_box_for(mb) if src.get("crs") == "EPSG:3301" else None
 
         def run(body: bytes) -> bytes:
-            img = Image.open(io.BytesIO(body))
+            img = open_picture(body)
             img = reproject_lest(img, lbox, mb, (256, 256)) if lbox else img.convert("RGBA")
             if zone is not None or everywhere:
                 img = clean_tile(img, zone, opaque)
@@ -1168,7 +1170,7 @@ class MapSources:
         """Simulator: the made-up service's picture, through the same cleaning as real ones."""
         from .simmaps import fake_render
         path = self.kept.path(folder, z, x, y)
-        if not path.exists():
+        if not diskfiles.answered(path):
             def make() -> bytes:
                 img = fake_render(row, src, tile_merc(z, x, y), (256, 256))
                 buf = io.BytesIO()
@@ -1178,8 +1180,7 @@ class MapSources:
             body = await asyncio.to_thread(make)
             out = await asyncio.to_thread(self._processor({**row}, {**src, "crs": None}, z, x, y, self.cover.get(row["id"])),
                                           body)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(out)
+            diskfiles.write(path, out)
         return path if path.stat().st_size else None
 
     def prune(self) -> int:
@@ -1296,6 +1297,13 @@ class MapSources:
                         if cover is None or cover.any_in(tile_merc(z, x, y)):
                             yield row, z, x, y
 
+    def kept_at(self, layer_id: str, z: int, x: int, y: int) -> Path | None:
+        """Where a layer's tile is on the disk (None for a day's picture, which arrives late)."""
+        row = self._layers.get(layer_id)
+        if not row or row.get("daily"):
+            return None
+        return (self.kept if _historic(row) else self.cache).path(kept_folder(row), z, x, y)
+
     def _kept_path(self, t) -> Path:
         return self.kept.path(kept_folder(t[0]), *t[1:])
 
@@ -1330,7 +1338,7 @@ class MapSources:
                         if cover is not None and not cover.any_in(tile_merc(zz, x, y)):
                             continue
                         total += 1
-                        have += self._kept_path((row, zz, x, y)).exists()
+                        have += diskfiles.answered(self._kept_path((row, zz, x, y)))
                 counted[key] = (total, have)
             return counted[key]
 
@@ -1360,7 +1368,7 @@ class MapSources:
         est = 0
         for t in self._save_tiles(box, layer_ids, zmax):
             total += 1
-            got = self._kept_path(t).exists()
+            got = diskfiles.answered(self._kept_path(t))
             have += got
             if not got:
                 est += SAVE_TILE_BYTES.get(t[0]["group"], 18_000)
@@ -1440,7 +1448,7 @@ class MapSources:
         def missing() -> list:
             out = []
             for t in self._save_tiles(box, layer_ids, zmax):
-                if not self._kept_path(t).exists():
+                if not diskfiles.answered(self._kept_path(t)):
                     out.append(t)
                     if len(out) > SAVE_MAX_TILES:
                         break  # too many: no need to count on
@@ -1477,7 +1485,7 @@ class MapSources:
         async def worker() -> None:
             for t in queue:
                 row, z, x, y = t
-                if auto and self._kept_path(t).exists():
+                if auto and diskfiles.answered(self._kept_path(t)):
                     st["done"] += 1  # kept already (a save resumed)
                     if st["done"] % 2000 == 0:
                         await asyncio.sleep(0)  # let the rest of the app run

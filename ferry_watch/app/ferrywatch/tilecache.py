@@ -12,7 +12,8 @@ removed from the disk, after hours rather than a month.
 A copy on disk is only ever replaced by a better one: when a refresh fails, or the
 service now answers "nothing here" or something unreadable, the old tile stays (and is
 asked for again only after another max age). So a service that goes away, or breaks,
-never takes away what was already seen. A cache made with ``delete_stale=False`` (old
+never takes away what was already seen. "Nothing here" is remembered as an empty file,
+marked as such (see diskfiles.py). A cache made with ``delete_stale=False`` (old
 photos and maps) never removes tiles for age at all, only the oldest when it's full.
 """
 
@@ -26,7 +27,9 @@ from pathlib import Path
 
 import aiohttp
 
+from . import diskfiles
 from .config import USER_AGENT
+from .redact import reason
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,8 +73,9 @@ class TileCache:
         kept; b"" from it means "nothing here"."""
         path = self.path(source, z, x, y)
         try:
-            if time.time() - path.stat().st_mtime < self.max_age(source):
-                return path if path.stat().st_size else None
+            st = path.stat()
+            if time.time() - st.st_mtime < self.max_age(source) and not diskfiles.lost(st):
+                return path if st.st_size else None
         except FileNotFoundError:
             pass
         # Several map views can ask for the same tile at once; fetch it only once.
@@ -116,8 +120,8 @@ class TileCache:
                     body = await resp.read()
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             _LOGGER.debug("Tile %s failed: %s", url, err)
-            self.failing[_top(source)] = str(err) or type(err).__name__
-            return path if path.exists() and path.stat().st_size else None  # an old copy beats none
+            self.failing[_top(source)] = reason(err)
+            return path if diskfiles.filled(path) else None  # an old copy beats none
         if transform is not None and body:
             try:
                 body = await asyncio.to_thread(transform, body)
@@ -130,15 +134,7 @@ class TileCache:
             old = self._keep_old(path)
             if old is not None:
                 return old  # "nothing here" now, a picture before: the picture stays
-        tmp = path.with_suffix(".tmp")
-        for _ in range(2):  # twice: prune() may remove the folder between the two steps
-            path.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                tmp.write_bytes(body)
-                os.replace(tmp, path)
-                break
-            except FileNotFoundError:
-                continue
+        diskfiles.write(path, body)
         return path if body else None
 
     def prune(self, now: float | None = None) -> int:

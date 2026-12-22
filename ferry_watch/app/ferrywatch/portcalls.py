@@ -239,7 +239,7 @@ class PortTimes:
             saved = json.loads(gzip.decompress(self.path.read_bytes()))
         except FileNotFoundError:
             return
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, EOFError) as err:
             _LOGGER.warning("Could not read the saved port calls: %s", err)
             return
         if saved.get("rev") != SAVE_REV:

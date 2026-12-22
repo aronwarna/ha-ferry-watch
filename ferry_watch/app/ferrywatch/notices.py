@@ -584,7 +584,7 @@ class Notices:
                 try:
                     saved = json.loads(gzip.decompress(await asyncio.to_thread(path.read_bytes)))
                     self._structures, self._structures_at = saved["items"], saved["at"]
-                except (OSError, ValueError, KeyError):
+                except (OSError, ValueError, KeyError, EOFError):
                     self._structures, self._structures_at = [], 0.0
             if time.time() - self._structures_at < STRUCTURES_KEEP:
                 return self._structures

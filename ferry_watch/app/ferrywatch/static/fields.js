@@ -570,10 +570,19 @@
         if (!(water.get(k) instanceof Promise)) water.delete(k);
       }
       waterGen++;
+      if (t.state === "error") FerryAgain.later(failedWater);
       return t;
     });
     water.set(key, p);
     return p;
+  }
+
+  // Water that couldn't be fetched, again (again.js), and the layers drawn again with it.
+  async function failedWater() {
+    const keys = [...water.keys()].filter((k) => water.get(k).state === "error");
+    for (const k of keys) water.delete(k);
+    const got = await Promise.all(keys.map(waterTile));
+    if (got.some((t) => t.state !== "error")) for (const fn of waterLate) fn();
   }
 
   const viewKey = (map) => {
@@ -663,7 +672,8 @@
   // tile's picture, `size` px a side, at tile z/x/y; what isn't water is cleared. The water
   // comes from the chart tile at the same zoom (zoom 12's past it, zoom 5's before it is
   // too coarse to be worth it: left uncut). Says "ok", "pending" (chart still downloading:
-  // the tile is cleared, ask again later), or "none" (no water to be had: left as it is).
+  // the tile is cleared, ask again later), "missing" (the water couldn't be fetched: left as
+  // it is until it is asked for again), or "none" (no water to be had: left as it is).
   async function cutTileToWater(ctx, size, z, x, y) {
     if (typeof Path2D === "undefined" || typeof fetch === "undefined") return "none";
     if (z < WATER_MIN_Z) return "none";
@@ -674,7 +684,7 @@
     if (!t) { ctx.clearRect(0, 0, size, size); return "pending"; } // still coming: clear for now
     if (!t || t.state === "error" || !t.fills) {
       if (t && t.state === "pending") { ctx.clearRect(0, 0, size, size); return "pending"; }
-      return "none";
+      return t.state === "error" ? "missing" : "none";
     }
     const mask = document.createElement("canvas");
     mask.width = mask.height = size;

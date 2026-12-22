@@ -227,6 +227,7 @@
       seawarn: { url: "api/notices/weather", key: "weather", draw: () => { drawWeather(); renderHere(); }, every: REFRESH },
       structures: { url: "api/notices/structures", key: "structures", draw: drawStructures, every: 6 * 3600000 },
     };
+    for (const [name, src] of Object.entries(SOURCES)) src.again = () => load(name, true);
     async function load(name, force) {
       const src = SOURCES[name];
       if (busy[name] || (!force && loadedAt[name] && Date.now() - loadedAt[name] < src.every)) return;
@@ -238,6 +239,7 @@
       } catch (err) {
         errors[name] = String(err.message || err).slice(0, 120);
         loadedAt[name] = Date.now() - src.every + 5 * 60000; // again in five minutes
+        FerryAgain.later(src.again); // or sooner, if it was only the app that was away
       } finally {
         busy[name] = false;
       }
@@ -339,6 +341,7 @@
         if (seq !== la.seq) return;
         la.error = String(err.message || err).slice(0, 120);
         la.bounds = null;
+        FerryAgain.later(loadAreas);
       }
       drawAreas();
       onChange?.();
