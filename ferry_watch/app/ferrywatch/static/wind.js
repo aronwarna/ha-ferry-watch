@@ -28,6 +28,22 @@
   };
   const color = (ms) => STEPS[stepOf(ms)][1];
 
+  // A weather station's reading older than this is drawn faded, like a ship not heard from:
+  // while FMI answers, the newest is never much over an hour old. Not the wave buoys' and the
+  // sea's: theirs come up to two hours late on a good day, and leave the map after three.
+  const OLD_AFTER = 2 * 3600;
+  function isOld(station, now) {
+    const at = station.ws != null ? station.wind_ts ?? station.ts : station.t != null ? station.ts : null;
+    return at != null && now - at > OLD_AFTER;
+  }
+  // The colour for it: most of its colour gone and half way to white, so that a dark figure
+  // reads well on it, also over the satellite pictures.
+  function pale(hex) {
+    const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const grey = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    return `rgb(${rgb.map((v) => Math.round((0.3 * v + 0.7 * grey + 255) / 2)).join(",")})`;
+  }
+
   function legend() {
     const ul = document.createElement("ul");
     ul.className = "legend small";
@@ -475,5 +491,5 @@
     get lines() { return lines; },
   };
 
-  return { STEPS, color, stepOf, legend, uv, grid, cell, sample, thin, renderer, Lines: () => linesClass() };
+  return { STEPS, color, stepOf, isOld, pale, legend, uv, grid, cell, sample, thin, renderer, Lines: () => linesClass() };
 });

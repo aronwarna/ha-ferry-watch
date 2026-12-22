@@ -4181,7 +4181,7 @@
         count: stationsOn && stationsData?.stations ? `${stationsData.stations.length} stations` : "",
         note: stationsOn && stationsData?.error
           ? `Couldn't reach the Finnish Meteorological Institute just now (${stationsData.error}). It tries again in a few minutes.`
-          : "Wind at FMI's coastal and sea stations in m/s, the arrow pointing where it blows. Tap one for gusts, temperatures and the past 24 hours. Read every 10 minutes while the map is open.",
+          : "Wind at FMI's coastal and sea stations in m/s, the arrow pointing where it blows. Tap one for gusts, temperatures and the past 24 hours. Read every 10 minutes while the map is open. A pale one's reading is more than two hours old.",
         extra: stationsOn ? windLegend() : null,
         onChange: async (on) => { setStations(on); renderWeather(); },
       }),
@@ -6668,10 +6668,12 @@
       const r = this._renderer;
       if (this.options.hitOnly || !r._drawing || this._empty()) return;
       const s = this.options.station, p = this._point, ctx = r._ctx;
+      const old = FerryWind.isOld(s, now()), ink = old ? "#334155" : "#fff";
+      const paint = old ? FerryWind.pale : (color) => color;
       ctx.save();
       ctx.translate(p.x, p.y);
       if (s.ws != null) {
-        const color = windColor(s.ws), R = 11;
+        const color = paint(windColor(s.ws)), R = 11;
         if (s.wd != null) { // a pointer on the downwind side
           const a = (((s.wd + 180) % 360) * Math.PI) / 180;
           ctx.save();
@@ -6696,7 +6698,7 @@
         ctx.lineWidth = 2;
         ctx.strokeStyle = "#fff";
         ctx.stroke();
-        ctx.fillStyle = "#fff";
+        ctx.fillStyle = ink;
         ctx.font = "700 11.5px system-ui, -apple-system, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -6709,12 +6711,12 @@
         ctx.font = "700 11px system-ui, -apple-system, sans-serif";
         const w = ctx.measureText(text).width + 10;
         roundRect(ctx, -w / 2, -9, w, 18, 9);
-        ctx.fillStyle = air ? "#64748b" : "#0f766e";
+        ctx.fillStyle = paint(air ? "#64748b" : "#0f766e");
         ctx.fill();
         ctx.lineWidth = 2;
         ctx.strokeStyle = "#fff";
         ctx.stroke();
-        ctx.fillStyle = "#fff";
+        ctx.fillStyle = ink;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(text, 0, 0.5);
