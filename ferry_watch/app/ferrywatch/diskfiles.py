@@ -27,6 +27,15 @@ def answered(path: Path) -> bool:
         return False
 
 
+def nothing(path: Path) -> bool:
+    """Whether the service is known to have nothing there."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return False
+    return not st.st_size and not lost(st)
+
+
 def filled(path: Path) -> bool:
     """Whether a file is there with something in it."""
     try:

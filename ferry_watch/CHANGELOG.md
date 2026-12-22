@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.85.15
+
+- **Ships move again as soon as you unlock the phone.** A phone that slept, or went from
+  Wi-Fi to mobile data, can keep a dead connection for many minutes without noticing. The
+  ships then stood still while the panel said "Live". After more than a minute's sleep the
+  connection is now made anew, and while the panel is open the app is asked every half a
+  minute whether it is still there.
+- **The map fills in by itself.** Whatever was asked for while the app restarted, the phone
+  had no network or Home Assistant's sign-in had run out used to stay missing until you moved
+  the map away and back: squares of the chart, the old photos and the satellite pictures, and
+  a whole weather, snow or satellite layer if you switched it on in that moment. All of it is
+  now asked for again after a few seconds, and at once when the app is back.
+
 ## 0.85.14
 
 - **Newer picture library.** Pillow, which opens and draws the map pictures, goes from 12.3.0

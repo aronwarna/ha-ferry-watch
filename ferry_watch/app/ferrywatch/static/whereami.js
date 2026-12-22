@@ -379,7 +379,7 @@
       setTimeout(() => box.querySelector("input")?.focus(), 50);
     }
     async function loadPins() {
-      try { pins = await api("api/pins"); } catch { pins = []; }
+      try { pins = await api("api/pins"); } catch { FerryAgain.later(loadPins); }
       renderPins();
       onChange?.();
     }
@@ -620,7 +620,7 @@
       const my = ++ashoreSeq;
       let data;
       try { data = await api(`api/ashore?bbox=${f(b.getWest())},${f(b.getSouth())},${f(b.getEast())},${f(b.getNorth())}`); }
-      catch { return; }
+      catch { FerryAgain.later(loadAshore); return; }
       if (my !== ashoreSeq) return;
       ashoreNote = data.pending ? "Downloading them from OpenStreetMap…"
         : data.error && !data.harbours.length ? `Couldn't get them from OpenStreetMap just now: ${data.error}. Trying again by itself.` : "";

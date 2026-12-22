@@ -238,7 +238,7 @@
         bar.classList.add("is-empty");
         empty.hidden = false;
         empty.innerHTML = info.error
-          ? `<p class="hb-empty-title">Couldn't reach the satellite catalogue</p><p class="muted">${esc(info.error)}. Trying again when you move the map.</p>`
+          ? `<p class="hb-empty-title">Couldn't reach the satellite catalogue</p><p class="muted">${esc(info.error)}. Trying again by itself.</p>`
           : `<p class="hb-empty-title">No pictures here in the last two months</p><p class="muted">Sentinel-2 covers land and coastal waters; far out at sea it takes none.</p>`;
       }
       const d = current;
@@ -277,6 +277,7 @@
         if (mine !== seq) return;
         info = { error: String(err.message || err) };
         days = [];
+        FerryAgain.later(load);
       }
       // Keep showing the same day (the same object for the new list) when it is still here.
       const same = current && days.find((x) => x.date === current.date);
