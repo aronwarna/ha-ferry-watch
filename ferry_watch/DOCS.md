@@ -547,7 +547,10 @@ stations that don't measure the wind their air temperature (grey). Tap a station
 for its name, how long ago it reported, wind, gusts, direction, air temperature,
 sea temperature or wave height where measured, and the wind and gusts over the
 past 24 hours. The add-on asks FMI at most every 10 minutes, and only while the
-panel is open; the 24 hours are fetched when you open a station.
+panel is open; the 24 hours are fetched when you open a station. While FMI doesn't
+answer, the last readings stay; one more than two hours old is drawn pale with a dark
+figure. (Wave buoys and sea level stations, which report up to two hours late on a good
+day, leave the map after three hours instead.)
 
 ## Weather layers and the time bar
 
