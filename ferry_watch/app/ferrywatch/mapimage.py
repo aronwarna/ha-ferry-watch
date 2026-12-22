@@ -11,6 +11,7 @@ from typing import Awaitable, Callable
 import aiohttp
 
 from .config import USER_AGENT
+from .pictures import open_picture
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ async def render(points: list[tuple[float, float]], ship: tuple[float, float, fl
         if not data:
             continue
         try:
-            tile = Image.open(io.BytesIO(data)).convert("RGB")
+            tile = open_picture(data).convert("RGB")
         except OSError:
             continue
         canvas.paste(tile, (int(tx * TILE - left), int(ty * TILE - top)))

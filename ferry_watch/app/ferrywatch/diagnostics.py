@@ -7,15 +7,15 @@ from __future__ import annotations
 import collections
 import json
 import logging
-import re
 import time
 from typing import Any
 
 from . import __version__, config, stalls
+from .redact import Formatter, redact
 
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 LOG_LINES = 60
 STARTED = time.time()
-_SECRET = re.compile(r"(?i)((?:api[-_]?key|token|key|password|authorization)\s*[=:]\s*)([^&\s\"']+)")
 
 
 class RingHandler(logging.Handler):
@@ -24,7 +24,7 @@ class RingHandler(logging.Handler):
     def __init__(self) -> None:
         super().__init__(logging.WARNING)
         self.lines: collections.deque[str] = collections.deque(maxlen=LOG_LINES)
-        self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        self.setFormatter(Formatter(LOG_FORMAT))
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -34,13 +34,6 @@ class RingHandler(logging.Handler):
 
 
 RING = RingHandler()
-
-
-def redact(text: str, secrets: list[str | None] = ()) -> str:
-    for secret in secrets:
-        if secret and len(secret) >= 4:
-            text = text.replace(secret, "***")
-    return _SECRET.sub(r"\1***", text)
 
 
 def _flat(value: Any, limit: int = 400) -> str:

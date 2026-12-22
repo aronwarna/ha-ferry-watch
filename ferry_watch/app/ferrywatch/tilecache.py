@@ -29,6 +29,7 @@ import aiohttp
 
 from . import diskfiles
 from .config import USER_AGENT
+from .redact import reason
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -119,7 +120,7 @@ class TileCache:
                     body = await resp.read()
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             _LOGGER.debug("Tile %s failed: %s", url, err)
-            self.failing[_top(source)] = str(err) or type(err).__name__
+            self.failing[_top(source)] = reason(err)
             return path if diskfiles.filled(path) else None  # an old copy beats none
         if transform is not None and body:
             try:
