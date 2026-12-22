@@ -446,6 +446,7 @@
           frames: new Map(), current: null, visible: null, group: null, data: new Map(), loaded: new Set(),
           order: was === "1" ? ++onOrder : 0, want: store.get(key(ov.id, "-draw")) || null, state: "none", hist: null,
         };
+        e.again = () => valuesAgain(e);
         entries.set(ov.id, e);
       }
       // A new forecast run (the NAS showed the old one while it fetched this): the frames
@@ -509,7 +510,7 @@
           // The first list shows which switches this browser had on; their times come next.
           return [...entries.values()].some((e) => e.on && !e.ov.times);
         })
-        .catch((err) => { console.error("Overlays:", err); return false; })
+        .catch((err) => { console.error("Overlays:", err); FerryAgain.later(load); return false; })
         .then((again) => {
           loading = null;
           const more = askAgain && [...entries.values()].some((e) => e.on && !asked.has(e.ov.id));
@@ -620,6 +621,9 @@
           pane: "weather", opacity: 0, tileSize: ov.tile_size, minZoom: ov.min_zoom, maxZoom: 19,
           maxNativeZoom: ov.max_zoom, keepBuffer: 1, className: "overlay-frame", attribution: ov.attribution,
           ...(b ? { bounds: L.latLngBounds([b[0], b[1]], [b[2], b[3]]) } : {}),
+          // A tile drawn here may wait for something (the ice chart for the chart's water):
+          // asked for again a few times, a little later each time (again.js).
+          ...(ov.kind === "local" ? { againMs: [3000, 6000, 9000, 12000, 15000, 18000] } : {}),
         };
         // A new way of drawing (rev) gets new tile addresses, so the browser's cache is skipped.
         const url = `api/overlay/${ov.id}/${ft}/{z}/{x}/{y}.png${ov.rev ? `?r=${ov.rev}` : ""}`;
@@ -629,20 +633,6 @@
         // one goes at once when it has.
         const box = layer.getContainer?.();
         if (box && (ov.frame_ms || 500) <= 600) box.style.transition = `opacity ${Math.round((ov.frame_ms || 500) * 0.95)}ms linear`;
-        if (ov.kind === "local") {
-          // A tile drawn here may wait for something (the ice chart for the chart's water):
-          // asked for again a few times, a little later each time.
-          layer.on("tileerror", ({ tile, coords }) => {
-            const n = (tile._tries || 0) + 1;
-            if (n > 6) return;
-            setTimeout(() => {
-              if (!layer._map) return;
-              tile._tries = n;
-              const u = layer.getTileUrl(coords);
-              tile.src = `${u}${u.includes("?") ? "&" : "?"}try=${n}`;
-            }, 3000 * n);
-          });
-        }
         e.frames.set(ft, layer);
       }
       return layer;
@@ -727,7 +717,7 @@
             if (!src) {
               // Nothing from a day the NAS has read: no ice there. Otherwise maybe not yet.
               const read = entries.get(ov.id)?.ov.info?.read;
-              return ov.kind === "local" && !(read && dayOf in read) ? "missing" : "none";
+              return read && dayOf in read ? "none" : "missing";
             }
             const part = src.width / d;
             const paint = () => {
@@ -742,20 +732,18 @@
             if (state === "pending" && ov.pickable && !gone) { ctx.clearRect(0, 0, px, px); paint(); }
             return state;
           };
-          draw().then((state) => {
-            done(null, tile);
+          // A picture that couldn't be had is asked for again (again.js): the app was away, or
+          // the day's chart is still being downloaded there.
+          const show = () => draw().then((state) => {
+            done(state === "missing" ? new Error("no picture") : null, tile);
             // Chart data still downloading there: drawn again when it may have come.
             const again = (n) => setTimeout(() => {
               if (!gone && tile.isConnected) draw().then((st) => { if (st === "pending" && n < 8) again(n + 1); });
             }, (ov.pickable ? 3000 : SEA_RETRY_MS) * Math.min(4, n));
             if (state === "pending") again(1);
-            // A tile drawn on the NAS that failed or timed out (the day's chart still being
-            // downloaded there, or no ice in it): asked for again a few times, later each time.
-            const retry = (n) => setTimeout(() => {
-              if (!gone && tile.isConnected) draw().then((st) => { if (st === "missing" && n < 5) retry(n + 1); });
-            }, 4000 * n);
-            if (state === "missing") retry(1);
           }, (err) => done(err, tile));
+          tile._again = show;
+          show();
           return tile;
         },
       });
@@ -809,10 +797,19 @@
       if (!e.data.has(ft)) {
         // Switched off, the requests still on their way are dropped (see hide).
         const ctl = e.abort || (e.abort = new AbortController());
-        e.data.set(ft, fetch(`api/overlay/${e.ov.id}/${ft}${e.ov.run ? `?run=${e.ov.run}` : ""}`, { signal: ctl.signal })
+        const got = fetch(`api/overlay/${e.ov.id}/${ft}${e.ov.run ? `?run=${e.ov.run}` : ""}`, { signal: ctl.signal })
           .then((res) => (res.ok ? res.json() : null))
           .catch(() => null)
-          .then((data) => { if (!ctl.signal.aborted) e.loaded.add(ft); return data; }));
+          .then((data) => {
+            if (ctl.signal.aborted) return data;
+            e.loaded.add(ft);
+            if (!data && e.data.get(ft) === got) {
+              e.data.delete(ft);
+              FerryAgain.later(e.again);
+            }
+            return data;
+          });
+        e.data.set(ft, got);
         for (const old of e.data.keys()) {
           if (e.data.size <= 4) break;
           if (old !== ft) { e.data.delete(old); e.loaded.delete(old); }
@@ -880,6 +877,7 @@
             console.error(`${e.ov.title} history:`, err);
             for (const ts of days) h.failed.add(ts);
             renderLanes(true);
+            FerryAgain.later(e.again);
           });
         h.chunks.set(days[0], c);
         // Only the newest few answers are kept (a winter of snow is a few MB).
@@ -910,6 +908,17 @@
     }
 
     const dataFor = (e, ft) => (histMode(e) ? histData(e, ft) : pointsData(e, ft));
+
+    // The values a layer is missing because they couldn't be fetched, again (again.js).
+    async function valuesAgain(e) {
+      if (!e.on || e.ft == null) return;
+      if (histMode(e)) {
+        const h = histOf(e);
+        for (const first of h.chunks.keys()) if (h.failed.has(first)) h.chunks.delete(first);
+        h.failed.clear();
+      }
+      if (await dataFor(e, e.ft)) render();
+    }
 
     function showPoints(e, ft, nextFt, look = {}) {
       const id = histMode(e) ? `h${barInfo.step}:${ft}` : `r:${ft}`;

@@ -994,7 +994,20 @@
         const got = await api("api/snow");
         stations = got.stations;
         progress = got.progress;
-      } catch (err) { console.error(err); stations = stations || []; }
+      } catch (err) {
+        console.error(err);
+        stations = stations || [];
+        FerryAgain.later(reload);
+      }
+    }
+    // What couldn't be fetched, again, while this window is open (again.js).
+    let wanted = null; // the station asked for
+    async function reload() {
+      if (box.hidden) return;
+      if (!stations?.length) await loadStations();
+      const k = wanted || defaultKey();
+      if (k && !report) await loadReport(k);
+      else render();
     }
 
     function defaultKey() {
@@ -1011,6 +1024,7 @@
 
     async function loadReport(k) {
       const token = ++loading;
+      wanted = k;
       body.querySelector(".snow-station-body")?.classList.add("loading");
       try {
         const got = await api(`api/snow/${encodeURIComponent(k)}`);
@@ -1021,7 +1035,7 @@
         compare = defaultCompare();
       } catch (err) {
         console.error(err);
-        if (token === loading) report = null;
+        if (token === loading) { report = null; FerryAgain.later(reload); }
       }
       if (token === loading && !box.hidden) render();
     }

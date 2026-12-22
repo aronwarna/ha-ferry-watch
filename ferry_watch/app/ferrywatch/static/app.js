@@ -2093,22 +2093,21 @@
   // --- status -------------------------------------------------------------------
 
   let lastState = null;
-  let socketOpen = false;
 
   let statusText = "Connecting";
   function renderStatus() {
     const el = $("status");
     let state = "connecting";
     let text = "Connecting";
-    if (lastState && !socketOpen && !socketPaused) {
+    if (lastState && !live.isOpen && !live.paused) {
       state = "offline"; text = "Reconnecting";
     } else if (lastState?.simulated) {
       state = "simulated"; text = "Simulated data";
-    } else if (lastState && socketOpen) {
+    } else if (lastState && live.isOpen) {
       const feed = lastState.feed || {};
       if (feed.connected) { state = "live"; text = "Live"; }
       else { state = "offline"; text = "Feed offline"; }
-    } else if (!socketOpen && lastState) {
+    } else if (!live.isOpen && lastState) {
       state = "offline"; text = "Reconnecting";
     }
     el.dataset.state = state;
@@ -2118,11 +2117,10 @@
     pill.title = text;
     statusText = text;
     // Lost for more than a few seconds (the NAS restarting, Wi-Fi gone): say so in words.
-    const lost = Boolean(lastState) && !socketOpen && !socketPaused && lostSince && Date.now() - lostSince > LOST_AFTER_MS;
+    const lost = Boolean(lastState) && !live.isOpen && !live.paused && live.lostSince && Date.now() - live.lostSince > LOST_AFTER_MS;
     $("pill-lost").hidden = !lost;
   }
   const LOST_AFTER_MS = 8000;
-  let lostSince = 0;
 
   // --- data loading ---------------------------------------------------------------
 
@@ -2146,8 +2144,9 @@
   }
 
   async function loadState() {
-    const res = await fetch("api/state");
-    const state = await res.json();
+    showState(await (await fetch("api/state")).json());
+  }
+  function showState(state) {
     lastState = state;
     checkVersion(state.version);
     clockSkew = state.now - Date.now() / 1000;
@@ -2189,42 +2188,30 @@
     }
   }
 
-  // While the panel is hidden (phone locked, another app or tab) the live connection is
-  // closed after a minute, so the NAS stops its panel-only work (weather, the phone's
-  // position, aircraft); it's opened again, catching up, when the panel is seen again.
-  const HIDDEN_CLOSE_MS = 60000;
-  let socket = null, socketPaused = false, hiddenTimer = null, firstLoadAt = 0;
-  document.addEventListener("visibilitychange", () => {
-    clearTimeout(hiddenTimer);
-    if (document.hidden) {
-      hiddenTimer = setTimeout(() => { socketPaused = true; socket?.close(); }, HIDDEN_CLOSE_MS);
-      return;
+  async function catchUp() {
+    try {
+      await loadState();
+      await loadTails();
+    } catch (err) {
+      console.error(err);
+      FerryAgain.later(catchUp);
     }
-    if (socketPaused) {
-      socketPaused = false;
-      lostSince = 0;
-      if (!socket || socket.readyState === WebSocket.CLOSED) connectSocket();
-    }
-    refreshState();
-  });
+  }
 
-  function connectSocket() {
-    if (socketPaused) return;
-    const url = new URL("api/ws", location.href);
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    url.hash = "";
-    const ws = socket = new WebSocket(url);
-    ws.onopen = () => {
-      socketOpen = true;
-      lostSince = 0;
-      renderStatus();
+  let firstLoadAt = 0;
+  const live = FerryLive.start(new URL("api/ws", document.baseURI).href.replace(/^http/, "ws"), {
+    open() {
+      FerryAgain.all();
       // Catch up on anything missed while disconnected (not right after the first load).
-      if (Date.now() - firstLoadAt > 10000) loadState().then(loadTails).catch(console.error);
-    };
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
+      if (Date.now() - firstLoadAt > 10000) catchUp();
+    },
+    change() {
+      renderStatus();
+      if (live.lostSince) setTimeout(renderStatus, LOST_AFTER_MS + 100);
+    },
+    message(msg) {
       if (msg.type === "position" || msg.type === "meta") onPosition(msg.ship);
-      else if (msg.type === "reload") loadState().then(loadTails).catch(console.error);
+      else if (msg.type === "reload") catchUp();
       else if (msg.type === "aircraft") renderAircraft(msg.aircraft);
       else if (msg.type === "passage") onPassage(msg.passage);
       else if (msg.type === "aurora") FerryHere.toast(`${msg.title}: ${msg.text}`, 15000);
@@ -2236,25 +2223,25 @@
         renderPhone();
         renderCard();
       }
-    };
-    ws.onclose = () => {
-      socketOpen = false;
-      if (socket === ws) socket = null;
-      if (!lostSince && !socketPaused) {
-        lostSince = Date.now();
-        setTimeout(renderStatus, LOST_AFTER_MS + 100);
-      }
-      renderStatus();
-      if (!socketPaused) setTimeout(connectSocket, 3000);
-    };
-  }
+    },
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { live.hidden(); return; }
+    live.shown();
+    refreshState();
+  });
 
   // Refresh "x min ago" texts and feed status (not while hidden: nobody sees them).
-  setInterval(() => { if (!document.hidden) refreshState(); }, 30000);
+  setInterval(() => {
+    if (document.hidden) return;
+    refreshState();
+    live.check();
+  }, 30000);
   function refreshState() {
     renderStrip();
     renderCard();
     fetch("api/state").then((r) => r.json()).then((s) => {
+      if (!live.isOpen) { showState(s); return; } // no live connection: the ships move by this
       lastState = s;
       checkVersion(s.version);
       renderStatus();
@@ -4459,6 +4446,7 @@
       }
     } catch (err) {
       console.error(err);
+      FerryAgain.later(loadMapHeritage);
     } finally {
       mapHeritageBusy = false;
     }
@@ -4748,6 +4736,7 @@
       trafficCount = `${traffic.size} in view`;
     } catch (err) {
       trafficNote = String(err.message || err);
+      FerryAgain.later(pollTraffic);
     } finally {
       trafficBusy = false;
       renderTrafficRow();
@@ -6811,6 +6800,7 @@
       drawStations();
     } catch (err) {
       console.error(err);
+      FerryAgain.later(pollStations);
     }
   }
 
@@ -7222,6 +7212,7 @@
       if (harboursOn && seaHere()) drawHarbours(data.harbours);
     } catch (err) {
       console.error(err);
+      FerryAgain.later(loadHarbours);
     } finally {
       harbourBusy = false;
     }
@@ -7462,11 +7453,12 @@
     if (target && ships.has(target)) focusShip(target, { view: "fit" });
     else if (here.fromHash()) { /* a place link */ }
     else if (!focusFromNotification() && !viewRestored) fitAllShips();
-    connectSocket();
+    live.connect();
     if (trafficOn) pollTraffic();
     if (stationsOn) pollStations();
     loadHarbours();
-    loadRoutes().catch(console.error);
+    const routes = () => loadRoutes().catch((err) => { console.error(err); FerryAgain.later(routes); });
+    routes();
     if (route.points.length && store.get("fw-route-open") === "1") setRouteMode(true);
     // Tonight's sky: looked at now and every half hour while the map is open.
     setTimeout(() => sky.note().catch(console.error), 4000);

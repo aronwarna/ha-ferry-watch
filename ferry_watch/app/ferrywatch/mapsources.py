@@ -1297,6 +1297,13 @@ class MapSources:
                         if cover is None or cover.any_in(tile_merc(z, x, y)):
                             yield row, z, x, y
 
+    def kept_at(self, layer_id: str, z: int, x: int, y: int) -> Path | None:
+        """Where a layer's tile is on the disk (None for a day's picture, which arrives late)."""
+        row = self._layers.get(layer_id)
+        if not row or row.get("daily"):
+            return None
+        return (self.kept if _historic(row) else self.cache).path(kept_folder(row), z, x, y)
+
     def _kept_path(self, t) -> Path:
         return self.kept.path(kept_folder(t[0]), *t[1:])
 

@@ -181,6 +181,7 @@
       } catch (err) {
         console.error(err);
         note = `Couldn't load them: ${err.message || err}`;
+        FerryAgain.later(load);
       } finally {
         busy = false;
       }

@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 from aiohttp import WSMsgType, web
 
-from . import __version__, boats, config, dayscore, diagnostics, notices, satellite, stats
+from . import __version__, boats, config, dayscore, diagnostics, diskfiles, notices, satellite, stats
 from .airhistory import PERIODS
 from .charts import in_finnish_waters
 from .geo import distance_m
@@ -242,6 +242,14 @@ def _image_type(path) -> str:
     if head[:3] == b"\xff\xd8\xff":
         return "image/jpeg"
     return "image/webp" if head[:4] == b"RIFF" and head[8:12] == b"WEBP" else "image/png"
+
+
+def _no_square(kept: Path | None = None) -> web.HTTPNotFound:
+    """No picture for a map square. If its file (kept) says the service has nothing there, the
+    browser remembers that for a day; else the fetch may just have failed, and the panel asks
+    again (static/again.js)."""
+    known = kept is not None and diskfiles.nothing(kept)
+    return web.HTTPNotFound(headers={"Cache-Control": "max-age=86400" if known else "no-store"})
 
 
 LOGBOOK_MAX_BYTES = 200 * 1024 * 1024
@@ -568,8 +576,10 @@ class Web:
         if source == "photo":  # Satellite view: a country's own aerial photos over Esri's
             path = await self.fw.satellite.tile(z, x, y) if self.fw.satellite else None
             if not path:  # elsewhere, or no photo here: Esri's imagery underneath shows
-                cover = satellite.region(z, x, y)  # outside the covered countries: for good
-                raise web.HTTPNotFound(headers={"Cache-Control": "no-store" if cover else "max-age=604800"})
+                cover = satellite.region(z, x, y)
+                if cover:
+                    raise _no_square(self.fw.satellite.cache.path(cover, z, x, y))
+                raise web.HTTPNotFound(headers={"Cache-Control": "max-age=604800"})  # outside the countries: for good
             return web.FileResponse(path, headers={"Cache-Control": "max-age=604800", "Content-Type": _image_type(path)})
         if source == "seamark-abroad":  # chart view: the Finnish charts draw their own marks
             if in_finnish_waters(z, x, y):
@@ -586,7 +596,7 @@ class Web:
             return web.Response(body=body, content_type="image/png", headers={"Cache-Control": "max-age=86400"})
         path = await self.fw.tiles.get(source, z, x, y, url)
         if not path:
-            raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})  # may just be a failed fetch
+            raise _no_square(self.fw.tiles.path(source, z, x, y))
         return web.FileResponse(path, headers={"Cache-Control": "max-age=604800", "Content-Type": _image_type(path)})
 
     async def here(self, request: web.Request) -> web.Response:
@@ -802,7 +812,7 @@ class Web:
             raise web.HTTPNotFound(headers={"Cache-Control": "max-age=604800" if cover is False else "no-store"})
         path = await self.fw.maps.tile(layer, z, x, y)
         if not path:
-            raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})  # may just be a failed fetch
+            raise _no_square(self.fw.maps.kept_at(layer, z, x, y))
         daily = (self.fw.maps.row(layer) or {}).get("daily")
         return web.FileResponse(path, headers={"Cache-Control": "max-age=21600" if daily else "max-age=2592000",
                                                "Content-Type": _image_type(path)})
@@ -846,7 +856,7 @@ class Web:
         overlay = self.fw.overlays.registry.get(request.match_info["overlay_id"])
         path = await self.fw.overlays.tile(overlay.id, ts, z, x, y) if overlay else None
         if not path:
-            raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})  # may just be a failed fetch
+            raise _no_square(self.fw.overlays.cache.path(f"{overlay.id}/{ts}", z, x, y) if overlay else None)
         # A frame's picture doesn't change: the browser may keep it as long as the NAS does.
         age = int(min(overlay.max_age, 7 * 86400))
         # A picture drawn before all it needed was there (the chart's water still coming).
@@ -1858,6 +1868,8 @@ class Web:
             async for msg in ws:
                 if msg.type == WSMsgType.ERROR:
                     break
+                if msg.type == WSMsgType.TEXT and msg.data == "ping":  # still there? (static/live.js)
+                    await self._safe_send(ws, '{"type": "pong"}')
         finally:
             self.sockets.discard(ws)
         return ws
