@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.85.13
+
+- **Backups with whole databases.** Home Assistant copies the app's data while the app goes on
+  writing, and a database copied half way through a change can come back damaged. In a test at
+  the app's usual pace that happened to about one copy in ten. The app now leaves its databases
+  alone while a backup is made (new ship positions wait beside them for that time).
+  The log shows it: "Backup: keeping the databases still", then "Backup: done after 12 s".
+
 ## 0.85.12
 
 - **Map squares survive a hard stop.** When the NAS or the Home Assistant machine goes down

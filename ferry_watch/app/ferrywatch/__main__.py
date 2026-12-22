@@ -19,6 +19,7 @@ from .ais import DigitrafficFeed
 from .aircraft import AircraftWatcher
 from .airhistory import AircraftHistory
 from .autoroute import AutoRouter
+from .backup import Hold
 from .smartroute import SmartRouter
 from .charts import ENC_DEFAULT, chart_layers, enc_service, enc_tile_url
 from .faults import Faults
@@ -251,6 +252,7 @@ class FerryWatch:
         self.reserves = Reserves(DATA_DIR / "reserves", self.session, fake_reserves, fake_syke)
         # Trips from ben's own Garmin plotter (GPX uploads); backed up with Home Assistant.
         self.logbook = Logbook(DATA_DIR / "logbook.db", self.harbours)
+        self.backup_hold = Hold(self.store.db, self.logbook.db)
         # Snow depth history of the Finnish and Swedish stations, and its map layer.
         from . import snow
         fake_snow = None
