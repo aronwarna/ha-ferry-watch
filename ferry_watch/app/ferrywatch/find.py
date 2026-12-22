@@ -114,7 +114,7 @@ class AidNames:
                 self.scanned = float(saved.get("scanned", 0))
         except FileNotFoundError:
             pass
-        except (OSError, ValueError, KeyError, TypeError) as err:
+        except (OSError, ValueError, KeyError, TypeError, EOFError) as err:
             _LOGGER.warning("Could not read %s: %s", self.path, err)
         self._flatten()
 
@@ -243,7 +243,7 @@ class ReserveNames:
                     for r in json.load(f).get("reserves") or []:
                         if r.get("name") and r.get("bbox"):
                             rows.append([r["id"], r["name"], r.get("kind") or "Nature reserve", r["bbox"]])
-            except (OSError, ValueError, AttributeError) as err:
+            except (OSError, ValueError, AttributeError, EOFError) as err:
                 _LOGGER.debug("Skipping %s for reserve search: %s", p, err)
             self.cells[p.name] = (mtime, rows)
         self.checked = time.time()

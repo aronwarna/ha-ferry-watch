@@ -43,6 +43,7 @@ from typing import Any, Awaitable, Callable
 
 import aiohttp
 
+from . import diskfiles
 from .config import USER_AGENT
 from .stations import parse_multipoint
 
@@ -652,12 +653,45 @@ class SnowHistory:
                 arr[i] = cm
                 changed += 1
         if changed:
-            path = self._path(key)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(arr.tobytes())
-            os.replace(tmp, path)
+            diskfiles.write(self._path(key), arr.tobytes())
             self._kept.pop(key, None)
         return changed
+
+    def _lost(self, deep: bool) -> set[str]:
+        """Stations with values noted but an empty file; with ``deep`` also those whose file
+        lacks the first day noted for them."""
+        lost = set()
+        for key, meta in list(self.cat.items()):
+            first = meta.get("first")
+            if first is None:
+                continue
+            if not diskfiles.filled(self._path(key)):
+                lost.add(key)
+            elif deep:
+                arr = self.series(key)
+                if first >= len(arr) or arr[first] == MISSING:
+                    lost.add(key)
+        return lost
+
+    async def mend(self) -> None:
+        """At a start: a machine killed while a station was being collected leaves its file
+        empty (see diskfiles.py), though the station counts as done. Such stations are collected
+        again. Before 0.85.12 they only filled up from that day on, so the files are looked
+        into once."""
+        lost = await asyncio.to_thread(self._lost, not self.state.get("mended"))
+        if not lost and self.state.get("mended"):
+            return
+        if lost:
+            _LOGGER.warning("Snow: %s stations had lost their history, collecting it again", len(lost))
+        for done in ("se_done", "no_done"):
+            self.state[done] = [k for k in self.state.get(done, []) if k not in lost]
+        if any(self.cat[k]["src"] == "fmi" for k in lost):
+            if self.fmi_fed_by is not None:
+                self.fmi_fed_by.fmi_again()
+            else:
+                self.state["fi_backs"], self.state["recent"] = {}, 0
+        self.state["mended"] = 1
+        self._save("state.json", self.state)
 
     def _note(self, key: str, days: dict[int, int]) -> None:
         meta = self.cat[key]
@@ -937,6 +971,7 @@ class SnowHistory:
     async def run(self) -> None:
         """Collects forever: the history once, slowly, then the latest days every 6 hours."""
         await asyncio.sleep(30 * self.pace)  # let the app settle after a start
+        await self.mend()
         wait = RETRY
         while True:
             try:

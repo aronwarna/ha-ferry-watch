@@ -539,7 +539,7 @@ class Reserves:
                    saved["reserves"])
         except FileNotFoundError:
             return None
-        except (OSError, ValueError, KeyError, TypeError) as err:
+        except (OSError, ValueError, KeyError, TypeError, EOFError) as err:
             _LOGGER.warning("Could not read %s: %s", self._path(cell), err)
             return None
         self._remember(cell, got)

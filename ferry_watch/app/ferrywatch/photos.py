@@ -21,6 +21,7 @@ from typing import Any
 
 import aiohttp
 
+from . import diskfiles
 from .config import USER_AGENT
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,7 +69,7 @@ class PhotoCache:
         return info
 
     def _write_info(self, mmsi: int, info: dict[str, Any]) -> None:
-        self._info_path(mmsi).write_text(json.dumps(info))
+        diskfiles.write(self._info_path(mmsi), json.dumps(info).encode(), durable=bool(info.get("uploaded")))
         if self._infos is not None:
             self._infos[mmsi] = info
 
@@ -80,7 +81,7 @@ class PhotoCache:
         if info.get("source") in ("Wikimedia Commons", "Wikidata") and not info.get("whole"):
             return None  # cut short by the old download: fetched again
         path = self.dir / name
-        return path if path.exists() else None
+        return path if diskfiles.filled(path) else None
 
     def remote_url(self, mmsi: int) -> str | None:
         return self.info(mmsi).get("remote_url")
@@ -288,7 +289,7 @@ class PhotoCache:
     def _save(self, mmsi: int, body: bytes, ext: str, info: dict[str, Any]) -> None:
         old = self.path(mmsi)
         name = f"{mmsi}{ext}"
-        (self.dir / name).write_bytes(body)
+        diskfiles.write(self.dir / name, body, durable=bool(info.get("uploaded")))
         if old and old.name != name:
             old.unlink(missing_ok=True)
         self._write_info(mmsi, {**info, "file": name, "fetched_ts": int(time.time())})

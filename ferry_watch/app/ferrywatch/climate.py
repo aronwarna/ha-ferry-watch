@@ -42,6 +42,7 @@ from typing import Any, Awaitable, Callable, Iterable
 
 import aiohttp
 
+from . import diskfiles
 from .snow import _http, _km
 from .stations import parse_multipoint
 
@@ -837,10 +838,7 @@ class ClimateHistory:
         s = Series(cur.base, array("h", cur.arr))
         changed = s.merge(values, fill_only)
         if changed:
-            path = self._path(key, var)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(s.to_bytes())
-            os.replace(tmp, path)
+            diskfiles.write(self._path(key, var), s.to_bytes())
             self._kept.pop(f"{key}.{var}", None)
             meta = self.cat.get(key)
             if meta is not None:
@@ -856,6 +854,47 @@ class ClimateHistory:
                     meta["m0"] = min(meta.get("m0", f), f)
                     meta["m1"] = max(meta.get("m1", l), l)
         return changed
+
+    def _lost(self, deep: bool) -> set[str]:
+        """Stations with values noted but an empty file; with ``deep`` also those without the
+        first day or month noted for them."""
+        lost = set()
+        for key, meta in list(self.cat.items()):
+            vars_ = meta.get("v", [])
+            if not all(diskfiles.filled(self._path(key, v)) for v in vars_):
+                lost.add(key)
+            elif deep:
+                for names, first in ((DAILY, meta.get("d0")), (MONTHLY, meta.get("m0"))):
+                    have = [self.series(key, v) for v in names if v in vars_]
+                    if have and first is not None and all(s.get(first) == MISSING for s in have):
+                        lost.add(key)
+        return lost
+
+    async def mend(self) -> None:
+        """At a start: a machine killed while a station was being collected leaves its files
+        empty (see diskfiles.py), though the station counts as done. Such stations are collected
+        again. Before 0.85.12 they only filled up from that day on, so the files are looked
+        into once."""
+        lost = await asyncio.to_thread(self._lost, not self.state.get("mended"))
+        if not lost and self.state.get("mended"):
+            return
+        if lost:
+            _LOGGER.warning("Climate: %s stations had lost some history, collecting it again", len(lost))
+        self.state["se_done"] = [k for k in self.state.get("se_done", []) if k not in lost]
+        for key in lost:
+            self.state.get("fi_old", {}).pop(key, None)
+            self.cat[key].pop("era_t", None)
+        if any(self.cat[k]["src"] == "fmi" for k in lost):
+            self.fmi_again()
+        self.state["mended"] = 1
+        self._save("stations.json", self.cat)
+        self._save("state.json", self.state)
+
+    def fmi_again(self) -> None:
+        """Go through FMI's daily history once more, the latest days first: only what is missing
+        gets written."""
+        self.state["fi_backs"], self.state["recent"] = {}, 0
+        self._save("state.json", self.state)
 
     def _station(self, key: str, src: str, sid: int, name: str, lat: float, lon: float, **extra: Any) -> dict[str, Any]:
         meta = self.cat.setdefault(key, {"k": key, "src": src, "id": sid})
@@ -1079,6 +1118,7 @@ class ClimateHistory:
 
     async def run(self) -> None:
         await asyncio.sleep(45 * self.pace)
+        await self.mend()
         wait = RETRY
         while True:
             try:

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.85.12
+
+- **Map squares survive a hard stop.** When the NAS or the Home Assistant machine goes down
+  without a shutdown, the files written in the last half a minute keep their names but lose
+  their contents. The app took such an empty file for "the service has nothing here", so
+  those squares of the chart, the satellite pictures and the sea marks stayed blank for up to
+  a month, and those of the old photos for good. An empty file is now asked for again.
+  Squares that really have nothing are marked as such from now on; the ones kept from before
+  aren't, so they are asked for once more when you look at them.
+- **Stations get their history back.** A snow or weather station that was being collected at
+  such a moment counted as done with an empty file, and only filled up from that day on. At
+  the first start all stations are looked through, and a lost history is collected again in
+  the background (Finland's takes some hours, latest days first).
+- A forecast that lost one of its hours that way is fetched again, where the temperature,
+  wind and wave layers showed nothing until the next forecast.
+- A ship photo of your own is safely on the disk before the app says it is saved.
+
 ## 0.85.11
 
 - **Inner-route alerts wait out a Home Assistant restart.** An alert was tried for about a
