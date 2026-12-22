@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.85.17
+
+- **Old wind looks old.** While the Finnish Meteorological Institute doesn't answer, the
+  weather stations keep their last readings on the map, and those looked just like fresh
+  ones, however old. A reading more than two hours old is now drawn pale with a dark figure,
+  until a new one comes.
+
 ## 0.85.16
 
 - **One broken station no longer stops the rest.** A single Swedish station whose file gave an

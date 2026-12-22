@@ -167,6 +167,33 @@ console.log(JSON.stringify({
 }));
 """
 
+# Station readings as /api/stations sends them, two hours and a minute after `ts` unless given.
+OLD_SCRIPT = """
+const W = require(process.argv[1]);
+const old = (s, after = 7260) => W.isOld({ ts: 1000000, ...s }, 1000000 + after);
+console.log(JSON.stringify({
+  wind: [old({ ws: 8, wind_ts: 1000000 }, 7200), old({ ws: 8, wind_ts: 1000000 })],
+  // The wind stopped while the thermometer goes on: the marker shows the wind.
+  windOnly: old({ ws: 8, wind_ts: 1000000 - 7200, t: 3 }, 600),
+  air: [old({ t: 3 }, 600), old({ t: 3 })],
+  buoys: [old({ wave: 1.2, wave_ts: 1000000 }), old({ sea: 4, sea_ts: 1000000 })],
+  pale: ["#ca8a04", "#dc2626", "#64748b"].map(W.pale),
+}));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node")
+def test_old_station_readings_are_drawn_pale():
+    out = json.loads(subprocess.run([NODE, "-e", OLD_SCRIPT, str(WIND_JS)], capture_output=True, text=True,
+                                    check=True).stdout)
+    assert out["wind"] == [False, True] and out["windOnly"] is True and out["air"] == [False, True]
+    # Waves and sea temperatures come up to two hours late on a good day (and leave after three).
+    assert out["buoys"] == [False, False]
+    # Light enough for the dark figure on them, and with a hint of their colour left.
+    for shade in out["pale"]:
+        r, g, b = (int(v) for v in shade[4:-1].split(","))
+        assert 0.2126 * r + 0.7152 * g + 0.0722 * b > 160
+
 
 @pytest.mark.skipif(NODE is None, reason="needs Node")
 def test_panel_grid_maths():
