@@ -872,6 +872,12 @@ Settings › Copy diagnostics also lists what kept the app busy: a small watcher
 notices whenever the app is occupied for more than a third of a second at a time and
 notes where in the program that was (a sleeping thread and a few kB).
 
+**Backups.** A Home Assistant backup takes along the ship tracks, stats, trips, areas,
+settings and photos, and leaves out what the app downloads again by itself (the chart, map
+tiles and weather layers). The app goes on during the backup but leaves its databases alone
+until the copy is made, so none is copied half way through a change. The log says so: "Backup:
+keeping the databases still" and, a little later, "Backup: done after 12 s".
+
 ## Running without Home Assistant
 
 Ferry Watch can also run as its own Docker container, straight on the NAS. It then

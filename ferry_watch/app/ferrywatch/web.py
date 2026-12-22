@@ -291,6 +291,7 @@ class Web:
         r.add_get("/ship/{mmsi}", self.index)
         r.add_get("/api/state", self.state)
         r.add_get("/api/health", self.health)
+        r.add_post("/api/backup/{step}", self.backup)
         r.add_get("/api/prefs", self.prefs)
         r.add_post("/api/prefs", self.set_prefs)
         r.add_get("/api/diagnostics", self.diagnostics)
@@ -501,6 +502,17 @@ class Web:
 
     async def health(self, request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "version": __version__})
+
+    async def backup(self, request: web.Request) -> web.Response:
+        """Home Assistant is about to copy the app's data (begin), or has done so (end): see
+        backup.py, whose commands ask this from inside the container."""
+        if request.remote not in ("127.0.0.1", "::1"):
+            raise web.HTTPForbidden()
+        step = request.match_info["step"]
+        if step not in ("begin", "end"):
+            raise web.HTTPNotFound()
+        hold = self.fw.backup_hold
+        return web.json_response({step: await hold.begin() if step == "begin" else hold.end()})
 
     async def state(self, request: web.Request) -> web.Response:
         return web.json_response(await self.fw.state())

@@ -35,8 +35,9 @@ class App:
                     raise AssertionError(f"didn't start:\n{self.log.read_text()[-3000:]}") from None
                 time.sleep(0.1)
 
-    def get(self, path):
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/{path}", timeout=30) as r:
+    def get(self, path, method="GET"):
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}/{path}", method=method)
+        with urllib.request.urlopen(request, timeout=30) as r:
             return json.loads(r.read())
 
     def stop(self) -> int:
@@ -59,6 +60,8 @@ def test_the_app_starts_stops_and_starts_again(tmp_path):
         assert {s["name"] for s in state["ships"]} == {"Silja Serenade", "Silja Symphony", "Viking Cinderella",
                                                        "Viking Gabriella"}
         assert all(s["position"] for s in state["ships"]) and state["fleet_ships"] and state["zones"]
+        assert app.get("api/backup/begin", "POST") == {"begin": True}
+        assert app.get("api/backup/end", "POST") == {"end": True}
     finally:
         code = app.stop()
     assert code == 0
