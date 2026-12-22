@@ -195,3 +195,14 @@ def test_voyage_around_spans_the_aland_call(tmp_path):
     start, end = store.voyage_around(MMSI, passage, 1.0, 20 * 3600, 3600)
     assert marks[0] <= start < marks[1]  # left Stockholm, not Mariehamn
     assert marks[4] <= end <= marks[4] + 300  # arrived in Helsinki (first stored stopped point)
+
+
+def test_a_report_from_the_future_does_not_freeze_the_ship(tmp_path):
+    import time
+
+    store, tracker = make(tmp_path)
+    now = int(time.time())
+    tracker.on_location(MMSI, loc(now + 86400, lat=60.0, lon=24.5, sog=15))  # a clock a day ahead
+    assert abs(tracker.ships[MMSI].last.ts - now) <= 1
+    tracker.on_location(MMSI, loc(now + 30, lat=60.0, lon=24.4, sog=15))  # a clock a little ahead is fine
+    assert tracker.ships[MMSI].last.ts == now + 30 and tracker.ships[MMSI].last.lon == 24.4

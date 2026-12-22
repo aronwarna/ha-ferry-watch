@@ -28,6 +28,7 @@ STORE_INTERVAL_MOVING = 30  # seconds between stored points while under way
 STORE_INTERVAL_STOPPED = 300  # seconds between stored points while stopped
 TURN_DEGREES = 15  # store early when the course changes this much
 MIN_TURN_INTERVAL = 5
+FUTURE_SLACK = 60  # seconds a report may be ahead of this machine's clock
 # The crew-entered AIS ETA is shown from 2 days ahead until an hour after it has passed.
 ETA_SHOWN_AHEAD = 2 * 86400
 ETA_SHOWN_PAST = 3600
@@ -168,6 +169,9 @@ class Tracker:
         pos = parse_location(mmsi, data)
         if pos is None:
             return
+        now = int(time.time())
+        if pos.ts > now + FUTURE_SLACK:
+            pos.ts = now  # a wrong clock somewhere; left as is, every later report would count as older
         if state.last and pos.ts <= state.last.ts:
             return  # duplicate or out of order
         self._update_voyage(state, pos)

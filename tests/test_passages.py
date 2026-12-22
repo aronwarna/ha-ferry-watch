@@ -239,3 +239,41 @@ def test_earlier_passages_are_timed_from_the_tracks(tmp_path):
     store.insert_position(pos(90030, 59.86, 24.35))
     assert backfill_timing(store, 0) == 2
     assert {p["id"]: p for p in store.passages()}[outer]["porkkala_ts"] == 90000
+
+
+def test_a_line_crossed_while_the_app_restarts_still_counts(tmp_path, monkeypatch):
+    import time
+
+    import ferrywatch.__main__ as main
+    from ferrywatch.config import Options
+
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path)
+    now = int(time.time())
+
+    def loc(ts, lon):
+        return {"time": ts, "lat": 60.0, "lon": lon, "sog": 17.0, "cog": 270.0, "heading": 270}
+
+    def app():
+        fw = main.FerryWatch(Options())
+        got = []
+        fw.detector.on_passage = got.append
+        fw.tracker.subscribe(fw.detector.on_event)
+        return fw, got
+    fw, got = app()
+    for z in fw.store.zones():
+        fw.store.delete_zone(z["id"])
+    fw.store.add_zone("Inner", "inner", "line", GATE)
+    fw.detector.reload_zones()
+    fw.tracker.on_location(MMSI, loc(now - 300, 24.48))
+    fw.tracker.on_location(MMSI, loc(now - 240, 24.45))
+    assert got == []
+    fw.store.close()
+
+    fw, got = app()  # two minutes later, past the line
+    fw.tracker.on_location(MMSI, loc(now - 120, 24.38))
+    assert [(p["route"], p["direction"], p["ts"]) for p in got] == [("inner", "west", now - 120)]
+    fw.store.close()
+
+    fw, got = app()  # restarted again: the same crossing isn't counted twice
+    fw.tracker.on_location(MMSI, loc(now - 60, 24.36))
+    assert got == [] and len(fw.store.passages()) == 1

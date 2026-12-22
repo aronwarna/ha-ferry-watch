@@ -149,7 +149,9 @@ def test_feed_warnings_only_by_day():
 
 def test_two_inner_lines_alert_once_per_trip_with_direction(tmp_path, monkeypatch):
     """Wiring as in the app: only the main tracker (my ships) feeds the detector."""
+    from ferrywatch import tracker as tracker_module
     from ferrywatch.passages import Detector
+    monkeypatch.setattr(tracker_module, "FUTURE_SLACK", 3600)  # the trip below runs ahead of the clock
     fw, n = make_fw(tmp_path, monkeypatch)
     store = fw.store
     store.add_zone("Inner west end", "inner", "line", [[60.05, 24.30], [59.95, 24.30]])
@@ -284,3 +286,109 @@ def test_alert_that_keeps_failing_gives_up(tmp_path, monkeypatch):
     asyncio.run(n.handle(p))
     assert len(tries) == 3
     assert fw.store.passages()[0]["notified"] == 0
+
+
+def _clocked(monkeypatch):
+    """A clock that only moves when the notifier sleeps."""
+    clock = [time.time()]
+
+    async def sleep(seconds):
+        clock[0] += seconds
+    monkeypatch.setattr(notify, "time", SimpleNamespace(time=lambda: clock[0], localtime=time.localtime,
+                                                        strftime=time.strftime))
+    monkeypatch.setattr(notify, "asyncio", SimpleNamespace(sleep=sleep, TimeoutError=asyncio.TimeoutError))
+    return clock
+
+
+def test_alert_waits_out_a_home_assistant_restart(tmp_path, monkeypatch):
+    fw, n = make_fw(tmp_path, monkeypatch)
+    clock = _clocked(monkeypatch)
+    began = clock[0]
+    for away in (90, 300, 540):
+        clock[0] = began
+
+        async def reachable():
+            return clock[0] - began >= away
+        fw.ha.reachable = reachable
+        fw.ha.calls.clear()
+        sent, note = asyncio.run(n._alert(passage(fw.store, ts=int(began))))
+        assert sent and len(fw.ha.calls) == 1, (away, note)
+        assert away <= clock[0] - began <= away + 30
+
+    async def never():
+        return False
+    fw.ha.reachable, clock[0] = never, began
+    fw.ha.calls.clear()
+    sent, note = asyncio.run(n._alert(passage(fw.store, ts=int(began))))
+    assert not sent and "not answering" in note and not fw.ha.calls
+    assert 540 <= clock[0] - began <= notify.MAX_PASSAGE_AGE
+
+
+def test_alert_waits_while_home_assistant_is_starting(tmp_path, monkeypatch):
+    fw, n = make_fw(tmp_path, monkeypatch)
+    clock = _clocked(monkeypatch)
+    began = clock[0]
+    real = fw.ha.phone_location
+
+    async def starting():
+        return clock[0] - began < 120
+
+    async def phone_location(*a):  # the phone isn't known until everything has started
+        return None if await starting() else await real(*a)
+    fw.ha.starting, fw.ha.phone_location = starting, phone_location
+    sent, note = asyncio.run(n._alert(passage(fw.store, ts=int(began))))
+    assert sent and len(fw.ha.calls) == 1, note
+
+    async def nowhere(*a):
+        return None
+    fw.ha.phone_location = nowhere  # started, and the phone can't be found: as before
+    assert asyncio.run(n._alert(passage(fw.store, ts=int(clock[0])))) == (False, "phone location unknown")
+
+
+def test_a_refused_alert_is_tried_longer_than_one_that_may_have_arrived(tmp_path, monkeypatch):
+    import aiohttp
+
+    fw, n = make_fw(tmp_path, monkeypatch)
+    clock = _clocked(monkeypatch)
+    began = clock[0]
+
+    def refused(status):
+        return aiohttp.ClientResponseError(SimpleNamespace(real_url="http://ha/x"), (), status=status, message="no")
+    for err, tries in ((asyncio.TimeoutError(), 3), (refused(504), 3), (refused(400), 21)):  # 10 minutes, half a minute apart
+        clock[0] = began
+        tried = []
+
+        async def broken(service, data):
+            tried.append(service)
+            raise err
+        fw.ha.call_service = broken
+        sent, note = asyncio.run(n._alert(passage(fw.store, ts=int(began))))
+        assert not sent and len(tried) == tries, (err, len(tried))
+        assert note.startswith("sending failed: ") and note.endswith(f"(tried {tries} times)")
+
+
+def test_a_late_alert_counts_the_minutes_from_the_passage(tmp_path, monkeypatch):
+    fw, n = make_fw(tmp_path, monkeypatch)
+    monkeypatch.setattr(notify, "estimate", lambda *a: {"seconds": 720, "method": "history"})
+    now = 1_790_000_000
+    p = passage(fw.store, ts=now)
+    assert "Passes nearest you in about 12 min" in n.build_message(p, (60.1, 24.3), now=now + 5)[1]
+    late = n.build_message(p, (60.1, 24.3), now=now + 420)[1]
+    assert f"Passes nearest you in about 5 min ({notify.clock(now + 720)})." in late
+    assert f"Passed nearest you at about {notify.clock(now + 720)}." in n.build_message(p, (60.1, 24.3), now=now + 780)[1]
+
+
+def test_an_alert_on_its_way_goes_out_after_an_app_restart(tmp_path, monkeypatch):
+    fw, n = make_fw(tmp_path, monkeypatch)
+    passage(fw.store, ts=int(time.time()) - 3600)  # too old by now
+    done = passage(fw.store, ts=int(time.time()) - 200)
+    fw.store.set_passage_result(done["id"], True, "sent")
+    waiting = passage(fw.store, ts=int(time.time()) - 100)
+
+    async def run():
+        n.resume()
+        await asyncio.gather(*n._tasks)
+    asyncio.run(run())
+    assert [c[0] for c in fw.ha.calls] == ["notify.mobile_app_samsung_galaxy_s22"]
+    row = next(r for r in fw.store.passages() if r["id"] == waiting["id"])
+    assert row["notified"] == 1 and row["note"] == "sent"

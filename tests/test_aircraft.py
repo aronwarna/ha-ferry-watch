@@ -39,3 +39,45 @@ def test_type_names_and_details():
     assert bg["type_name"] == "Leonardo AW169" and bg["owner"] == "Suomen Rajavartiolaitos"
     assert bg["climb_fpm"] == -700 and bg["emergency"] is None
     assert hems["type_name"] == "Airbus Helicopters H-145" and hems["emergency"] == "general"
+
+
+def test_one_odd_row_or_answer_does_not_lose_the_rest():
+    import asyncio
+
+    w = AircraftWatcher(None, lambda: True, lambda _: None)
+    odd = [None, "x", row(hex="bad1", seen_pos="n/a"), row(hex="bad2", desc=5), row(hex="bad3", flight=[1])]
+    w.update([*odd, row()], now=1000)
+    w.update([row(lat=60.1)], now=1010)
+    assert "abc123" in w.aircraft and all("ts" in a for a in w.aircraft.values())
+
+    class Answers:
+        """Stands in for the HTTP session, with one answer after another."""
+        def __init__(self, *answers):
+            self.answers = list(answers)
+
+        def get(self, url, **kw):
+            answer = self.answers.pop(0)
+
+            class Response:
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *a):
+                    return False
+
+                def raise_for_status(self):
+                    pass
+
+                async def json(self, content_type=None):
+                    return answer
+            return Response()
+    w.session = Answers([], None, {"ac": {"x": 1}}, {"ac": [row(lat=60.2)]})
+
+    async def polls():
+        errors = []
+        for _ in range(4):
+            await w.poll()
+            errors.append(bool(w.error))
+        return errors
+    assert asyncio.run(polls()) == [True, True, False, False]
+    assert w.aircraft["abc123"]["lat"] == 60.2

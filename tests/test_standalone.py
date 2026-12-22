@@ -142,7 +142,8 @@ def test_home_assistant_is_used_when_it_answers(tmp_path, monkeypatch):
 
 def test_down_home_assistant_and_no_ntfy_sends_nothing(tmp_path, monkeypatch):
     fw, n, posts = _fw(tmp_path, monkeypatch, DownHA(), ntfy=None)
-    assert asyncio.run(n._alert(_passage())) == (False, "Home Assistant not answering")
+    monkeypatch.setattr(notify, "SEND_RETRIES", (0.01, 700))
+    assert asyncio.run(n._alert(_passage())) == (False, "Home Assistant not answering (tried 2 times)")
 
 
 def test_diagnostics_leave_out_secrets_and_whats_new():

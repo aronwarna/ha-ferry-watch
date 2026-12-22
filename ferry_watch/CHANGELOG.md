@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.85.11
+
+- **Inner-route alerts wait out a Home Assistant restart.** An alert was tried for about a
+  minute and then dropped, so a ferry that took the inner route while Home Assistant
+  restarted or updated went unannounced. It is now tried again every half a minute for as
+  long as the passage is fresh (10 minutes), also while Home Assistant is still starting
+  and doesn't know the phone yet, and across a restart of Ferry Watch itself. The minutes
+  until the ship passes you count from the passage, so a late alert has them right.
+- **A line crossed while Ferry Watch restarts still counts.** After an update the app knew
+  nothing of where the ships had just been, so a ferry that crossed the line in that
+  minute gave no alert and was missing from the stats.
+- **Live ships start at once.** At a start the app first looked up every followed ship (15
+  seconds or more with the fleets on) before it listened to the live positions, and one
+  odd answer in between, such as a maintenance page, left it without live ships or alerts
+  until the next restart, with nothing in the log. It now listens first, and an odd answer
+  costs only that ship's look-up.
+- **Background jobs go on after an error.** Aircraft, port calls, the Home Assistant
+  sensors, the clearing of old map pieces and others each stopped for good at the first
+  error nobody had thought of. They now say so in the log and start again, and each part
+  of the clearing up runs on its own.
+- A ship report dated in the future (a wrong clock at a shore station) no longer holds the
+  ship still on the map until that time comes.
+
 ## 0.85.10
 
 - **The snow layer keeps up with a pan.** The snow was one picture the size of the screen,

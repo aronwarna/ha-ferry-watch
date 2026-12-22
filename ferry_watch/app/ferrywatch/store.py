@@ -415,6 +415,12 @@ class Store:
                         (int(notified), note, passage_id))
         self.db.commit()
 
+    def passages_unhandled(self, since_ts: int) -> list[dict[str, Any]]:
+        """Passages since a time that nothing was decided about: the app stopped while
+        their alert was on its way."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM passages WHERE ts >= ? AND note IS NULL ORDER BY ts", (since_ts,))]
+
     def set_passage_wind(self, passage_id: int, wind_ms: float | None, gust_ms: float | None,
                          wind_dir: float | None) -> None:
         self.db.execute("UPDATE passages SET wind_ms = ?, gust_ms = ?, wind_dir = ? WHERE id = ?",

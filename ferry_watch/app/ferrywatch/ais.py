@@ -27,6 +27,8 @@ _LOGGER = logging.getLogger(__name__)
 HOST = "meri.digitraffic.fi"
 REST = f"https://{HOST}/api/ais/v1"
 HEADERS = {"Digitraffic-User": "ha-ferry-watch", "User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
+REST_TIMEOUT = 20  # seconds for one ship's answer
+GIVE_UP_AFTER = 5  # ships in a row that couldn't be looked up: the service is down
 _SKIP = " \t\r\n,"
 
 
@@ -91,8 +93,10 @@ class DigitrafficFeed:
     # --- lifecycle -------------------------------------------------------
 
     async def start(self) -> None:
-        await self.bootstrap()
+        # Live first: looking every ship up takes a while, and an odd answer on the way must
+        # not keep the live positions (and with them the alerts) from starting.
         self._start_mqtt()
+        await self.bootstrap()
 
     def stop(self) -> None:
         if self.client:
@@ -109,6 +113,8 @@ class DigitrafficFeed:
     # --- MQTT ------------------------------------------------------------
 
     def _start_mqtt(self) -> None:
+        if self.client:
+            return
         client = mqtt.Client(
             callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
             client_id=f"ha-ferry-watch; {uuid.uuid4()}",
@@ -184,30 +190,42 @@ class DigitrafficFeed:
 
     async def _get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
         async with self.session.get(url, params=params, headers=HEADERS,
-                                    timeout=aiohttp.ClientTimeout(total=60)) as resp:
+                                    timeout=aiohttp.ClientTimeout(total=REST_TIMEOUT)) as resp:
             resp.raise_for_status()
             return await resp.json(content_type=None)
 
     async def bootstrap(self, mmsis: list[int] | None = None) -> None:
-        """Load latest known positions so the map is not empty after a restart."""
+        """Load latest known positions so the map is not empty after a restart. Nothing here
+        may raise: whatever Digitraffic answers, the live positions go on."""
         if mmsis is None:
-            await self.resolve_reflagged()
-        for mmsi in mmsis if mmsis is not None else list(self.wanted()):
             try:
-                data = await self._get_json(f"{REST}/locations", {"mmsi": mmsi})
-            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-                _LOGGER.warning("Could not fetch latest position for %s: %s", mmsi, err)
-                continue
-            for feature in data.get("features", []):
-                msg = rest_feature_to_location(feature)
-                if msg:
-                    self._dispatch_quiet(mmsi, "location", msg)
+                await self.resolve_reflagged()
+            except Exception:  # noqa: BLE001 - the positions matter more
+                _LOGGER.exception("Could not look for ships under a new number")
+            mmsis = [m for t in self.trackers for m in t.ships]  # my ships before the fleets
+        failed, in_a_row, why = 0, 0, ""
+        for mmsi in mmsis:
             try:
-                meta = await self._get_json(f"{REST}/vessels/{mmsi}")
-            except (aiohttp.ClientError, asyncio.TimeoutError):
-                continue
-            if isinstance(meta, dict) and meta:
-                self._dispatch_quiet(mmsi, "metadata", meta)
+                await self._look_up(mmsi)
+                in_a_row = 0
+            except Exception as err:  # noqa: BLE001 - one ship's odd answer must not stop the rest
+                failed, in_a_row, why = failed + 1, in_a_row + 1, str(err) or type(err).__name__
+                if in_a_row >= GIVE_UP_AFTER:
+                    break  # the service is down; the live positions fill the map
+        if failed:
+            _LOGGER.warning("Could not look up the latest position of %s of %s ships%s: %s", failed, len(mmsis),
+                            ", left the rest" if in_a_row >= GIVE_UP_AFTER else "", why)
+
+    async def _look_up(self, mmsi: int) -> None:
+        """One ship's latest position, destination and so on."""
+        data = await self._get_json(f"{REST}/locations", {"mmsi": mmsi})
+        for feature in data.get("features") or []:
+            msg = rest_feature_to_location(feature)
+            if msg:
+                self._dispatch_quiet(mmsi, "location", msg)
+        meta = await self._get_json(f"{REST}/vessels/{mmsi}")
+        if isinstance(meta, dict) and meta:
+            self._dispatch_quiet(mmsi, "metadata", meta)
 
     def _dispatch_quiet(self, mmsi: int, kind: str, data: dict[str, Any]) -> None:
         # REST data must not count as live messages (the feed watchdog relies on them).
@@ -284,6 +302,7 @@ class DigitrafficFeed:
                 self.store.change_mmsi(ship["mmsi"], new)
         self.tracker.ships.clear()
         self.tracker.load()
+        self.sync_subscriptions()  # the live stream is on already, with the old numbers
 
 
 def rest_feature_to_location(feature: dict[str, Any]) -> dict[str, Any] | None:
