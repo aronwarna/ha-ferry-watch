@@ -43,7 +43,7 @@ from typing import Any, Awaitable, Callable, Iterable
 import aiohttp
 
 from . import diskfiles
-from .snow import _http, _km
+from .snow import _http, _km, each_station
 from .stations import parse_multipoint
 
 _LOGGER = logging.getLogger(__name__)
@@ -797,6 +797,9 @@ class ClimateHistory:
         self._era_wanted: list[str] = []
         self.error: str | None = None
         self._fail = 0
+        self._fresh: dict[str, float] = {}  # source -> when its latest days last came
+        self._passed: list[str] = []  # the stations passed over last time (each_station)
+        self._aside: dict[str, float] = {}  # a station whose history didn't come -> not before this
 
     # files
 
@@ -1046,12 +1049,13 @@ class ClimateHistory:
 
     async def smhi_backfill_step(self) -> bool:
         """One Swedish station's whole record (and its donors'), nearest to Porkkala first."""
-        done = set(self.state.get("se_done", []))
-        todo = [m for m in self.cat.values() if m["src"] == "smhi" and m["k"] not in done]
+        done, now = set(self.state.get("se_done", [])), time.time()
+        todo = [m for m in self.cat.values() if m["src"] == "smhi" and m["k"] not in done and now >= self._aside.get(m["k"], 0)]
         if not todo:
             return False
         meta = min(todo, key=lambda m: _km((m["lat"], m["lon"]), (60.1, 24.4)))
         key = meta["k"]
+        self._aside[key] = now + RETRY_MAX  # should it fail, the others come first
         for param, var in {**SMHI_DAILY, **SMHI_MONTHLY}.items():
             vals = await self._smhi_csv(param, meta["id"], "corrected-archive")
             if param in SMHI_DAILY:
@@ -1102,17 +1106,45 @@ class ClimateHistory:
 
     # the last weeks
 
-    async def refresh_recent(self) -> None:
+    async def _fmi_recent(self) -> None:
         today = self.today()
         for band in FMI_BANDS:
             await self._fmi(today - timedelta(days=RECENT_DAYS), today + timedelta(days=1), band)
             await asyncio.sleep(2 * self.pace)
-        for meta in [m for m in self.cat.values() if m["src"] == "smhi" and m["k"] in self.state.get("se_done", [])]:
+
+    async def _smhi_recent(self) -> None:
+        async def refresh(meta: dict[str, Any]) -> None:
+            error = None
             for param, var in SMHI_DAILY.items():
-                vals = await self._smhi_csv(param, meta["id"], "latest-months")
-                await asyncio.to_thread(self.put, meta["k"], var, vals)
+                try:
+                    vals = await self._smhi_csv(param, meta["id"], "latest-months")
+                    await asyncio.to_thread(self.put, meta["k"], var, vals)
+                except Exception as err:  # noqa: BLE001 - its other values may come all the same
+                    error = err
                 await asyncio.sleep(0.5 * self.pace)
+            if error:
+                raise error
+        done = self.state.get("se_done", [])
+        passed = await each_station([m for m in self.cat.values() if m["src"] == "smhi" and m["k"] in done], refresh)
+        if passed and passed != self._passed:
+            _LOGGER.warning("Climate history: no answer for %s; the other stations go on", ", ".join(passed))
+        self._passed = passed
+
+    async def refresh_recent(self) -> None:
+        """The last weeks, from each source. One that fails doesn't keep the other from its
+        own, and then only that one is asked again."""
+        error = None
+        for source, step in (("fmi", self._fmi_recent), ("smhi", self._smhi_recent)):
+            if time.time() - self._fresh.get(source, 0) < RECENT_EVERY:
+                continue
+            try:
+                await step()
+                self._fresh[source] = time.time()
+            except Exception as err:  # noqa: BLE001 - said below, once the other has had its turn
+                error = error or err
         self._save("stations.json", self.cat)
+        if error:
+            raise error
         self.state["recent"] = time.time()
         self._save("state.json", self.state)
 

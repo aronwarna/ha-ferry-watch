@@ -8,7 +8,8 @@ format: one table for all stations), and two small ones the few buoys and mareog
 24-hour wind history behind the sparkline is one more bbox request at hourly steps, made
 only when someone opens a station and kept for an hour. What is kept is small: a dozen
 numbers per station and the history as short arrays (about 100 KB for 150 stations).
-A failed request keeps the previous values and is logged once.
+A failed request keeps the previous values and is logged once; it is made again after two
+minutes, and the waves and sea temperatures it kept last no longer than they would have.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ import aiohttp
 from .coast import near_sea
 from .config import USER_AGENT
 from .geo import distance_m
+from .redact import reason
 from .weather import WFS, _local
 
 _LOGGER = logging.getLogger(__name__)
@@ -277,7 +279,10 @@ class Stations:
         self._recent: dict[int, tuple[array, array, array]] = {}  # the latest hour, 10-minute steps
         self._history: dict[int, tuple[array, array, array]] = {}  # 24 h, hourly
         self.history_fetched = 0.0
-        self._sea_history: dict[int, list[list[Any]]] = {}  # buoys and sea stations: [[time, wave, sea], ...]
+        self._sea: list[tuple | None] = [None, None]  # the latest answers of the buoys and of the mareographs
+        self._sea_failed = False
+        # The buoys' and sea stations' past day, by query: {fmisid: {time: [time, wave, sea]}}
+        self._sea_history: dict[str, dict[int, dict[int, list[Any]]]] = {}
         self.sea_history_fetched = 0.0
         self._temps: dict[tuple[int, int], tuple[float, list[float | None]]] = {}  # (fmisid, since) -> (at, hourly °C)
         self._series: dict[tuple[str, int, int], tuple[float, dict[int, dict[str, float]]]] = {}
@@ -329,6 +334,8 @@ class Stations:
                 parsed.append(err)
         del results
         weather = parsed[0]
+        if not isinstance(weather, BaseException) and not weather[1]:
+            weather = ValueError("no readings in the answer")
         if isinstance(weather, BaseException):
             if self.error is None:
                 _LOGGER.warning("Could not read the weather stations from FMI: %s", weather)
@@ -338,11 +345,20 @@ class Stations:
         if self.error:
             _LOGGER.info("Weather stations from FMI are back")
         self.error = None
-        sea = [p if not isinstance(p, BaseException) else None for p in parsed[1:]]
-        self.stations = build_stations(weather, *sea)
+        failed = next((p for p in parsed[1:] if isinstance(p, BaseException)), None)
+        if failed is not None and not self._sea_failed:
+            _LOGGER.warning("Could not read the waves or sea temperatures from FMI: %s", reason(failed))
+        self._sea_failed = failed is not None
+        for i, answer in enumerate(parsed[1:]):
+            if not isinstance(answer, BaseException):
+                self._sea[i] = answer
+            elif self._sea[i]:  # the last answer stands, for as long as its readings would have
+                s_sites, s_series, s_fields = self._sea[i]
+                self._sea[i] = s_sites, {k: [r for r in rows if r[0] >= now - SEA_WINDOW] for k, rows in s_series.items()}, s_fields
+        self.stations = build_stations(weather, *self._sea)
         sites, series, fields = weather
         self._recent = {k: _wind_arrays(fields, rows) for k, rows in series.items() if k in self.stations}
-        self.fetched = now
+        self.fetched = now if failed is None else now - MAX_AGE + RETRY
 
     async def history(self, fmisid: int) -> list[list[Any]] | None:
         """[[time, wind, gust], ...] over the past 24 hours (hourly, then the latest
@@ -381,8 +397,7 @@ class Stations:
             if now - self.sea_history_fetched >= HISTORY_MAX_AGE:
                 since = now - HISTORY_WINDOW
                 wanted = {k for k, st in self.stations.items() if "ws" not in st}
-                got: dict[int, dict[int, list[Any]]] = {}
-                failed = None
+                failed = False
                 for query, params, keys in ((WAVE_QUERY, WAVE_PARAMS, (("wavehs", 1), ("twater", 2))),
                                             (SEA_QUERY, SEA_PARAMS, (("tw_pt1h_avg", 2),))):
                     try:
@@ -390,8 +405,10 @@ class Stations:
                         _, series, fields = await asyncio.to_thread(parse_multipoint, text, params)
                         del text
                     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, ET.ParseError) as err:
-                        failed = err
+                        _LOGGER.debug("Could not read the sea station history from FMI: %s", err)
+                        failed = True  # what it had before stays
                         continue
+                    got = self._sea_history[query] = {}
                     for k, rows in series.items():
                         if k not in wanted:
                             continue
@@ -399,16 +416,16 @@ class Stations:
                         for ts, values in rows:
                             for field, at in keys:
                                 if field in fields and (v := values[fields.index(field)]) is not None:
-                                    row = by_time.setdefault(ts, [ts, None, None])
-                                    if row[at] is None:
-                                        row[at] = round(v, 1)
-                if failed is not None and not got:
-                    _LOGGER.debug("Could not read the sea station history from FMI: %s", failed)
-                    self.sea_history_fetched = now - HISTORY_MAX_AGE + RETRY
-                else:
-                    self._sea_history = {k: [rows[t] for t in sorted(rows)] for k, rows in got.items()}
-                    self.sea_history_fetched = now
-        return list(self._sea_history.get(fmisid, []))
+                                    by_time.setdefault(ts, [ts, None, None])[at] = round(v, 1)
+                self.sea_history_fetched = now - HISTORY_MAX_AGE + RETRY if failed else now
+        cutoff = time.time() - HISTORY_WINDOW - 3600
+        out: dict[int, list[Any]] = {}
+        for query in (WAVE_QUERY, SEA_QUERY):
+            for ts, wave, sea in self._sea_history.get(query, {}).get(fmisid, {}).values():
+                if ts >= cutoff:
+                    row = out.setdefault(ts, [ts, None, None])
+                    row[1:] = [wave if row[1] is None else row[1], sea if row[2] is None else row[2]]
+        return [out[ts] for ts in sorted(out)]
 
     async def temp_hours(self, fmisid: int, since: float) -> list[float | None] | None:
         """One station's hourly temperature from `since` (a whole UTC hour) to now: a value

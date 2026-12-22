@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.85.16
+
+- **One broken station no longer stops the rest.** A single Swedish station whose file gave an
+  error kept every station after it, and all of Norway's, from getting the latest snow and
+  weather, and held up the collecting of everyone's history. It is now passed over, with a
+  line in the log, and asked again six hours later. When a whole service is down, the others
+  still get theirs.
+- **Wave buoys stay on the map.** When the Finnish Meteorological Institute answered for the
+  wind but not for the waves or the sea temperature, the buoys vanished for ten minutes and
+  their graphs were empty for an hour. The last reading now stays, for as long as it would
+  have shown anyway, and it is asked for again after two minutes. An answer without any
+  readings at all no longer empties the map of weather stations.
+- **The scanned charts stay.** When Traficom's list of them couldn't be read at the weekly
+  look, they were gone until a restart. The last good list now stays, and it is asked for
+  again within the hour.
+- **Building ages come back.** A square whose ages couldn't be fetched stayed empty for a day.
+
 ## 0.85.15
 
 - **Ships move again as soon as you unlock the phone.** A phone that slept, or went from
