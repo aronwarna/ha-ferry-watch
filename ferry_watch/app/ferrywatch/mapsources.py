@@ -70,6 +70,7 @@ from PIL import Image
 from . import diskfiles
 from .config import USER_AGENT
 from .histclean import Cover, box_merc, clean_tile, encode, footprint, lest_box_for, overview_size, reproject_lest, tile_merc, tone
+from .pictures import open_picture
 from .tilecache import TileCache
 
 _LOGGER = logging.getLogger(__name__)
@@ -1010,12 +1011,12 @@ class MapSources:
             lbox = lest_box_for(mbox)
             lsize = overview_size(lbox, max(size))
             body = await self._get(self._wms_url(src, row, lbox, lsize, "EPSG:3301"), 120)
-            return await asyncio.to_thread(lambda: reproject_lest(Image.open(io.BytesIO(body)), lbox, mbox, size))
+            return await asyncio.to_thread(lambda: reproject_lest(open_picture(body), lbox, mbox, size))
         if src["kind"] == "xyz":
             return await self._stitch(row, mbox, size)
         url = self._rest_url(src, row, mbox, size) if src["kind"] == "rest" else self._wms_url(src, row, mbox, size)
         body = await self._get(url, 120)
-        return await asyncio.to_thread(lambda: Image.open(io.BytesIO(body)).convert("RGBA"))
+        return await asyncio.to_thread(lambda: open_picture(body).convert("RGBA"))
 
     async def _stitch(self, row: dict, mbox, size: tuple[int, int], most: int = 16) -> Image.Image:
         """A plain-tile layer over a web-mercator box: the tiles of the deepest zoom that needs
@@ -1040,7 +1041,7 @@ class MapSources:
                     body = await self._get(self.tile_urls(row, z, tx, ty)[0], 60)
                 except (aiohttp.ClientResponseError, ValueError):
                     continue  # no tile here: nothing to paste
-                sheet.paste(Image.open(io.BytesIO(body)).convert("RGBA"), ((tx - a) * 256, (ty - b) * 256))
+                sheet.paste(open_picture(body).convert("RGBA"), ((tx - a) * 256, (ty - b) * 256))
         w = 2 * HALF / 2**z
         left, top = (x0 + HALF) / w - a, (HALF - y1) / w - b
         right, bottom = (x1 + HALF) / w - a, (HALF - y0) / w - b
@@ -1116,7 +1117,7 @@ class MapSources:
         lbox = lest_box_for(mb) if src.get("crs") == "EPSG:3301" else None
 
         def run(body: bytes) -> bytes:
-            img = Image.open(io.BytesIO(body))
+            img = open_picture(body)
             img = reproject_lest(img, lbox, mb, (256, 256)) if lbox else img.convert("RGBA")
             if zone is not None or everywhere:
                 img = clean_tile(img, zone, opaque)

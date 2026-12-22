@@ -26,6 +26,7 @@ import aiohttp
 
 from .config import USER_AGENT
 from .overlays import Overlay, Overlays, every, parse_time_dimension
+from .pictures import open_picture
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -261,7 +262,7 @@ class Nowcast:
             img = Image.new("RGBA", ((x1 - x0 + 1) * 256, (y1 - y0 + 1) * 256))
             for (x, y), path in zip(coords, paths):
                 if path:
-                    with Image.open(path) as t:
+                    with open_picture(path) as t:
                         img.paste(t.convert("RGBA"), ((x - x0) * 256, (y - y0) * 256))
             return img
         return await asyncio.to_thread(build), (x0, y0)

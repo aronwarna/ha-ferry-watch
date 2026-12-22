@@ -22,6 +22,7 @@ import aiohttp
 from . import diskfiles
 from .config import USER_AGENT
 from .mapsources import tile_box
+from .redact import reason
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -100,7 +101,7 @@ class Parcels:
         try:
             rows = await self._fetch(s, w, n, e)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
-            self.failing = str(err) or type(err).__name__
+            self.failing = reason(err)
             _LOGGER.warning("Property ids: tile %s/%s failed: %s", x, y, self.failing)
             return path.read_bytes() if diskfiles.filled(path) else None
         self.failing = None

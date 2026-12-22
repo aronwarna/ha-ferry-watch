@@ -49,6 +49,7 @@ from .buildings import Buildings
 from .here import Here
 from .pins import Places
 from .predict import Predictor
+from .redact import Formatter
 from .stations import Stations
 from .store import Store
 from .tilecache import TileCache
@@ -855,10 +856,9 @@ class FerryWatch:
 
 async def main() -> None:
     options = load_options()
-    logging.basicConfig(
-        level=getattr(logging, str(options.log_level).upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    log = logging.StreamHandler()
+    log.setFormatter(Formatter(diagnostics.LOG_FORMAT))
+    logging.basicConfig(level=getattr(logging, str(options.log_level).upper(), logging.INFO), handlers=[log])
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
     logging.getLogger().addHandler(diagnostics.RING)  # the latest warnings, for Copy diagnostics
     stalls.WATCH.start(asyncio.get_running_loop())

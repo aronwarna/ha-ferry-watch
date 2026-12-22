@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.85.14
+
+- **Newer picture library.** Pillow, which opens and draws the map pictures, goes from 12.3.0
+  to 13.0.0, which closes 42 known security holes. Every map square drawn with both came out
+  the same to the last pixel. Pictures from the map services are now opened only as the four
+  kinds they send, so the library's readers for forty other kinds, where most of the holes
+  were, never see them. That also saves 5 MB of memory the first time a service answers with
+  an error text in place of a picture.
+- **The Land Survey key stays out of sight.** When the Land Survey's aerial photos or property
+  ids failed, the error shown in Settings had the whole address in it, key included, and for
+  the property ids the log had it too. It now says `api-key=***`, and so does every line of
+  the log.
+
 ## 0.85.13
 
 - **Backups with whole databases.** Home Assistant copies the app's data while the app goes on

@@ -40,6 +40,7 @@ from .config import USER_AGENT
 from .ice import CHART_URL
 from .overlays import Overlay, Overlays, iso, parse_time_dimension, tile_bounds
 from . import icemap
+from .pictures import open_picture
 from .seaice import times_from_capabilities
 
 _LOGGER = logging.getLogger(__name__)
@@ -204,7 +205,7 @@ def decode_tiles(tiles: dict[tuple[int, int], bytes | None], table: list[int]) -
     for (col, row), body in tiles.items():
         if not body:
             continue
-        img = Image.open(io.BytesIO(body))
+        img = open_picture(body)
         img = img.convert("LA") if img.mode not in ("LA", "L") else img
         if img.mode == "L":
             grey, alpha = img, Image.new("L", img.size, 255)
@@ -226,13 +227,11 @@ def _png(img: Any) -> bytes:
 
 def stats(conc_png: bytes, thick_png: bytes) -> dict[str, Any]:
     """How much ice the day has: pixels with any ice, and the thickest."""
-    from PIL import Image
-
-    conc = Image.open(io.BytesIO(conc_png))
+    conc = open_picture(conc_png)
     hist = conc.histogram()
     ice = sum(hist[1:NONE])
     sea = sum(hist[:NONE])
-    thick = Image.open(io.BytesIO(thick_png))
+    thick = open_picture(thick_png)
     th = thick.histogram()
     top = max((v for v in range(NONE) if th[v]), default=0)
     return {"ice_px": ice, "sea_px": sea, "share": round(ice / sea, 4) if sea else 0, "max_cm": top}
@@ -596,12 +595,10 @@ def _write_day(tmp: Path, path: Path, out: dict[str, bytes], meta: dict[str, Any
 
 
 def _load(path: Path) -> tuple[Any, Any, dict[str, Any]] | None:
-    from PIL import Image
-
     try:
-        conc = Image.open(path / "conc.png")
+        conc = open_picture(path / "conc.png")
         conc.load()
-        thick = Image.open(path / "thick.png")
+        thick = open_picture(path / "thick.png")
         thick.load()
         meta = json.loads((path / "meta.json").read_text())
     except (OSError, ValueError):
@@ -611,13 +608,11 @@ def _load(path: Path) -> tuple[Any, Any, dict[str, Any]] | None:
 
 def _calibration_pixels(tiles: dict[tuple[int, int], bytes | None], n: int) -> list[tuple[int, int, int, int, int]]:
     """Up to n pixels (col, row, i, j, grey) spread over the greys the tiles have."""
-    from PIL import Image
-
     seen: dict[int, tuple[int, int, int, int, int]] = {}
     for (col, row), body in sorted(tiles.items()):
         if not body:
             continue
-        img = Image.open(io.BytesIO(body)).convert("LA")
+        img = open_picture(body).convert("LA")
         px = img.load()
         for j in range(8, TILE, 16):
             for i in range(8, TILE, 16):
@@ -731,9 +726,7 @@ def _painted(png: bytes | None) -> int:
     """Pixels with any colour in a drawn tile."""
     if not png:
         return 0
-    from PIL import Image
-
-    hist = Image.open(io.BytesIO(png)).getchannel("A").histogram()
+    hist = open_picture(png).getchannel("A").histogram()
     return sum(hist[1:])
 
 
