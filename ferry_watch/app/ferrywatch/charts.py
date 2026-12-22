@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 CAPABILITIES_URL = "https://julkinen.traficom.fi/rasteripalvelu/wmts?request=GetCapabilities&service=WMTS"
 CACHE_KEY = "chart_layers"
 CACHE_TTL = 7 * 24 * 3600
-FAILED_TTL = 6 * 3600
+FAILED_TTL = 3600
 ATTRIBUTION = "Nautical chart © Traficom, not for navigation"
 
 NS = {
@@ -141,6 +141,8 @@ def parse_capabilities(xml: str | bytes) -> dict[str, Any] | None:
 
 
 async def chart_layers(session: aiohttp.ClientSession, store: Store) -> dict[str, Any] | None:
+    """The scanned charts to show, from Traficom's list (read weekly). When it can't be read, or
+    has none, the list from before stays, and it is asked for again after an hour."""
     cached = store.kv_get(CACHE_KEY)
     if cached and time.time() - cached["ts"] < (CACHE_TTL if cached["chart"] else FAILED_TTL):
         return cached["chart"]
@@ -152,11 +154,14 @@ async def chart_layers(session: aiohttp.ClientSession, store: Store) -> dict[str
             chart = parse_capabilities(await resp.read())
     except (aiohttp.ClientError, asyncio.TimeoutError, ET.ParseError) as err:
         _LOGGER.warning("Could not read Traficom chart service: %s", err)
+    ts = time.time()
     if chart:
         _LOGGER.info("Using Traficom chart layers: %s", ", ".join(l["title"] for l in chart["layers"]))
+    elif cached and cached["chart"]:
+        chart, ts = cached["chart"], ts - CACHE_TTL + FAILED_TTL
     else:
         _LOGGER.info("No web-mercator Traficom chart layer found; using OpenSeaMap")
-    store.kv_set(CACHE_KEY, {"ts": time.time(), "chart": chart})
+    store.kv_set(CACHE_KEY, {"ts": ts, "chart": chart})
     return chart
 
 

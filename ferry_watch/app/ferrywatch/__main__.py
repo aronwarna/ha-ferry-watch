@@ -390,10 +390,13 @@ class FerryWatch:
         self.logbook.close()
 
     async def _load_chart(self) -> None:
-        self.enc = await enc_service(self.session, self.store)
-        self.chart = await chart_layers(self.session, self.store)
-        if self.chart:
-            await self.web.broadcast_ships()
+        while True:  # both are kept for a week, and asked for again within the hour when they fail
+            self.enc = await enc_service(self.session, self.store)
+            chart = await chart_layers(self.session, self.store)
+            if chart != self.chart:
+                self.chart = chart
+                await self.web.broadcast_ships()
+            await asyncio.sleep(3600)
 
     async def _refresh_fleets_daily(self) -> None:
         while True:

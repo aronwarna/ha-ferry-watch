@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 from aiohttp import WSMsgType, web
 
-from . import __version__, boats, config, dayscore, diagnostics, diskfiles, notices, satellite, stats
+from . import __version__, boats, buildings, config, dayscore, diagnostics, diskfiles, notices, satellite, stats
 from .airhistory import PERIODS
 from .charts import in_finnish_waters
 from .geo import distance_m
@@ -834,7 +834,9 @@ class Web:
         except ValueError:
             raise web.HTTPBadRequest() from None
         body = await self.fw.buildings.tile(x, y)
-        if body is None:
+        if body is None:  # outside Finland, or the fetch failed
+            if buildings.covers(x, y):
+                raise _no_square()
             raise web.HTTPNotFound(headers={"Cache-Control": "max-age=86400"})
         return web.Response(body=body, content_type="application/json",
                             headers={"Content-Encoding": "gzip", "Cache-Control": "max-age=86400"})
