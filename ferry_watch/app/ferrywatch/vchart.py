@@ -4995,6 +4995,8 @@ class VectorChart:
         def read() -> tuple[bytes, dict] | None:
             try:
                 meta = json.loads(path.with_suffix(".json").read_text())
+                if not path.stat().st_size:
+                    return None  # its contents were lost (see diskfiles.py)
                 return path.read_bytes() if body else b"", meta
             except (OSError, ValueError):
                 return None
@@ -5421,10 +5423,12 @@ def part_rev(part: str, block: str | tuple[int, int] | None = None) -> int:
 
 
 def _age(path: Path) -> float | None:
+    """A kept file's age in seconds, or None without one (or an empty one, see diskfiles.py)."""
     try:
-        return time.time() - path.stat().st_mtime
+        st = path.stat()
     except FileNotFoundError:
         return None
+    return time.time() - st.st_mtime if st.st_size else None
 
 
 def water_of(tile: dict, z: int, x: int, y: int) -> dict[str, Any]:
@@ -5468,7 +5472,7 @@ def _fresh_tile(path: Path, sources: list[Path]) -> bytes | None:
         except FileNotFoundError:
             continue
     try:
-        return path.read_bytes()
+        return path.read_bytes() or None  # empty: its contents were lost (see diskfiles.py)
     except FileNotFoundError:
         return None
 

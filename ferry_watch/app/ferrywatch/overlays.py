@@ -37,6 +37,7 @@ from typing import Any, Awaitable, Callable
 
 import aiohttp
 
+from . import diskfiles
 from .tilecache import TileCache
 
 _LOGGER = logging.getLogger(__name__)
@@ -497,7 +498,7 @@ class Overlays:
             base = o.future_from() if o.future_from else None
             times = [t for t in await self.times(o) if base is None or t <= base]  # forecast frames are made here
             todo = await asyncio.to_thread(
-                lambda: [t for t in times if not self.cache.path(f"{o.id}/{t}", z, x, y).exists()])
+                lambda: [t for t in times if not diskfiles.answered(self.cache.path(f"{o.id}/{t}", z, x, y))])
             try:
                 await asyncio.gather(*(one(o, t, z, x, y) for t in todo))
             except Exception as err:  # noqa: BLE001 - only a head start: the panel asks again
@@ -506,10 +507,10 @@ class Overlays:
     async def _local_tile(self, o: Overlay, ts: int, z: int, x: int, y: int) -> Path | None:
         """A tile made here, kept on disk like a fetched one (and pruned with them)."""
         path = self.cache.dir / f"{o.id}{'-' + o.tile_rev if o.tile_rev else ''}/{ts}" / str(z) / str(x) / f"{y}.png"
-        if path.exists():
+        if diskfiles.filled(path):
             return path
         async with self._lock(f"{o.id}/{ts}/{z}/{x}/{y}"):
-            if path.exists():
+            if diskfiles.filled(path):
                 return path
             try:
                 body = await o.tile(ts, z, x, y)
@@ -659,10 +660,17 @@ class Overlays:
         if not run:
             return None
         if run.get("binary"):
-            if ts not in run["times"]:
-                return None
-            return await asyncio.to_thread(_read_values, self._run_path(src), ts, run)
+            return await self._read_hour(_read_values, src, run, ts)
         return run["values"].get(str(ts))
+
+    async def _read_hour(self, read: Callable, src: Overlay, run: dict[str, Any], ts: int) -> Any:
+        """One time of a binary run from its file; None if the run hasn't got it."""
+        if ts not in run["times"]:
+            return None
+        rows = await asyncio.to_thread(read, self._run_path(src), ts, run)
+        if rows is None:
+            run["fetched"] = 0  # its file has lost its contents (see diskfiles.py): fetched again
+        return rows
 
     def run_now(self, overlay_id: str) -> dict[str, Any] | None:
         """A run already in memory, without fetching (for one overlay drawing on another's)."""
@@ -704,7 +712,7 @@ class Overlays:
         if not run or ts not in run["times"]:
             return None
         if run.get("binary"):
-            return await asyncio.to_thread(_read_values, self._run_path(src), ts, run)
+            return await self._read_hour(_read_values, src, run, ts)
         return run["values"].get(str(ts))
 
     async def raw_values(self, overlay_id: str, ts: int) -> array | list | None:
@@ -719,7 +727,7 @@ class Overlays:
         if not run or ts not in run["times"]:
             return None
         if run.get("binary"):
-            return await asyncio.to_thread(_read_array, self._run_path(src), ts, run)
+            return await self._read_hour(_read_array, src, run, ts)
         return run["values"].get(str(ts))
 
 

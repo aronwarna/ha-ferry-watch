@@ -124,8 +124,8 @@ class Atlas:
         async with self._lock:
             if self._mm is not None:
                 return
-            if not self.path.exists():
-                await self._build()
+            if not self.path.exists() or self.path.stat().st_size != 2 * ROWS * COLS:
+                await self._build()  # not here yet, or cut short (a machine killed while writing)
             self._file = open(self.path, "rb")  # noqa: SIM115 - kept open for the mmap
             self._mm = mmap.mmap(self._file.fileno(), 0, access=mmap.ACCESS_READ)
 

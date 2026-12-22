@@ -67,6 +67,7 @@ import aiohttp
 
 from PIL import Image
 
+from . import diskfiles
 from .config import USER_AGENT
 from .histclean import Cover, box_merc, clean_tile, encode, footprint, lest_box_for, overview_size, reproject_lest, tile_merc, tone
 from .tilecache import TileCache
@@ -1168,7 +1169,7 @@ class MapSources:
         """Simulator: the made-up service's picture, through the same cleaning as real ones."""
         from .simmaps import fake_render
         path = self.kept.path(folder, z, x, y)
-        if not path.exists():
+        if not diskfiles.answered(path):
             def make() -> bytes:
                 img = fake_render(row, src, tile_merc(z, x, y), (256, 256))
                 buf = io.BytesIO()
@@ -1178,8 +1179,7 @@ class MapSources:
             body = await asyncio.to_thread(make)
             out = await asyncio.to_thread(self._processor({**row}, {**src, "crs": None}, z, x, y, self.cover.get(row["id"])),
                                           body)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(out)
+            diskfiles.write(path, out)
         return path if path.stat().st_size else None
 
     def prune(self) -> int:
@@ -1330,7 +1330,7 @@ class MapSources:
                         if cover is not None and not cover.any_in(tile_merc(zz, x, y)):
                             continue
                         total += 1
-                        have += self._kept_path((row, zz, x, y)).exists()
+                        have += diskfiles.answered(self._kept_path((row, zz, x, y)))
                 counted[key] = (total, have)
             return counted[key]
 
@@ -1360,7 +1360,7 @@ class MapSources:
         est = 0
         for t in self._save_tiles(box, layer_ids, zmax):
             total += 1
-            got = self._kept_path(t).exists()
+            got = diskfiles.answered(self._kept_path(t))
             have += got
             if not got:
                 est += SAVE_TILE_BYTES.get(t[0]["group"], 18_000)
@@ -1440,7 +1440,7 @@ class MapSources:
         def missing() -> list:
             out = []
             for t in self._save_tiles(box, layer_ids, zmax):
-                if not self._kept_path(t).exists():
+                if not diskfiles.answered(self._kept_path(t)):
                     out.append(t)
                     if len(out) > SAVE_MAX_TILES:
                         break  # too many: no need to count on
@@ -1477,7 +1477,7 @@ class MapSources:
         async def worker() -> None:
             for t in queue:
                 row, z, x, y = t
-                if auto and self._kept_path(t).exists():
+                if auto and diskfiles.answered(self._kept_path(t)):
                     st["done"] += 1  # kept already (a save resumed)
                     if st["done"] % 2000 == 0:
                         await asyncio.sleep(0)  # let the rest of the app run

@@ -168,7 +168,7 @@ class Harbours:
             self.updated = float(saved["updated"])
         except FileNotFoundError:
             self.rows = []
-        except (OSError, ValueError, KeyError, TypeError) as err:
+        except (OSError, ValueError, KeyError, TypeError, EOFError) as err:
             _LOGGER.warning("Could not read %s: %s", self.path, err)
             self.rows = []
 
