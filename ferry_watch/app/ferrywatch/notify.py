@@ -29,7 +29,10 @@ PHONE_IN_PICTURE_M = 25_000
 FEED_SILENCE = 30 * 60
 FEED_WARN_FROM, FEED_WARN_UNTIL = 6, 21  # local hours
 MAX_PASSAGE_AGE = 10 * 60  # don't alert about passages detected from old data
-SEND_RETRIES = (15, 45)  # seconds before trying a failed alert again (twice)
+# Seconds before a failed alert is tried again, the last one over and over while the passage
+# is fresh: a Home Assistant restart on a small machine takes a few minutes.
+SEND_RETRIES = (15, 30)
+UNSURE_TRIES = 3  # tries that may have reached the phone after all (no answer in time)
 IMAGE_KEEP_DAYS = 14
 LAST_INNER_ENTITY = "sensor.ferry_watch_last_inner_passage"
 WEATHER_WAIT = 3  # seconds an alert may wait for fresh sea conditions
@@ -74,6 +77,20 @@ async def ha_answers(ha) -> bool:
     return await check() if check else True
 
 
+async def ha_starting(ha) -> bool:
+    """Whether Home Assistant is still starting, so what it doesn't know yet may come."""
+    check = getattr(ha, "starting", None)
+    return await check() if check else False
+
+
+def may_have_arrived(err: Exception) -> bool:
+    """Whether a failed send can have reached Home Assistant all the same: no answer in time
+    or a connection lost half way. A refused connection or an error answer can't."""
+    if isinstance(err, aiohttp.ClientResponseError):
+        return err.status in (502, 504)
+    return not isinstance(err, aiohttp.ClientConnectorError)
+
+
 class Notifier:
     def __init__(self, fw: FerryWatch):
         self.fw = fw
@@ -89,9 +106,17 @@ class Notifier:
         if web is not None:
             web.broadcast({"type": "passage", "passage": {k: passage.get(k) for k in (
                 "mmsi", "ts", "route", "direction", "porkkala_ts")}})
+        self._start(passage)
+
+    def _start(self, passage: dict[str, Any]) -> None:
         task = asyncio.create_task(self.handle(passage))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    def resume(self) -> None:
+        """Carry on with alerts that were on their way when the app last stopped."""
+        for passage in self.fw.store.passages_unhandled(int(time.time()) - MAX_PASSAGE_AGE):
+            self._start(passage)
 
     async def handle(self, passage: dict[str, Any]) -> None:
         notified, note = await self._alert(passage)
@@ -138,38 +163,42 @@ class Notifier:
         self.fw.store.set_passage_conditions(passage["id"], **values)
 
     async def _alert(self, passage: dict[str, Any]) -> tuple[bool, str]:
-        """Send the phone alert if this passage calls for one; returns (sent, note). A send
-        that fails on the way (Home Assistant busy or restarting, a dropped connection) is
-        tried again a little later, as long as the passage is still fresh: this alert is
-        the one that matters, and twice is better than never."""
-        for attempt, wait in enumerate((*SEND_RETRIES, None)):
-            sent, note, transient = await self._alert_once(passage)
-            if sent or not transient or wait is None or time.time() - passage["ts"] + wait > MAX_PASSAGE_AGE:
-                if attempt and sent:
-                    note = f"{note} (on try {attempt + 1})"
+        """Send the phone alert if this passage calls for one; returns (sent, note). While
+        Home Assistant is away (a restart, an update) or can't take it, it is tried again for
+        as long as the passage is fresh: this alert is the one that matters. A try that may
+        have got through is repeated only twice, so that a Home Assistant slow to answer
+        doesn't make the phone buzz over and over."""
+        tries = unsure = 0
+        while True:
+            sent, note, again = await self._alert_try(passage)
+            tries += 1
+            unsure += again == "unsure"
+            wait = SEND_RETRIES[min(tries, len(SEND_RETRIES)) - 1]
+            if (sent or not again or unsure >= UNSURE_TRIES
+                    or time.time() - passage["ts"] + wait > MAX_PASSAGE_AGE):
+                if tries > 1:
+                    note = f"{note} (on try {tries})" if sent else f"{note} (tried {tries} times)"
+                    _LOGGER.warning("Alert for passage %s: %s", passage.get("id"), note)
                 return sent, note
-            _LOGGER.warning("Alert for passage %s not sent (%s), trying again in %s s", passage.get("id"), note, wait)
+            if tries == 1:
+                _LOGGER.warning("Alert for passage %s not sent yet (%s), trying again", passage.get("id"), note)
             await asyncio.sleep(wait)
-        return False, "not sent"
 
-    async def _alert_once(self, passage: dict[str, Any]) -> tuple[bool, str, bool]:
-        """One try: (sent, note, worth trying again)."""
-        sent, note = await self._alert_try(passage)
-        transient = not sent and (note.startswith("sending failed") or note == "Home Assistant not answering")
-        return sent, note, transient
-
-    async def _alert_try(self, passage: dict[str, Any]) -> tuple[bool, str]:
+    async def _alert_try(self, passage: dict[str, Any]) -> tuple[bool, str, str | None]:
+        """One try: (sent, note, whether to try again: None, "yes", or "unsure" when this one
+        may have reached the phone after all)."""
         store = self.fw.store
+        sending = False
         try:
             if passage["route"] != "inner":
-                return False, "outer route"
+                return False, "outer route", None
             if not store.alerts_on(passage["mmsi"]):
-                return False, "alerts off for this ship"
+                return False, "alerts off for this ship", None
             ha = self.fw.ha
             if not ha and not config.NTFY_URL:
-                return False, "Home Assistant not connected"
+                return False, "Home Assistant not connected", None
             if time.time() - passage["ts"] > MAX_PASSAGE_AGE:
-                return False, "detected late (old data)"
+                return False, "detected late (old data)", None
             weather = getattr(self.fw, "weather", None)
             if weather:  # fetch the sea conditions while the phone is asked where it is
                 weather.start_refresh(WEATHER_MAX_AGE)
@@ -179,24 +208,28 @@ class Notifier:
                 # Home Assistant is down or not set up: the alert goes out the other way,
                 # without the area check (nothing else knows where the phone is).
                 if not config.NTFY_URL:
-                    return False, "Home Assistant not answering"
+                    return False, "Home Assistant not answering", "yes"
+                sending = True
                 await self.send_passage(passage, None, conditions=await self._conditions(), ntfy=True)
-                return True, "sent through ntfy (Home Assistant not answering, area not checked)"
+                return True, "sent through ntfy (Home Assistant not answering, area not checked)", None
             phone = await ha.phone_location(opts.phone_entity, opts.notify_service,
                                             opts.phone_max_age_minutes * 60)
             if opts.require_phone_area and phone_zones:
                 if not phone:
-                    return False, "phone location unknown"
+                    if await ha_starting(ha):
+                        return False, "Home Assistant still starting", "yes"
+                    return False, "phone location unknown", None
                 if not any(point_in_polygon(phone[0], phone[1], z["points"]) for z in phone_zones):
-                    return False, "phone outside your area"
+                    return False, "phone outside your area", None
+            sending = True
             await self.send_passage(passage, phone[:2] if phone else None, conditions=await self._conditions())
-            return True, "sent"
+            return True, "sent", None
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            _LOGGER.error("Notification for passage %s failed: %s", passage.get("id"), err)
-            return False, f"sending failed: {err}"
+            return (False, f"sending failed: {str(err) or type(err).__name__}",
+                    "unsure" if sending and may_have_arrived(err) else "yes")
         except Exception:  # noqa: BLE001 - never let a notification bug stop tracking
             _LOGGER.exception("Notification for passage %s failed", passage.get("id"))
-            return False, "error, see log"
+            return False, "error, see log", None
 
     async def publish_to_ha(self, passage: dict[str, Any], notified: bool, note: str) -> None:
         """Fire a ferry_watch_passage event, and keep the last-inner-passage sensor current,
@@ -262,8 +295,11 @@ class Notifier:
         if phone:
             eta = estimate(self.fw.store, passage, (passage["lat"], passage["lon"]), passage.get("sog"), phone)
             if eta:
-                minutes = max(1, round(eta["seconds"] / 60))
-                message += f" Passes nearest you in about {minutes} min ({clock(now + eta['seconds'])})."
+                # From the passage, not from now: an alert held up on the way comes later.
+                at = passage["ts"] + eta["seconds"]
+                minutes = max(1, round((at - now) / 60))
+                message += (f" Passes nearest you in about {minutes} min ({clock(at)})." if at > now
+                            else f" Passed nearest you at about {clock(at)}.")
         line = conditions_line(conditions, sun_info(*sun_place(self.fw.store), now), now)
         if line:
             message += f"\n{line}"

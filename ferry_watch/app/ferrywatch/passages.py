@@ -26,7 +26,7 @@ misses the gate is timed at the meridian instead.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from .geo import crossing_fraction, line_crossed, point_in_polygon
 from .store import Position, Store
@@ -109,6 +109,12 @@ class Detector:
         roles = {z["role"] for z in self.zones}
         self.auto_outer = "inner" in roles and "outer" not in roles
         self.area_run.clear()
+
+    def resume(self, positions: Iterable[Position]) -> None:
+        """Carry on from the ships' last positions before a restart, so a line crossed while
+        the app was away is noticed at the ship's next report (within MAX_GAP, as always)."""
+        for pos in positions:
+            self.prev.setdefault(pos.mmsi, pos)
 
     def on_event(self, kind: str, payload: dict[str, Any]) -> None:
         if kind != "position" or not payload.get("position"):

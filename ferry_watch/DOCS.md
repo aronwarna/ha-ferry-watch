@@ -817,8 +817,12 @@ real alert would go out where your phone is now.
 
 Before an alert, Ferry Watch reads your phone's location from Home Assistant.
 If it is older than `phone_max_age_minutes`, it asks the companion app for a
-fresh one and waits up to a minute. Alerts about positions more than 10
-minutes old (for example after a restart) are logged but not sent.
+fresh one and waits up to a minute. While Home Assistant is away (a restart or an
+update), the alert waits and is tried again every half a minute until the
+passage is 10 minutes old. Its minutes to you count from the passage, however
+late it arrives. Alerts about positions more than 10 minutes old are logged but
+not sent. A line crossed while Ferry Watch itself restarts still counts, if it
+was away for less than 20 minutes.
 
 The notification picture is saved in Home Assistant's media folder
 (`/media/ferry_watch`) and removed after 14 days.
